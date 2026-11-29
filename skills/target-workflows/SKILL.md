@@ -7,7 +7,7 @@ description: >-
   workflow, use the create-workflow skill. Requires the Target hub running
   (npm start) and auth via TARGET MCP tools or curl with the admin token from
   ~/.target/config.json.
-TARGET_SKILL_VERSION: "8"
+TARGET_SKILL_VERSION: "9"
 managedBy: target
 ---
 
@@ -73,7 +73,9 @@ Tools:
 - `set_recovery_model` `{ workflowId, model }` — the recovery model (`null` = CLI default). Route: `PATCH /api/workflows/:id/recovery-model`.
 - `fail_attempt` `{ workflowId, stepId, reason }` — **only for a command step's own on-success agent**, while it runs: its checks show the step must not pass (for example QA cases failed). Call it, then end the turn. The attempt then settles as a failed pipeline run: the pipeline re-runs while retries are left, then Failure recovery runs if the step has it on, otherwise the workflow fails. Route: `POST /api/workflows/:id/steps/:stepId/fail-attempt`.
 
-**`fail_attempt` vs `abort_step` vs `set_step_status failed`.** Abort and a manual `failed` are operator decisions: they never retry and never start Failure recovery (and `set_step_status` is refused while the step's own job runs). When an on-success agent finds the step's work failed and a retry or a recovery could fix it, it uses `fail_attempt`. Keep `abort_step` for problems a retry or a recovery cannot fix: the environment is down (a server, the hub or the database is unreachable) or a dependency is missing (a contract gap).
+**`fail_attempt` vs `abort_step` vs `set_step_status failed`.** Abort and a manual `failed` are operator decisions: they never retry and never start Failure recovery (and `set_step_status` is refused while the step's own job runs). When an on-success agent finds the step's work failed, it uses `fail_attempt`, even when only a recovery could fix it (an environment that is down, a contract gap): Failure recovery then reads its note and fixes the plan or gives up. An on-failure agent cannot call `fail_attempt`: it adds a note and ends its turn, and the pipeline runs again. Task text written for agents never tells them to call `abort_step` or `set_step_status`; those stay with the operator.
+
+**QA is its own agent step.** Do not put a QA run in a command step's `onSuccessTask` or `onFailureTask`. Put a command step that starts what QA needs (serve, health, git state) and right after it an agent step (`kind` task) that runs the cases, fixes, re-tests and writes the report, with acceptance criteria the judge checks (report status passed, every planned case pass). When QA fails, that agent writes the report as failed, notes what blocked it and ends its turn: the judge rejects, the step retries, then Failure recovery runs.
 
 While a workflow is **`recovering`**, its steps cannot be added, edited, moved, deleted or reopened, and start/restart/run are refused (409 `{"error":"recovering"}`): only the recovery agent changes the plan. To stop a recovery, `POST /api/workflows/:id/recovery/abort` (it settles as gave up). The history is `GET /api/workflows/:id/recoveries`. Every change the recovery made is a "Recovery: <field>: before → after" note on the changed step. The recovery agent itself does **not** use this MCP: it uses a separate recovery API with a token valid only for that workflow and that recovery.
 

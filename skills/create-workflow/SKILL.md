@@ -8,7 +8,7 @@ description: >-
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form.
-TARGET_SKILL_VERSION: "8"
+TARGET_SKILL_VERSION: "9"
 managedBy: target
 ---
 
@@ -70,7 +70,8 @@ Explain it to the operator before asking, in about these words:
 - Every change leaves a "Recovery: … before → after" note on the step, and the operator is notified when it relaunches or gives up.
 - It **gives up** when it cannot fix the plan, and a step gets at most **Max recoveries** recoveries (default `1`); after that it fails as before.
 - Infrastructure problems never trigger it: the hook or broker being down, a usage limit, an untrusted or revoked pipeline, a judge that could not run or gave an unreadable verdict, or an operator abort.
-- A command step whose **on-success agent** checks the result (a QA run, for example) should tell that agent to call `fail_attempt` (with a short reason) when the check fails and a retry or a recovery could fix it, never `abort_step` or `set_step_status failed`: those are operator decisions and never retry or recover. `abort_step` is only for problems a retry cannot fix (an environment that is down, a missing dependency).
+- **QA is its own agent step**, never the on-success or on-failure agent of a command step (see "QA and other checks" in step 6). An agent step is judged against its acceptance criteria, so a failed QA is rejected, retried and recovered like any other step. The agent of a command step is not judged: an on-failure agent cannot call `fail_attempt`, and `abort_step` or `set_step_status failed` are operator decisions that never retry or recover, so a QA that fails there can stop the workflow with no recovery.
+- A command step's **on-success agent** that checks what its pipeline just did (an environment preflight after a serve, for example) calls `fail_attempt` (with a short reason) when the check fails, so the pipeline re-runs and then recovery runs. Task text never tells an agent to call `abort_step` or `set_step_status`.
 - It does not replace good steps: acceptance criteria must still be **observable outcomes** a judge can check, and recovery is a safety net for plans that turn out wrong, not a reason to write vague ones.
 
 ## 3. Ask
@@ -182,6 +183,16 @@ Author the steps from the operator's goal. Split into sequential units another a
 ```
 
 Drop `recoverOnFailure` / `maxRecoveries` for steps that should not recover.
+
+### QA and other checks
+
+When the work needs a QA run (browser cases, API cases, any check that must pass before the PR):
+
+1. A **command step** starts what QA needs (serve, health check, git state). Its agents stay small: an on-failure agent fixes what made the pipeline fail and ends its turn (the pipeline re-runs); an on-success agent may run a short preflight and call `fail_attempt` when it fails. Neither one runs the QA.
+2. Right after it, a separate **agent step** (`kind` task) runs the QA: every case, the fixes in this repository, the re-tests and the report. Its `acceptanceCriteria` name what the judge can check: the report file exists with status `passed`, every planned case is `pass` (at every viewport), planned = executed = passed. `maxRetries` ≥ 2 and, when the operator chose it, `recoverOnFailure: true`.
+3. The QA agent never calls `fail_attempt`, `abort_step` or `set_step_status`. When a case still fails, a server is down, a fix needs a restart it may not do, or another module is missing something (contract gap), it writes the report with status `failed`, adds a short note saying exactly what blocked it (for example "restart needed: mock on 9300" or "contract gap: server does not provide <item>") and ends its turn. The judge rejects it, the step retries, and Failure recovery reads the note and fixes the plan (for example by adding the restart steps before the reopened QA step).
+4. Optional: a **QA gate** command step after it that re-runs the case script or a results check through a pipeline, with no agent, so a pass does not rest only on the QA agent's word.
+5. Prefer servers that reload code by themselves (nodemon, a dev server) so a QA fix does not need a restart.
 
 ### Template chosen
 
