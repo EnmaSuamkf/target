@@ -1,0 +1,296 @@
+---
+name: build-workflow
+description: >-
+  Plan and create a multi-module program in Target and ClickUp: one ClickUp epic
+  (Spanish) plus one Target workflow per module, each with its own ClickUp task,
+  a fixed step shape (checkout, install, one or more dev steps, lint, install,
+  test, build, serve, QA with an HTML report committed to <module>/QA/, stop,
+  PR, merge), sequential chaining between workflows, PRs held unmerged until every
+  module has passed QA (optionally released and merged in order by the last
+  workflow, so the operator approves only one PR), an optional Slack message at
+  the end of the program, and a final per-workflow delivery summary. Use when the
+  user asks to build a workflow/program/epic across several repos or modules,
+  "una épica con un workflow por módulo", or invokes build-workflow.
+TARGET_SKILL_VERSION: "10"
+managedBy: target
+---
+
+# build-workflow
+
+You plan a **program**: one change that spans several modules (repos). You create:
+
+- **ClickUp**: one epic + one task per module (subtasks of the epic).
+- **Target**: one workflow per module. One module = one workflow = one phase = one PR.
+
+Other agents run the workflows later. They only see the workflow's conversation context and the step text. Nothing from this chat carries over, so everything they need goes into those two places.
+
+The skill is generic. It has no built-in modules, branches, or ports: you always ask the operator for them.
+
+## 0. Rules that apply to everything
+
+**Language**
+
+| What | Language |
+|---|---|
+| Workflow names, step text, acceptance criteria, pipelines, Target notes | English |
+| QA report (`report.html`) | English |
+| QA note for the operator (what to test by hand) | English, short, plain |
+| ClickUp epic and tasks | Spanish |
+| Slack message at the end (§5.2) | The language the operator chooses (default Spanish) |
+| Questions to the operator and the final summary | Spanish |
+
+**Interview**: ask **one question at a time** (`AskUserQuestion` in Claude Code, `AskQuestion` in Cursor; otherwise in chat). Put the recommended option first. Don't re-ask anything the request already answers. Create **nothing** until the interview is done.
+
+**No hand-run commands in Target steps**: every command (checkout, install, lint, test, build, serve, stop, PR, merge, HTTP checks, packaging) runs through a **Target template or pipeline**. Agents only edit code, read reports, write the QA report, drive the browser with free-browser for QA, and update ClickUp/Target through their MCPs. The ClickUp MCP is only for ClickUp. One exception: the **QA agent step** (§5 step 9) may run this module's own QA case scripts under `QA/` (e.g. `node QA/<slug>/api-cases.mjs`, with `QA_BASE_URL`) and single jest files (`npx jest <path>`) against the servers already running. It still never starts, stops or restarts services, installs, builds or commits.
+
+**Data safety**: never use real store/customer data. Never change or delete data that already existed (products, customers, orders, settings). Never send real email. If QA has to change a setting, record it, then restore it, and log it in the report. If a case needs data that doesn't exist, QA creates **disposable QA data**: every record's name/slug starts with `QA-`, it is created through the local API or seeds of the local environment, and it is deleted at the end of QA. All of it is logged in the report.
+
+## 1. Preconditions
+
+1. Load the `create-workflow` skill if it is available and follow its interview and rules (live runners/models/sandboxes, permission modes, `bypassPermissions` confirmation, self-contained context, acceptance criteria). If it is not available (for example in Cursor), apply these rules directly:
+   - `hub_health` must pass. If it doesn't, tell the operator to run `npm start` in the Target repo, and stop.
+   - Only offer runners with `installed: true`, sandboxes with `available: true`, and models from that runner's `models[]` (or CLI default).
+   - Context and steps must be self-contained. Forbidden: "as discussed", "see above", "the user said".
+2. Run these in parallel: `list_runners`, `list_templates`, `list_pipelines`, `list_workflows` (to avoid duplicate names).
+3. Confirm that the ClickUp MCP responds (`clickup_get_workspace_hierarchy`).
+
+## 2. Interview (one question at a time)
+
+Ask in roughly this order and skip what is already known:
+
+1. **Program goal**: what changes, why, and what "done" looks like for the whole program.
+2. **Root folder and modules**: absolute root path (it may not be a git repo; each module is). For each module:
+   - name, absolute path, base branch (`main`/`master`/…)
+   - does it have a server? Which **port** for serve? (Always confirm ports before creating anything.)
+   - QA type: `api` (endpoints through pipelines), `browser` (free-browser at 390 px and 1440 px), or `none` (library: validated by lint, test and build only)
+   - **QA dependencies**: which other modules must be running, or installed from their feature branch, for this module's QA (e.g. "shop needs server API on :3000, core packed from its feature branch")
+   - safe-run flags for its server (e.g. mail transport `file`, no deleting or resending real subscriptions)
+   - **project QA rules**: before asking, read the module's `AGENTS.md` / `CLAUDE.md` (and those of its QA dependencies). Extract its QA environment (which database or environment QA must use, how serve connects to it, guards), test-data policy (what QA may create or change, prefixes, what must be restored), test accounts, and side effects to keep off. Ask the operator only for what those files don't cover. Never copy connection strings or secrets: only names of env vars/secrets.
+3. **Per-module plan**: the parts of each module's task. Each part becomes one dev step with its own acceptance criteria.
+3b. **Contract between modules** (required when there is more than one module). Before writing any step or case, build the contract table and show it to the operator:
+
+   | # | Provider module | What it exposes (endpoint + method, response field, payload, translation key, library export, config) | Provider dev step | Consumer module(s) | Consumer dev step / QA cases that use it |
+   |---|---|---|---|---|---|
+
+   Rules:
+   - Go through **every** consumer dev step and **every** QA case and list what each needs from another module (fields the UI reads, endpoints it calls, keys it shows, data it needs to exist). Each need is one contract row.
+   - Each row must have a **provider dev step** whose acceptance criteria name that item exactly (same field/endpoint/key name, type and default). If no dev step provides it, that's a **gap**: ask the operator whether to add it to the provider module's plan, or remove it from the consumer (dev step and QA cases). Never leave a gap for QA to find.
+   - Providers run before their consumers. A consumer never tests something its provider wasn't asked to build.
+   - A QA case may only check behaviour that comes from this module's dev steps plus contract rows provided by earlier workflows.
+4. **Execution order**: sequential by default, in the order the operator gives, and always consistent with the contract (providers first). If you think parallel is better, propose it and justify it (no shared QA dependencies, no integration to test). The operator decides.
+4b. **Who merges the earlier PRs** (only when the program has more than one workflow). Explain it in Spanish, then ask:
+   - `El último workflow mergea todo (Recomendado)`: the operator approves **only the last workflow's PR**. That workflow then has a **release step** (§5.1) between its PR and its Merge: it releases the PR step of every earlier workflow with `continue_step`, in execution order, waits until that workflow's Merge step is done, and only then goes on to the next one; its own Merge runs last.
+   - `Cada PR a mano`: every PR step keeps its manual review and the operator approves them one by one in execution order (no release step).
+5. **Feature branch name** per module (or a pattern such as `feat/<slug>`), and which pipeline creates it (see §4).
+6. The `create-workflow` questions: agent → model → sandbox → subagent yes/no → permission mode → **Failure recovery** (which steps get "Recover on failure", their Max recoveries, and the Recovery model; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module.
+7. **ClickUp**: target list (space/folder/list). Then read the real statuses (`clickup_execute_operator` → `list_status: list`, or `clickup_get_list`) and ask the operator which **exact** status names mean "en curso" and "completada". Never guess a status name.
+8. **Templates/pipelines mapping**: show what you found and confirm which one fills each role (§4). If a role has none, offer to draft it with `create_pipeline` (English YAML). Warn the operator that it stays untrusted until they approve it in the hub UI (Catalog → Pipelines).
+9. **Slack message at the end of the program**: `No (Recomendado)` / `Sí`. If yes, ask one at a time:
+   - **Where**: a channel (name or ID), and whether it is a **new message in the channel** or a **reply in a thread** (the operator pastes the message link; take the channel ID and the thread `ts` from it). For several related requests, offer one reply per thread. Resolve the channel with `slack_search_channels` and read its topic/description; if it says that kind of message belongs elsewhere, tell the operator before going on.
+   - **Who to mention** (none, or people): resolve each one with `slack_search_users` and use `<@USER_ID>` in the text. Never guess an ID.
+   - **When**: `Después del último merge (Recomendado)`, or `Después de que confirmes el deploy`: the last Merge step then also gets `manualReview: true` and its onSuccess note asks the operator to approve it once the deploy finished; approving it releases the Slack step.
+   - **Text**: draft the exact text yourself (short, plain, in the language the operator chooses, saying what changed for the reader and where to see it; one text per thread when there are several) and show it for approval. The executing agent posts it **word for word**; it never writes its own text.
+   Then confirm the Slack MCP answers here (`slack_search_channels`) and tell the operator that the agent that runs the workflow must have the Slack MCP too (if unsure, say so; the step adds a note and is retried when the tool is missing).
+
+## 3. ClickUp (Spanish)
+
+- **Epic**: title, description (goal, modules, execution order, **contract table between modules** in Spanish), **criterios de aceptación**, **plan de pruebas**.
+- **One task per module**, as a subtask of the epic: description, criterios de aceptación (one per dev step), plan de pruebas as **numbered cases** (C1, C2…: what is checked, viewports or endpoint, the data each case needs, expected result), plus what the operator will test by hand. These are the same cases as the workflow's QA case list (§6).
+- Keep the IDs: the epic ID and each task's ID go into the workflow contexts.
+- **Sync rule**: any later change to a workflow (steps, pipelines, retries) is also written to its task (update the description and/or add a comment in Spanish).
+
+## 4. Roles → templates/pipelines
+
+| Role | Typical source |
+|---|---|
+| checkout base branch (+ create/switch to feature branch) | checkout pipeline |
+| install | install pipeline |
+| lint / test | template **"npm lint, install and test"** (or its pipelines) |
+| build | build pipeline |
+| serve module (+ its QA dependencies from their feature branches) | serve/start pipeline |
+| pack/install a library dependency from its feature branch | pack pipeline |
+| API checks for QA | HTTP/request pipeline |
+| stop servers started by this workflow | stop pipeline |
+| PR | PR template/pipeline |
+| merge | merge template/pipeline |
+
+Read each pipeline's declared inputs (`get_pipeline`) and fill `pipelineInputs` (path, branch, port…). If a template seeds extra steps, use `add_steps_from_template`, then `edit_step` / `delete_step` / `move_step` until it matches §5 exactly.
+
+## 5. Workflow shape
+
+Create every workflow first (`create_workflow`), so all IDs are known. Then write the contexts (§6), then add the steps.
+
+The step count is **not fixed**: it depends on how many dev steps the module needs. The shape and order below are what is fixed.
+
+**Module with QA (`api` or `browser`)**: 11 fixed steps + N dev steps (12 with a single dev step), plus the optional QA gate 9b
+
+| # | Step | kind | Retries | Agent | Notes |
+|---|---|---|---|---|---|
+| 1 | Checkout base branch (and the feature branch) | command | 0 | onSuccess | onSuccessTask: move the ClickUp task to "en curso". If this is the first workflow of the epic, move the epic to "en curso" too. |
+| 2 | Install | command | 2 | — | |
+| 3 | Dev step × N (one per task part) | task | 3 | — | Each one has its own acceptance criteria. Describe **what** must be achieved, never how many files to touch or how to implement it. The agent decides the implementation from the plan and context. |
+| 4 | Lint | command ("npm lint, install and test") | 3 | onFailure | onFailureTask: fix whatever fails in lint. |
+| 5 | Install | command | 2 | — | |
+| 6 | Test | command ("npm lint, install and test") | 3 | onFailure | onFailureTask: fix the failing tests. Don't skip or delete them. |
+| 7 | Build | command | 0 | — | |
+| 8 | Serve on the operator's port (+ QA dependencies) | command | 2 | onSuccess | Starts the module and every QA dependency from its **feature branch** (where the earlier workflow left it). Libraries are packed and installed from their feature branch through a pipeline. Prefer servers that reload code by themselves (nodemon, webpack/next dev server), so a QA fix needs no restart. onSuccessTask = **environment preflight** (§7.0): if it fails, the agent calls `fail_attempt` (§7.2) so the retry re-runs the serve pipeline. |
+| 9 | QA + report | **task** (agent step) | 3 | — | **Its own agent step, right after the serve step.** The description is the QA task in §7; the acceptanceCriteria are §7.3. Never put QA in a command step's onSuccessTask or onFailureTask (§7.2 says why). `recoverOnFailure: true` with Max recoveries 2 is recommended. |
+| 9b | QA gate (optional, recommended for `api`) | command (QA case script or results-check pipeline) | 1 | — | No agent. Re-runs the case script (`api`) or a results check written in a dev step (`browser`) through a pipeline, so a pass does not rest only on the QA agent's word. If it fails, Failure recovery fixes the plan (for example adds a QA fix step before it). |
+| 10 | Stop servers started by this workflow | command | 0 | — | Runs after QA passes. When QA fails the workflow stops at step 9 (or 9b) and the servers **stay up** for the operator to inspect. |
+| 11 | PR | command (PR template) | 3 | onFailure + onSuccess | `manualReview: true`. onFailureTask: resolve conflicts and PR errors. onSuccessTask: the chain task in §8. The manual review is the **merge gate**: the operator approves it only once every workflow of the epic has passed QA. With the release step (§5.1) the operator approves only the last workflow's PR; the earlier PR steps keep `manualReview: true` and are released by that step. |
+| 12 | Merge | command | 0 | onSuccess | onSuccessTask: move the task to "completada". If this is the last workflow of the epic, move the epic to "completada" too. |
+
+**Module with QA `none` (library)**: 8 fixed steps + N dev steps. Same table without 8 (serve), 9 (QA) and 10 (stop), and no report. Lint, test and build are its validation.
+
+Every step uses the operator's `useSubagent` (agent steps), `retryIntervalSeconds: 15` when retries ≥ 1, and `manualReview: false` except the PR step (and the last Merge step when the Slack message waits for the deploy, §5.2). Command steps take no acceptanceCriteria or useSubagent (the hub refuses them). Agent steps always have acceptanceCriteria.
+
+**Optional steps of the last workflow** (only when the operator chose them in §2):
+
+| # | Step | kind | Retries | Max recoveries | Where |
+|---|---|---|---|---|---|
+| 11b | Release the earlier PRs (§5.1) | task | 2 | 1 | Right after the PR step, before the Merge step |
+| 13 | Slack message (§5.2) | task | 2 | 1 | Right after the Merge step (the very last step) |
+
+Add them with `add_step` like the rest, at creation time, so `start_workflow` gets every step ID. A step added to a workflow that is already running is **not selected**: append it, place it with `move_step`, and call `set_step_selection` with **all** the step IDs of that workflow, then check with `get_workflow` that every step shows `selected: true`. A running workflow's conversation context can't be changed any more ("context already injected"): put everything the new step needs in its own text.
+
+### 5.1 Release step (last workflow, step 11b)
+
+Write it with the real IDs (each earlier workflow's ID, its PR step ID and its Merge step ID), in execution order. Its text says:
+
+1. Use only the Target MCP tools `get_workflow`, `continue_step` and `add_step_note`; no code, no files, no git or gh commands (it may run `sleep 20` between status checks).
+2. For each earlier workflow, in execution order:
+   - `get_workflow`. If its Merge step is already done, skip it (an earlier attempt, or the operator approved it by hand).
+   - If its PR step is waiting at manual review, call `continue_step { workflowId, stepId: <PR step ID> }`.
+   - If the PR step is in any other state, release nothing: add the note "<module> PR step not waiting for review: <status>" and end the turn.
+   - Check `get_workflow` every ~20 s, for up to 15 minutes, until its Merge step is done. If it fails or the time runs out, add the note "<module> merge not done: <status, error>" and end the turn **without touching the next workflow**.
+3. Add a note listing the merges done, in order. Never call `continue_step` on any other step, and never on this workflow.
+
+Acceptance criteria: every earlier workflow's Merge step has status done; each PR was released only after the previous workflow's Merge step was done; no other step or workflow was continued; a note records the merges. Update the last workflow's PR step text ("approving it is the only approval needed: step 11b merges the earlier PRs in order, then step 12 merges this one") and its Merge step text accordingly.
+
+### 5.2 Slack step (last workflow, the very last step)
+
+Write it with the channel ID, the thread `ts` of each reply (or "new message in the channel"), the mentions as `<@USER_ID>`, and the **exact approved text** of each message. Its text says:
+
+1. Use the Target MCP and the Slack MCP tools (`slack_read_thread` / `slack_read_channel`, `slack_send_message`, `add_step_note`); no code, no files, no commands.
+2. First check with `get_workflow` that the Merge step of **every** workflow of the program is done. If one isn't, post nothing: add the note "waiting: <module> not merged yet" and end the turn.
+3. Before each post, read the thread (or the channel's latest messages). If the same message is already there (an earlier attempt), don't post it again.
+4. Post the exact text with `slack_send_message` (`channel_id`, plus `thread_ts` for a thread reply; never broadcast a thread reply to the channel), without changing a word.
+5. Read again to confirm each message is there exactly once, and add a note with the `ts` of each message. If the ClickUp MCP is available, add a Spanish comment on the epic saying where the message was sent.
+6. If the Slack MCP is missing or a post fails, add the note "Slack message NOT posted: <error>" and end the turn (the step is retried). No other channel, no direct messages.
+
+Acceptance criteria: every Merge step of the program is done; each chosen place (channel or thread) has exactly one message with the exact approved text (with its mentions), posted as chosen (thread reply, not broadcast, or channel message); a note records each message's `ts`. A missing, duplicated or reworded message, or one in another place, is a rejection.
+
+If the operator chose **after the deploy**: the last Merge step gets `manualReview: true`, and its onSuccessTask, after the ClickUp update, adds the note "Merged. Approve this review once the deploy finished; the next step then sends the Slack message."
+
+## 6. Conversation context (per workflow, English)
+
+It must let a stranger agent run the whole workflow. Include:
+
+- Program goal and this module's goal, with the definition of done
+- Module path, base branch, feature branch, port, safe-run flags
+- **Project QA rules** taken from the module's (and its dependencies') `AGENTS.md` / `CLAUDE.md`, copied in full so the executing agent has them even if it doesn't read those files. Where they are stricter or looser than §0 data safety, the project rules win.
+- QA type, QA dependencies (module, path, feature branch, port), viewports
+- **Contract rows**: the ones this module **provides** (with their exact names and the dev step that builds them) and the ones it **consumes** (provider module, its feature branch, the provider workflow ID). Dev steps that provide a row must keep the exact names; changing one is a contract change (see §8).
+- **QA case list** (modules with QA): numbered cases C1…Cn, each with title, viewport(s) or endpoint, the data it needs (and how to create it as disposable `QA-` data if it doesn't exist), and the expected result. Cover every acceptance criterion of every dev step with at least one case. This list is mandatory for QA: every case must end up passed.
+- **IDs**: this workflow's ID and name, ClickUp task ID, epic ID, all sibling workflow IDs in execution order, next workflow ID (or "last"), first/last flags
+- Exact ClickUp status names for "in progress" and "completed"
+- Rules from §0 (no hand-run commands, data safety, languages, ClickUp MCP only for ClickUp)
+- Merge policy: PRs stay open, each on its own branch, until every workflow has passed QA. Then either the operator approves the merges in execution order, or (release step, §5.1) the operator approves only the last workflow's PR and its release step merges the earlier ones in order. Say which one applies, and whether a Slack message is sent at the end (where, and after the last merge or after the deploy).
+- **Creation summary** block, the same fields as the final delivery (§10) in English. The QA agent copies it into the report.
+
+## 7. QA step (step 9, an agent step), what it must say
+
+### 7.0 Environment preflight (step 8 onSuccessTask)
+
+Before QA starts, check against the pipeline report and the context:
+
+- every served dependency runs from its **expected feature branch**, and its SHA matches that branch's head (not the base branch)
+- every installed library is the version packed from its feature branch
+- every contract row this module **consumes** is actually there: the endpoint answers, the field shows up in the response with the agreed name and type, the translation key exists, the library exports it
+
+If anything doesn't match, add a short English note saying what is wrong (e.g. "server served from master aa6991d, expected feat/x") and call `fail_attempt` on step 8 (§7.2) so its retry re-runs the serve pipeline. A missing consumed contract row is a **contract gap**: a retry won't fix it, but note "contract gap: <module> does not provide <item>" and call `fail_attempt` too, so Failure recovery reads the note and fixes the plan (or gives up). Never `abort_step`. QA never runs against the wrong environment, and nobody restarts services by hand to work around it.
+
+### 7.1 Coverage
+
+**Full coverage is mandatory.** Run every case in the context's QA case list, at every viewport it names (browser: both 390 px and 1440 px). "Not tested", "skipped", "partially tested" and "verified over HTTP only" are **not valid results**. When a case is blocked, the agent removes the blocker and runs it:
+
+- missing data → create disposable `QA-` data (§0) and delete it at the end
+- a consumed contract row is missing → that's a contract gap the preflight (§7.0) should have caught: note "contract gap: <module> does not provide <item>", write the report as failed and end the turn (§7.2)
+- the case needs something from another module that **is not in the contract** → it's a **plan gap**, not a bug to fix here. Don't implement it in another module's repo, and don't fake it in this one. Add a note "contract gap: <module> does not provide <item>", write the report as failed and end the turn (§7.2), so Failure recovery (or the operator) fixes the plan.
+- a setting has to change → change it, run the case, restore it, log it
+- a bug in the change → fix it and re-run that case and any case the fix could affect
+
+You may add cases you find along the way. You may never drop or merge planned cases.
+
+**Before running any case**, go through the whole list and set up each case's preconditions (data, settings, sign-in, cart contents). Cases that depend on the same data (e.g. the detail, variant and cart cases of a non-shippable product) share the same `QA-` records.
+
+**A case is atomic**: it passes only when **every** check in it ran and passed at every viewport. If the "actual" text says "not opened", "not read", "not run", "not checked" or "could not" about any part of the case, the case is not passed: go back and run that part.
+
+**Don't leave the app's own flows changed**: if a flow changes the state of a seed or test user (price list, cart, addresses, sign-in), restore it at the end, or use a `QA-` user made for the run.
+
+**Don't start or stop services by hand.** If a server dies during QA, add the note "server down: <port>", write the report as failed and end the turn (§7.2): Failure recovery adds the restart before the reopened QA step.
+
+1. Test everything the change touches:
+   - `api`: run this module's QA case script (`QA_BASE_URL=<base> node QA/<slug>/api-cases.mjs`, written in a dev step) against the running API, read its PASS/FAIL lines and results file, fix, and run it again until every case passes. Check status, body and side effects. The server runs with the safe-run flags (e.g. mail transport `file`).
+   - `browser`: free-browser (`~/.free-browser/bin/free-browser`). Every case at **390 px (mobile) and 1440 px (desktop)**. Check spacing between components horizontally and vertically, overflow, overlaps and alignment. Make sure DevTools network throttling is off, because it makes uploads time out.
+2. If something fails: fix it, then re-test. Log every fix (files, what changed, result of the re-test). When the re-test needs a rebuild or a server restart that the running servers don't do by themselves, write the report with status failed for this attempt, note the fix and "restart needed: <what> (step <n>)", and end the turn (§7.2): Failure recovery adds the stop/serve steps and reopens QA with the fix in place.
+3. Don't use real data or change real settings. If a setting must change, record before → during → restored.
+4. Write **`<module>/QA/<workflow-slug>/report.html`** in English. It is a single self-contained file, and **screenshots are embedded only inside the HTML** (base64, JPEG compressed, one mobile + one desktop per browser case; no separate image files). It must contain:
+   - **Header**: workflow ID, workflow name, agent, model, sandbox, permissions, subagents, templates used, ClickUp task ID + epic ID, date, overall status (**passed** or **failed** only; "partial" doesn't exist)
+   - **Creation summary** (copied from the context)
+   - **Tested environment**: branch + SHA of the module and of every dependency that was served, ports, base URL, mail mode
+   - **Cases**: ID, title, viewport(s) or endpoint, steps, expected, actual, result, embedded screenshots (browser) or request/response excerpts (api)
+   - **Coverage**: table of planned case → executed at 390 px / 1440 px (or endpoint) → result. The totals must show planned = executed = passed.
+   - **QA data**: every `QA-` record created, how it was created, and confirmation that it was deleted
+   - **Settings touched**: before → during → restored
+   - **Fixes during QA**: what failed, what was fixed, re-test result
+   - **Manual tests**: the same short English note as the Target note
+5. The report is committed with the code: it lives in the module repo on the feature branch and the PR step commits it.
+6. **Coverage check before finishing**: compare the report's cases with the planned list. If any planned case is missing, isn't at every viewport, or isn't passed, go back and run it. The overall status is passed only when every planned case passed; otherwise it is failed. Allowed results per case: `pass` or `fail`. `not tested`, `partial` and `blocked` are never a final result. Delete the `QA-` data and restore settings.
+7. **Passed**: add a short, plain English note on this step (`add_step_note`) with what the operator must test by hand, plus the report path.
+8. **A case still can't run or still fails after trying all of the above**: never report it as passed. Write the report with status failed, name the exact cases and what blocked each one (and what was tried to unblock it), add a short English note with the reason, and **end the turn** (§7.2). Do **not** stop the servers.
+
+### 7.2 Why QA is its own agent step, and how each agent fails its step
+
+QA runs as an **agent step** (kind task): it is judged against its acceptance criteria (§7.3), so a failed QA is rejected, retried in the same conversation, and then sent to Failure recovery like any other step. The agents of a command step are not judged, and their ways out don't recover: an on-failure agent cannot call `fail_attempt`, and `abort_step` / `set_step_status failed` stop the workflow with no retry and no recovery. A QA put in a command step's onSuccessTask/onFailureTask can therefore leave the workflow stopped without recovery.
+
+| Agent | When its work failed | What happens |
+|---|---|---|
+| QA agent step (step 9) | Write the report with status failed, add a short note with the exact blocker (failed cases, "restart needed: …", "server down: …", "contract gap: …") and **end the turn**. Never call `fail_attempt`, `abort_step` or `set_step_status`. | The judge rejects it; the step retries while retries last; then **Failure recovery** reads the notes and fixes the plan (adds restart steps, clarifies a case, …) and relaunches, or gives up. |
+| On-success agent of a command step (step 8 preflight) | `fail_attempt` `{ workflowId, stepId, reason }`, then end the turn. Also for a contract gap or an environment a retry can't fix. | Counts as a failed pipeline run: the pipeline re-runs while retries last, then Failure recovery. |
+| On-failure agent of a command step (lint, test, serve, setup) | Fix what it can, add a note, end the turn. Never `abort_step`. | The pipeline re-runs while retries last, then Failure recovery. |
+
+`abort_step` and `set_step_status` stay with the operator: no task text tells an agent to call them. Preflight task texts name `fail_attempt` with the workflow ID and the step ID, so the agent never has to guess. The servers stay up in every case.
+
+### 7.3 Acceptance criteria of the QA step
+
+Observable things the judge can check, for example: "`<module>/QA/<workflow-slug>/report.html` exists, its header status is passed, its coverage table lists every planned case C1–Cn at 390 px and 1440 px (or its endpoint) with result pass, planned = executed = passed = n, screenshots are embedded as base64 (no separate image files), the `QA-` data is deleted and settings restored per the report, and a manual-test note was added to this step." For `api`, add: "the case script's last run printed the summary line with failed=0 and its results file lists every case as pass."
+
+## 8. Chain task (PR step onSuccessTask)
+
+When the PR passes (the workflow then waits on its manual review):
+
+1. If there is a next workflow, read it with the Target MCP (`get_workflow`). Compare the contract rows this workflow **provides** with what it actually delivered (dev steps, QA report): names, types, defaults, endpoints. Then check whether any agent step, command step or QA case of the next workflow needs changes (contract differences, branch names, ports, inputs). A contract row the next workflow consumes but this workflow didn't deliver is a gap: don't start the next workflow; add a note and tell the operator. If yes, `edit_step` it, add a very short English note on the changed step saying what changed, and reflect the change in that workflow's ClickUp task (Spanish).
+2. Start it (`start_workflow`).
+3. If this is the last workflow, add a short English note: all PRs are open and every workflow has passed QA, so the operator can approve the merges in execution order (or, with the release step, approve only this PR: step 11b merges the earlier ones in order).
+
+## 9. Before you finish
+
+- `get_workflow` on each one. Confirm the step count and order, retries, the PR's `manualReview`, every onSuccess/onFailure task, and the context.
+- QA is an agent step (kind task) with acceptance criteria right after the serve step; no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
+- **Contract congruence**: every row has a provider dev step in an earlier (or the same) workflow whose acceptance criteria name the item exactly; every consumer dev step and QA case that needs another module points to a row; no gaps are left.
+- For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
+- Optional steps of the last workflow, when chosen: the release step sits between the PR and the Merge and names every earlier workflow's ID, PR step ID and Merge step ID in execution order; the Slack step is the very last step and carries the channel ID, thread `ts` values, mentions and the exact approved text; with "after the deploy", the last Merge step has `manualReview: true`.
+- Don't start any workflow unless the operator asks. Starting the first one sets off the chain.
+
+## 10. Final delivery (Spanish)
+
+For each workflow, in execution order:
+
+- ID del workflow · nombre
+- Agente · Modelo · Sandbox · Directorio · Permisos · Subagentes
+- Plantillas/pipelines usadas
+- Número de pasos real en Target (cuántos son de desarrollo)
+- ID de la task de ClickUp (como enlace)
+
+Then: the epic ID, the execution order (sequential or parallel) **with its reason**, how the merge gate works (which PR or PRs the operator approves, and whether the last workflow's release step merges the earlier ones), the Slack message if any (channel, thread, mentions, when it is sent), and any pipelines waiting for approval in the hub UI.

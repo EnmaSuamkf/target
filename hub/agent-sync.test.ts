@@ -56,14 +56,18 @@ test("syncSkills writes skill files for installed runners (Cursor under ~/.curso
 			actions.some((a) => a.harness === runner && a.action === "synced" && a.path.endsWith(path.join("create-workflow", "SKILL.md"))),
 			`${runner} got create-workflow`,
 		);
+		assert.ok(
+			actions.some((a) => a.harness === runner && a.action === "synced" && a.path.endsWith(path.join("build-workflow", "SKILL.md"))),
+			`${runner} got build-workflow`,
+		);
 	}
 });
 
-test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 9", () => {
-	assert.equal(TARGET_SKILL_VERSION, "9");
-	for (const name of ["create-workflow", "target-workflows"]) {
+test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 10", () => {
+	assert.equal(TARGET_SKILL_VERSION, "10");
+	for (const name of ["build-workflow", "create-workflow", "target-workflows"]) {
 		const source = fs.readFileSync(path.join(repoRoot(), "skills", name, "SKILL.md"), "utf8");
-		assert.match(source, /^TARGET_SKILL_VERSION: "9"$/m, `${name} carries the same stamp`);
+		assert.match(source, /^TARGET_SKILL_VERSION: "10"$/m, `${name} carries the same stamp`);
 		assert.match(source, /Failure recovery/, `${name} documents Failure recovery`);
 	}
 });
@@ -80,7 +84,7 @@ test("syncSkills rewrites an installed version 6 copy, then reports it unchanged
 		for (const dest of dests) {
 			assert.ok(first.some((a) => a.path === dest && a.action === "synced"), `${dest} rewritten`);
 			const content = fs.readFileSync(dest, "utf8");
-			assert.match(content, /^TARGET_SKILL_VERSION: "9"$/m);
+			assert.match(content, /^TARGET_SKILL_VERSION: "10"$/m);
 			assert.ok(!content.includes("old copy"));
 			assert.match(content, /Failure recovery/);
 		}
