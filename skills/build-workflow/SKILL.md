@@ -142,7 +142,7 @@ The step count is **not fixed**: it depends on how many dev steps the module nee
 
 **Module with QA `none` (library)**: 8 fixed steps + N dev steps. Same table without 8 (serve), 9 (QA) and 10 (stop), and no report. Lint, test and build are its validation.
 
-Every step uses the operator's `useSubagent` (agent steps), `retryIntervalSeconds: 15` when retries ≥ 1, and `manualReview: false` except the PR step (and the last Merge step when the Slack message waits for the deploy, §5.2). Command steps take no acceptanceCriteria or useSubagent (the hub refuses them). Agent steps always have acceptanceCriteria.
+Every step uses the operator's `useSubagent` (agent steps), `retryIntervalSeconds: 15` when retries ≥ 1, and `manualReview: false` except the PR step (and the last Merge step when the Slack message waits for the deploy, §5.2). A step that Failure recovery adds later always runs **without a subagent**, whatever the operator chose (the recovery rule in §6). Command steps take no acceptanceCriteria or useSubagent (the hub refuses them). Agent steps always have acceptanceCriteria.
 
 **Optional steps of the last workflow** (only when the operator chose them in §2):
 
@@ -197,6 +197,12 @@ It must let a stranger agent run the whole workflow. Include:
 - Rules from §0 (no hand-run commands, data safety, languages, ClickUp MCP only for ClickUp)
 - Merge policy: PRs stay open, each on its own branch, until every workflow has passed QA. Then either the operator approves the merges in execution order, or (release step, §5.1) the operator approves only the last workflow's PR and its release step merges the earlier ones in order. Say which one applies, and whether a Slack message is sent at the end (where, and after the last merge or after the deploy).
 - **Creation summary** block, the same fields as the final delivery (§10) in English. The QA agent copies it into the report.
+- **The recovery rule, always, copied word for word into every workflow of the program** (even when steps use subagents). The recovery agent never reads this skill; the context is what reaches it:
+
+  ```markdown
+  ## Failure recovery rule: added steps run without a subagent
+  This is for the Failure recovery agent. Every step a recovery adds must run inline, without a subagent: always send `"useSubagent": false` in the body of the recovery API's add-step request (`POST .../steps`). Never leave the field out: some hub versions turn the subagent on when it is missing. Before you relaunch, read the workflow again: if a step you added shows `useSubagent: true`, edit it to `false`. The operator asked for this; it applies whatever the other steps use.
+  ```
 
 ## 7. QA step (step 9, an agent step), what it must say
 
