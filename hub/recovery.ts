@@ -411,15 +411,21 @@ export function recoveryAddStep(recovery: Recovery, body: Record<string, unknown
 		throw new RecoveryApiError(400, "field_not_allowed", "pipelineInputs, onSuccessTask and onFailureTask belong to command steps");
 	}
 	if (kind === "task" && !fields.description) throw new RecoveryApiError(400, "invalid_field", "description must be a non-empty string");
+	// A step a recovery adds runs inline: the operator reads its work in the
+	// workflow's own conversation. Refused rather than silently dropped.
+	if (fields.useSubagent === true) {
+		throw new RecoveryApiError(400, "invalid_field", "a step added by a recovery runs without a subagent: useSubagent must be false");
+	}
 	const pipelineId = typeof rawPipeline === "string" && rawPipeline !== "" ? rawPipeline : null;
 	const step = engine(() =>
 		addStep(live.workflowId, fields.description ?? "", {
 			kind,
 			...(kind === "command" ? { pipelineId, pipelineInputs: fields.pipelineInputs ?? {} } : {}),
 			acceptanceCriteria: fields.acceptanceCriteria ?? null,
+			// Explicit: addStep turns the subagent on when the field is missing.
+			useSubagent: false,
 			...(fields.maxRetries !== undefined ? { maxRetries: fields.maxRetries } : {}),
 			...(fields.retryIntervalSeconds !== undefined ? { retryIntervalSeconds: fields.retryIntervalSeconds } : {}),
-			...(fields.useSubagent !== undefined ? { useSubagent: fields.useSubagent } : {}),
 			...(fields.manualReview !== undefined ? { manualReview: fields.manualReview } : {}),
 			...(fields.recoverOnFailure !== undefined ? { recoverOnFailure: fields.recoverOnFailure } : {}),
 			...(fields.maxRecoveries !== undefined ? { maxRecoveries: fields.maxRecoveries } : {}),
