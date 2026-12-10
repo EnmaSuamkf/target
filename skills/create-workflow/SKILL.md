@@ -8,7 +8,7 @@ description: >-
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form.
-TARGET_SKILL_VERSION: "9"
+TARGET_SKILL_VERSION: "10"
 managedBy: target
 ---
 
@@ -68,6 +68,7 @@ Explain it to the operator before asking, in about these words:
 - Normally, when a step uses up its retries, the workflow stops (`failed`).
 - With **Recover on failure** on, a step that fails for good — its judge rejects it with no retries left, its pipeline fails with no retries left, its on-success agent fails the attempt (`fail_attempt`) with no retries left, or it times out with no retries left — sends the workflow to `recovering` instead. A **recovery agent** (same agent CLI, sandbox, workdir and permissions as the workflow; only the model is the **Recovery model**) reads why it failed and **fixes the plan, never the code**: it may rewrite the failed step's description or acceptance criteria, change retries, a command step's pipeline inputs, and add, delete or move pending steps. Then it reopens the step and **relaunches** the workflow in the same conversation; the step's own agent writes the code when it runs again.
 - Every change leaves a "Recovery: … before → after" note on the step, and the operator is notified when it relaunches or gives up.
+- The steps it **adds** always run **without a subagent**, whatever the operator answers for the workflow's own steps (step 5 puts that rule in the conversation context).
 - It **gives up** when it cannot fix the plan, and a step gets at most **Max recoveries** recoveries (default `1`); after that it fails as before.
 - Infrastructure problems never trigger it: the hook or broker being down, a usage limit, an untrusted or revoked pipeline, a judge that could not run or gave an unreadable verdict, or an operator abort.
 - **QA is its own agent step**, never the on-success or on-failure agent of a command step (see "QA and other checks" in step 6). An agent step is judged against its acceptance criteria, so a failed QA is rejected, retried and recovered like any other step. The agent of a command step is not judged: an on-failure agent cannot call `fail_attempt`, and `abort_step` or `set_step_status failed` are operator decisions that never retry or recover, so a QA that fails there can stop the workflow with no recovery.
@@ -149,6 +150,12 @@ Write it so a stranger agent can start immediately. Include:
 - How steps relate (order, dependencies, what later steps inherit)
 - Operator decisions already made (runner, model, sandbox, workdir, permissions, subagent, Failure recovery and recovery model)
 - Anything said in this conversation that the executing agent would otherwise lose
+- **The recovery rule, always, copied word for word** (even when Failure recovery is off or steps use subagents: it can be turned on later, and the context cannot change once the workflow has started). The recovery agent never reads this skill; the context is what reaches it:
+
+  ```markdown
+  ## Failure recovery rule: added steps run without a subagent
+  This is for the Failure recovery agent. Every step a recovery adds must run inline, without a subagent: always send `"useSubagent": false` in the body of the recovery API's add-step request (`POST .../steps`). Never leave the field out: some hub versions turn the subagent on when it is missing. Before you relaunch, read the workflow again: if a step you added shows `useSubagent: true`, edit it to `false`. The operator asked for this; it applies whatever the other steps use.
+  ```
 
 Forbidden in context (and in step text): "as we discussed", "see above", "the user said", "continue from this chat", or any pointer that only this conversation can resolve.
 
@@ -211,4 +218,4 @@ If the template is only a skeleton and the operator's goal needs extra work, `ad
 
 Do not start the workflow unless they ask.
 
-Reply with name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), step count, and confirm that conversation context, acceptance criteria, and retries (≥ 2) are in place.
+Reply with name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place.

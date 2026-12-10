@@ -438,6 +438,13 @@ test("recovery API: token scoping (missing, random, admin, other workflow's, exp
 	assert.equal(added.status, 200, JSON.stringify(added.json));
 	const addedId = String((added.json.step as Record<string, unknown>).id);
 	assert.ok(db.listStepNotes(addedId).some((n) => n.content.startsWith("Recovery: added step")));
+	// A step a recovery adds never delegates: off when omitted, and true is refused.
+	assert.equal(getStep(addedId)?.useSubagent, false, "an added step runs without a subagent");
+	const stepsBefore = listSteps(workflow.id).length;
+	const delegating = await api("POST", `${base}/steps`, { reason: "r", description: "d", useSubagent: true }, bearer(token));
+	assert.equal(delegating.status, 400);
+	assert.match(JSON.stringify(delegating.json), /useSubagent must be false/);
+	assert.equal(listSteps(workflow.id).length, stepsBefore, "a refused step is not added");
 	const moved = await api("POST", `${base}/steps/${addedId}/move`, { reason: "later", direction: "down" }, bearer(token));
 	assert.equal(moved.status, 200, JSON.stringify(moved.json));
 	assert.ok(db.listStepNotes(addedId).some((n) => /Recovery: position: \d+ → \d+/.test(n.content)));

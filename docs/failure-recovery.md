@@ -115,7 +115,9 @@ steps, or code:
   `maxRetries`, `retryIntervalSeconds`, `useSubagent`, `manualReview`,
   `recoverOnFailure`, `maxRecoveries`, and for command steps `pipelineInputs`,
   `onSuccessTask`, `onFailureTask` (a step's kind and pipeline cannot change);
-- add a step, delete a pending step, move a pending step;
+- add a step (it always runs without a subagent: `useSubagent` is stored as
+  `false`, and `true` is refused with a `400`), delete a pending step, move a
+  pending step;
 - add a note, reopen the failed step, relaunch, give up.
 
 ## The recovery API
@@ -136,7 +138,7 @@ another hub).
 |---|---|
 | `GET /api/recovery/:wf` | The workflow and its steps, plus the failed step's result, error, judge reason, notes and a transcript excerpt. |
 | `PATCH /api/recovery/:wf/steps/:stepId` | Edit the failed step or a pending step. Body: the fields above plus `reason`. |
-| `POST /api/recovery/:wf/steps` | Add a step (`afterStepId` to place it; omit to append). |
+| `POST /api/recovery/:wf/steps` | Add a step (`afterStepId` to place it; omit to append). It runs without a subagent. |
 | `DELETE /api/recovery/:wf/steps/:stepId` | Delete a pending step. |
 | `POST /api/recovery/:wf/steps/:stepId/move` | Move a pending step: `{"direction":"up"|"down","reason":...}`. |
 | `POST /api/recovery/:wf/steps/:stepId/notes` | Add a note: `{"content":...}`. |
