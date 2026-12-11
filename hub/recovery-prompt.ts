@@ -11,12 +11,16 @@
  * and requests it can copy and paste.
  */
 import type { RecoveryFailureKind, Step } from "./db.ts";
+import { PUBLISHABLE_RUNNERS, PUBLISHABLE_SANDBOXES } from "./awb.ts";
+import { STANDALONE_PERMISSION_MODES } from "./standalone.ts";
 
 export interface RecoveryPromptInput {
 	workflowId: string;
 	workflowName: string;
 	/** The step that failed for good, as it stands now. */
 	step: Step;
+	/** Why the failed step, a standalone one, is out of this recovery's reach (see `standaloneEscalation`); null when it is not. */
+	escalates: string | null;
 	failureKind: RecoveryFailureKind;
 	/** Human wording of `failureKind`. */
 	failureLabel: string;
@@ -47,6 +51,8 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 	const auth = `-H 'Authorization: Bearer ${input.token}'`;
 	const json = `-H 'Content-Type: application/json'`;
 	const isCommand = step.kind === "command";
+	const isStandalone = step.kind === "standalone";
+	const inherited = (value: string | null) => value ?? "inherited";
 	const lines: string[] = [];
 	lines.push(
 		`You are the Failure recovery agent of the Target workflow "${input.workflowName}" (workflow id ${input.workflowId}).`,
@@ -57,7 +63,7 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 		clip(input.reason),
 		"",
 		"The failed step as it stands:",
-		`- kind: ${isCommand ? "command (runs a pipeline)" : "agent task"}`,
+		`- kind: ${isCommand ? "command (runs a pipeline)" : isStandalone ? "standalone (an agent task outside this workflow's conversation)" : "agent task"}`,
 		`- description: ${clip(step.description)}`,
 		...(isCommand
 			? [
@@ -66,6 +72,16 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 					`- onFailureTask: ${clip(step.onFailureTask)}`,
 				]
 			: [`- acceptanceCriteria: ${clip(step.acceptanceCriteria)}`]),
+		...(isStandalone
+			? [
+					`- standaloneRunner: ${inherited(step.standaloneRunner)}, standaloneModel: ${inherited(step.standaloneModel)}, standalonePermissionMode: ${inherited(step.standalonePermissionMode)}, standaloneSandbox: ${inherited(step.standaloneSandbox)}`,
+				]
+			: []),
+		...(input.escalates
+			? [
+					`- OUT OF YOUR REACH: ${input.escalates}. The hub refuses every edit of this step, also of its text. You may still change the steps around it.`,
+				]
+			: []),
 		`- maxRetries: ${step.maxRetries}, retryIntervalSeconds: ${step.retryIntervalSeconds}`,
 		`- recoveries: ${step.recoveryCount} of ${step.maxRecoveries} used (this one included)`,
 		"",
@@ -75,8 +91,10 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 		"## Rules",
 		"- NEVER create, edit or delete code or files in the working directory, and never run commands that change them. You change the plan only, through the recovery API below.",
 		"- Do not use the Target MCP or any other way to reach a Target hub: use only the requests below, with this token. The token works only for this workflow and only while this recovery runs; it expires when you relaunch, give up, or your turn ends.",
-		"- You may edit the failed step and any pending step (description, acceptanceCriteria, maxRetries, retryIntervalSeconds, useSubagent, manualReview, recoverOnFailure, maxRecoveries; for command steps also pipelineInputs, onSuccessTask, onFailureTask), add steps, delete or move pending steps, and add notes. You cannot change done steps, other workflows, the conversation context, or a step's kind or pipeline.",
+		"- You may edit the failed step and any pending step (description, acceptanceCriteria, maxRetries, retryIntervalSeconds, useSubagent, manualReview, recoverOnFailure, maxRecoveries; for command steps also pipelineInputs, onSuccessTask, onFailureTask; for standalone steps also standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox), add steps, delete or move pending steps, and add notes. You cannot change done steps, other workflows, the conversation context, or a step's kind or pipeline.",
 		"- A step you add always runs without a subagent: the hub stores it with useSubagent false and refuses true. Do not turn it on afterwards with an edit.",
+		`- A step of kind "standalone" is an agent task that runs OUTSIDE this workflow's conversation, in a session of its own: it is given this workflow's conversation context and its own description, not what the other steps said, and its final answer is handed to the next agent step. It may have its own agent, model, permission mode and sandbox; null means the workflow's. standaloneRunner: ${PUBLISHABLE_RUNNERS.join(", ")}. standaloneModel: a model id enabled for that agent. standalonePermissionMode: ${STANDALONE_PERMISSION_MODES.join(", ")}. standaloneSandbox: ${PUBLISHABLE_SANDBOXES.join(", ")}.`,
+		"- You can never create or edit a standalone step that asks for MORE than this workflow has: standaloneSandbox \"host\" in a workflow that runs in docker, or a standalonePermissionMode that is not the workflow's own, readOnly or plan (unless the workflow runs with bypassPermissions). When a step already asks for more, the hub refuses even an edit of its text. Request 1 shows such a step with \"editable\": false and the reason in \"escalates\". Only the operator can allow it: if the plan cannot be fixed without it, give up and say so.",
 		"- Every change needs a short `reason`; the hub records each change as a step note (before → after).",
 		"- Make the smallest change that makes the step achievable. If the description and the acceptance criteria contradict each other, make them consistent with the workflow's goal (read the conversation context and the other steps first). If retries were the problem, you may raise maxRetries.",
 		"- End your turn in exactly one of two ways:",
@@ -106,6 +124,8 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 		"",
 		"3. Add an agent step (afterStepId: insert right after that step; omit it to append at the end):",
 		`curl -s -X POST ${auth} ${json} ${api}/steps -d '{"reason":"<why>","description":"<what to do>","acceptanceCriteria":"<how to check it>","useSubagent":false,"maxRetries":1,"afterStepId":"<step id>"}'`,
+		"   A standalone step (leave out every setting it should take from the workflow):",
+		`curl -s -X POST ${auth} ${json} ${api}/steps -d '{"reason":"<why>","kind":"standalone","description":"<what to do, self-contained>","acceptanceCriteria":"<how to check it>","standalonePermissionMode":"readOnly","afterStepId":"<step id>"}'`,
 		"",
 		"4. Delete a pending step:",
 		`curl -s -X DELETE ${auth} ${json} ${api}/steps/<pending step id> -d '{"reason":"<why>"}'`,

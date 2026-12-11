@@ -63,12 +63,24 @@ test("syncSkills writes skill files for installed runners (Cursor under ~/.curso
 	}
 });
 
-test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 10", () => {
-	assert.equal(TARGET_SKILL_VERSION, "10");
+test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 11", () => {
+	assert.equal(TARGET_SKILL_VERSION, "11");
 	for (const name of ["build-workflow", "create-workflow", "target-workflows"]) {
 		const source = fs.readFileSync(path.join(repoRoot(), "skills", name, "SKILL.md"), "utf8");
-		assert.match(source, /^TARGET_SKILL_VERSION: "10"$/m, `${name} carries the same stamp`);
+		assert.match(source, /^TARGET_SKILL_VERSION: "11"$/m, `${name} carries the same stamp`);
 		assert.match(source, /Failure recovery/, `${name} documents Failure recovery`);
+	}
+});
+
+test("skills: all three explain standalone steps, and that acceptBypassRisk takes the operator's explicit yes", () => {
+	for (const name of ["build-workflow", "create-workflow", "target-workflows"]) {
+		const source = fs.readFileSync(path.join(repoRoot(), "skills", name, "SKILL.md"), "utf8");
+		assert.match(source, /kind: "standalone"/, `${name} names the kind`);
+		for (const told of ["standaloneModel", "standalonePermissionMode", "16 KiB", "next agent step"]) {
+			assert.ok(source.includes(told), `${name} mentions ${told}`);
+		}
+		assert.match(source, /not see(?:n)? the chat|\*\*not the chat\*\*/, `${name} says what it doesn't see`);
+		assert.match(source, /`acceptBypassRisk[^\n]*explicit yes/, `${name} asks the operator first`);
 	}
 });
 
@@ -84,7 +96,7 @@ test("syncSkills rewrites an installed version 6 copy, then reports it unchanged
 		for (const dest of dests) {
 			assert.ok(first.some((a) => a.path === dest && a.action === "synced"), `${dest} rewritten`);
 			const content = fs.readFileSync(dest, "utf8");
-			assert.match(content, /^TARGET_SKILL_VERSION: "10"$/m);
+			assert.match(content, /^TARGET_SKILL_VERSION: "11"$/m);
 			assert.ok(!content.includes("old copy"));
 			assert.match(content, /Failure recovery/);
 		}

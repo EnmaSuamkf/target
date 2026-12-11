@@ -25,6 +25,12 @@ act on: the result.
 | Pipeline run | One execution of a pipeline by a command step. It records each pipeline step's status, exit code, duration and log. |
 | Pipeline step | One entry of the YAML `steps:` list. Called a *job step* below to keep it apart from workflow steps. |
 
+A workflow step is one of three kinds: an **agent step** (`kind: "task"`), a turn
+of the workflow's conversation; a **command step** (`kind: "command"`), described
+here; or a **standalone step** (`kind: "standalone"`), an agent that runs outside
+that conversation, in a session of its own. See
+[`standalone-steps.md`](standalone-steps.md).
+
 ## Example
 
 ```yaml
@@ -365,7 +371,10 @@ the next agent step's prompt. The blocks come after the conversation preamble
 and the tool and resource catalogs, and before the step's own description. The
 lead line is `The hub ran these pipelines since your last step:`, and it
 appears once for all the blocks. If several command steps ran in a row, their
-blocks are added in order (`composeStepInput`, `hub/runner.ts`):
+blocks are added in order (`composeStepInput`, `hub/runner.ts`). The output of a
+[standalone step](standalone-steps.md#how-its-output-reaches-the-main-conversation)
+is delivered the same way, in the same list; when there is one, the lead line is
+`These steps ran outside this conversation since your last turn:`.
 
 ```
 The hub ran the pipeline "verify" before this step: success (1 tolerated failure).
@@ -421,7 +430,9 @@ step's result (`hub/step-results.ts`):
 
 ### `steps`
 
-- `kind` gains a third value: `"command"`.
+- `kind` gains a third value: `"command"`. (The first two are `"task"` and the
+  hub's own `"context"`. A fourth, `"standalone"`, came later: see
+  [`standalone-steps.md`](standalone-steps.md).)
 - New nullable columns `pipeline_id` and `pipeline_inputs` (JSON object).
 - New nullable column `pending_report`: the block for the agent, until it is
   delivered. `pending_report_delivered` is set once an agent dispatch has
@@ -689,7 +700,7 @@ pipeline's `inputs`.
 - **Settings → Secrets.** Names, set state and the last change. A value can be
   written and never read back; the field is cleared after save.
 - **Step editor.** The add-step form and the template editor have an **Agent /
-  Command** toggle. Command shows a pipeline picker, which marks pipelines that
+  Command / Standalone** toggle. Command shows a pipeline picker, which marks pipelines that
   still need approval, and one field per declared input. It hides acceptance
   criteria and the subagent switch. Two gaps remain, listed under
   [Phase 1 limitations](#phase-1-limitations).

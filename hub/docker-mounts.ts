@@ -84,6 +84,14 @@ function previousRunMounts(workflow: Partial<Pick<Workflow, "previousInstanceId"
 	return fs.existsSync(dir) ? [dir] : [];
 }
 
+/** Every mount the hub gives a docker run of this workflow: the defaults, its own, its step results and its previous run's. */
+export function workflowDockerMounts(
+	workflow: Pick<Workflow, "agentName" | "dockerMounts"> &
+		Partial<Pick<Workflow, "previousInstanceId" | "previousRunBlock">>,
+): string[] {
+	return mergeDockerMounts(effectiveDockerMounts(workflow.agentName, workflow.dockerMounts), previousRunMounts(workflow));
+}
+
 export function syncWorkflowDockerMounts(
 	workflow: Pick<Workflow, "hookUrl" | "agentName" | "dockerMounts"> &
 		Partial<Pick<Workflow, "previousInstanceId" | "previousRunBlock">>,
@@ -92,10 +100,7 @@ export function syncWorkflowDockerMounts(
 	if (runtime.sandbox?.kind !== "docker") return;
 	// The hook's list is replaced wholesale, so a scheduled run's previous-run
 	// mount has to be part of it or a Settings save would silently drop it.
-	replaceHookMounts(
-		workflow.hookUrl,
-		mergeDockerMounts(effectiveDockerMounts(workflow.agentName, workflow.dockerMounts), previousRunMounts(workflow)),
-	);
+	replaceHookMounts(workflow.hookUrl, workflowDockerMounts(workflow));
 }
 
 export function resyncAllDockerWorkflowMounts(workflows: Workflow[]): void {

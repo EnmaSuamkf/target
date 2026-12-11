@@ -219,3 +219,16 @@ export function stepResultsNote(agentName: string): string {
 		"this thread."
 	);
 }
+
+/**
+ * The same pointer for a standalone step, whose session never held the earlier
+ * steps at all: there is no thread to distrust, only files it has not read.
+ */
+export function standaloneResultsNote(agentName: string): string {
+	return (
+		`\n\nPrior steps' results are on disk at \`${stepResultsDir(agentName)}/\` — one \`<NN>-<slug>.md\` file per ` +
+		"completed step of this workflow, numbered in order, each holding that step's full result. You run outside the " +
+		"workflow's main conversation and have seen none of those steps: when you need to know what one of them " +
+		"produced, read its file."
+	);
+}

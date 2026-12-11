@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Step } from "../api/types.ts";
 import type { CanvasEdge, CanvasNode } from "../lib/canvasLayout.ts";
 import { edgePath, focusNodeId, layoutWorkflow } from "../lib/canvasLayout.ts";
+import { StandaloneMark } from "../components/StandaloneMark.tsx";
 import { queuedCanvasLabel, queuedReasonLabel, queuedStepTooltip, retryCanvasLabel } from "../lib/format.ts";
+import { STANDALONE_TITLE } from "../lib/standalone.ts";
 import styles from "./WorkflowCanvas.module.css";
 
 /**
@@ -232,6 +234,12 @@ export function WorkflowCanvas({
 				<li>
 					<span className={`${styles.swatch} ${styles.swatchSubagent}`} aria-hidden="true" /> runs in a subagent
 				</li>
+				{graph.nodes.some((n) => n.standalone) && (
+					<li>
+						<span className={`${styles.swatch} ${styles.swatchStandalone}`} aria-hidden="true" /> standalone: outside the
+						main conversation
+					</li>
+				)}
 				{graph.nodes.some((n) => n.kind === "branch_success") && (
 					<li>
 						<span className={`${styles.swatch} ${styles.swatchBranchSuccess}`} aria-hidden="true" /> agent if the pipeline passes
@@ -297,12 +305,14 @@ function StepCard({
 				styles.card,
 				styles[`state_${node.state}`],
 				isContext && styles.cardContext,
+				node.standalone && styles.cardStandalone,
 				node.selected && styles.cardSelected,
 			)}
+			{...(node.standalone ? { "data-canvas-standalone": true } : {})}
 			style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
 			onClick={() => onOpen(node.stepId)}
 			title={node.description}
-			aria-label={`${isContext ? "Conversation context" : `Step ${node.label}`} — ${stateText}. Opens this step in the list.`}
+			aria-label={`${isContext ? "Conversation context" : `Step ${node.label}`}${node.standalone ? ", standalone" : ""} — ${stateText}. Opens this step in the list.`}
 		>
 			<span className={styles.cardHead}>
 				<span className={styles.cardIndex}>{node.label}</span>
@@ -324,9 +334,21 @@ function StepCard({
 					retry {step.retryCount}/{step.maxRetries} · next at {new Date(step.retryAt).toLocaleTimeString()}
 				</span>
 			)}
-			{!isContext && (node.manualReview || node.inline || node.selected || node.command || (queued && step?.manualRun)) && (
+			{!isContext &&
+				(node.manualReview ||
+					node.inline ||
+					node.selected ||
+					node.command ||
+					node.standalone ||
+					(queued && step?.manualRun)) && (
 				<span className={styles.cardFoot}>
 					{node.command && <span className={styles.flag}>⌘ pipeline</span>}
+					{node.standalone && (
+						<span className={`${styles.flag} ${styles.flagStandalone}`} title={STANDALONE_TITLE}>
+							<StandaloneMark />
+							standalone
+						</span>
+					)}
 					{node.selected && <span className={styles.flag}>selected</span>}
 					{node.manualReview && <span className={styles.flag}>manual review</span>}
 					{node.inline && <span className={styles.flag}>inline</span>}

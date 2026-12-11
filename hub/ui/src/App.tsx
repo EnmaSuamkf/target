@@ -6,7 +6,6 @@ import type {
 	Account,
 	AttachmentField,
 	CloneWorkflowInput,
-	CopilotTokenRequired,
 	CreateWorkflowInput,
 	NotificationSettings,
 	NotificationSettingsInput,
@@ -65,6 +64,7 @@ import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts.ts";
 import { usePolling } from "./hooks/usePolling.ts";
 import { HandledError, asCopilotTokenRequired } from "./lib/copilotToken.ts";
 import { downloadJson, jsonFilename } from "./lib/download.ts";
+import { asPrivilegeRefusal, type PrivilegeRefusal } from "./lib/standalone.ts";
 import {
 	tcpToolChangeAction,
 	tcpToolNamesAtRisk,
@@ -72,7 +72,7 @@ import {
 	tcpUsageConfirmOptions,
 } from "./tcpUsageAlert.ts";
 import { resourceNamesAtRisk, resourceUsageConfirmOptions } from "./rciUsageAlert.ts";
-import { CreateWorkflowModal } from "./views/CreateWorkflowModal.tsx";
+import { CreateWorkflowModal, type CreateRefusal } from "./views/CreateWorkflowModal.tsx";
 import { LandingView } from "./views/LandingView.tsx";
 import { LoginView } from "./views/LoginView.tsx";
 import { ResetPasswordView } from "./views/ResetPasswordView.tsx";
@@ -605,17 +605,18 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 
 	// --- workflow actions ---
 
-	const handleCreate = async (input: CreateWorkflowInput): Promise<CopilotTokenRequired | null> => {
-		// The hub's structured "no GitHub token" refusal belongs in the token
-		// panel (handed back to the dialog), not in a generic error toast.
-		let refused: CopilotTokenRequired | null = null;
+	const handleCreate = async (input: CreateWorkflowInput): Promise<CreateRefusal | null> => {
+		// The hub's structured refusals are handed back to the dialog, not shown in
+		// a generic error toast: "no GitHub token" belongs in its token panel, and
+		// "a step asks for more than the workflow" is something to agree to there.
+		let refused: CreateRefusal | null = null;
 		const ok = await act("Could not create the workflow", async () => {
 			let workflow: Workflow;
 			try {
 				workflow = await api.createWorkflow(input);
 			} catch (err) {
-				refused = asCopilotTokenRequired(err);
-				throw refused ? new HandledError("copilot_token_required") : err;
+				refused = asCopilotTokenRequired(err) ?? asPrivilegeRefusal(err);
+				throw refused ? new HandledError("refused") : err;
 			}
 			setSelectedId(workflow.id);
 			toast.success(`Workflow "${workflow.name}" created.`);
@@ -684,9 +685,9 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 	 * confirmed: it creates something, changes nothing, and is undone by deleting
 	 * the copy.
 	 */
-	const handleCloneSubmit = async (input: CloneWorkflowInput): Promise<CopilotTokenRequired | null> => {
+	const handleCloneSubmit = async (input: CloneWorkflowInput): Promise<CreateRefusal | null> => {
 		if (!cloneSourceId) return null;
-		let refused: CopilotTokenRequired | null = null;
+		let refused: CreateRefusal | null = null;
 		const ok = await act(
 			"Could not clone the workflow",
 			async () => {
@@ -694,8 +695,8 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 				try {
 					clone = await api.cloneWorkflow(cloneSourceId, input);
 				} catch (err) {
-					refused = asCopilotTokenRequired(err);
-					throw refused ? new HandledError("copilot_token_required") : err;
+					refused = asCopilotTokenRequired(err) ?? asPrivilegeRefusal(err);
+					throw refused ? new HandledError("refused") : err;
 				}
 				setSelectedId(clone.id);
 				toast.success(`Workflow cloned as "${clone.name}".`);
@@ -989,14 +990,19 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 
 	// --- step actions ---
 
-	const handleAddStep = async (input: StepConfigInput, staged?: StagedStepImages): Promise<void> => {
-		if (!selectedId) return;
+	// Resolves true only when the step landed, so the form keeps what was typed
+	// when the hub refuses it. A step whose images then failed to upload did land:
+	// keeping the form would invite adding it twice.
+	const handleAddStep = async (input: StepConfigInput, staged?: StagedStepImages): Promise<boolean> => {
+		if (!selectedId) return false;
+		let added = false;
 		await act(
 			"Could not add the step",
 			async () => {
 				// The step has to exist before its images can be pinned to it, so the
 				// staged files are uploaded with the id the create just returned.
 				const step = await api.addStep(selectedId, input);
+				added = true;
 				if (staged) {
 					await uploadImages(selectedId, "description", step.id, staged.description);
 					await uploadImages(selectedId, "acceptance", step.id, staged.acceptance);
@@ -1004,11 +1010,13 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 			},
 			refreshCurrent,
 		);
+		return added;
 	};
 
-	const handleSaveStep = async (stepId: string, input: StepConfigInput): Promise<void> => {
-		if (!selectedId) return;
-		await act("Could not edit the step", () => api.editStep(selectedId, stepId, input), refreshCurrent);
+	// Resolves true only when the edit was stored, for the same reason.
+	const handleSaveStep = async (stepId: string, input: StepConfigInput): Promise<boolean> => {
+		if (!selectedId) return false;
+		return await act("Could not edit the step", () => api.editStep(selectedId, stepId, input), refreshCurrent);
 	};
 
 	const handleAddNote = async (stepId: string, content: string, theme: StepNoteTheme): Promise<void> => {
@@ -1209,16 +1217,28 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 		await act("Could not move the step", () => api.moveStep(selectedId, stepId, direction), refreshCurrent);
 	};
 
-	const handleAddStepsFromTemplate = async (templateId: string): Promise<void> => {
-		if (!selectedId) return;
-		await act(
+	// Resolves with the hub's refusal when one of the template's steps asks for
+	// more than the workflow has: the form shows it and lets the operator agree.
+	const handleAddStepsFromTemplate = async (
+		templateId: string,
+		acceptBypassRisk: boolean,
+	): Promise<boolean | PrivilegeRefusal> => {
+		if (!selectedId) return false;
+		let refused: PrivilegeRefusal | null = null;
+		const ok = await act(
 			"Could not add the template's steps",
 			async () => {
-				const result = await api.addStepsFromTemplate(selectedId, templateId);
-				toast.success(`Added ${result.added} step(s).`);
+				try {
+					const result = await api.addStepsFromTemplate(selectedId, templateId, { acceptBypassRisk });
+					toast.success(`Added ${result.added} step(s).`);
+				} catch (err) {
+					refused = asPrivilegeRefusal(err);
+					throw refused ? new HandledError("refused") : err;
+				}
 			},
 			refreshCurrent,
 		);
+		return refused ?? ok;
 	};
 
 	// --- template actions ---

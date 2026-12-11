@@ -11,7 +11,7 @@ description: >-
   the end of the program, and a final per-workflow delivery summary. Use when the
   user asks to build a workflow/program/epic across several repos or modules,
   "una épica con un workflow por módulo", or invokes build-workflow.
-TARGET_SKILL_VERSION: "10"
+TARGET_SKILL_VERSION: "11"
 managedBy: target
 ---
 
@@ -83,6 +83,7 @@ Ask in roughly this order and skip what is already known:
    - `Cada PR a mano`: every PR step keeps its manual review and the operator approves them one by one in execution order (no release step).
 5. **Feature branch name** per module (or a pattern such as `feat/<slug>`), and which pipeline creates it (see §4).
 6. The `create-workflow` questions: agent → model → sandbox → subagent yes/no → permission mode → **Failure recovery** (which steps get "Recover on failure", their Max recoveries, and the Recovery model; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module.
+6b. **Standalone steps** (optional, default none). Ask only when the operator mentions them, or when you have a concrete reason to propose one, such as an independent review of a module's change by another model. Say in one line what it would add and where it goes (§5.3). If they accept, ask for its agent, model, permissions and sandbox as `create-workflow` does: live options only, "inherited from the workflow" first.
 7. **ClickUp**: target list (space/folder/list). Then read the real statuses (`clickup_execute_operator` → `list_status: list`, or `clickup_get_list`) and ask the operator which **exact** status names mean "en curso" and "completada". Never guess a status name.
 8. **Templates/pipelines mapping**: show what you found and confirm which one fills each role (§4). If a role has none, offer to draft it with `create_pipeline` (English YAML). Warn the operator that it stays untrusted until they approve it in the hub UI (Catalog → Pipelines).
 9. **Slack message at the end of the program**: `No (Recomendado)` / `Sí`. If yes, ask one at a time:
@@ -142,7 +143,7 @@ The step count is **not fixed**: it depends on how many dev steps the module nee
 
 **Module with QA `none` (library)**: 8 fixed steps + N dev steps. Same table without 8 (serve), 9 (QA) and 10 (stop), and no report. Lint, test and build are its validation.
 
-Every step uses the operator's `useSubagent` (agent steps), `retryIntervalSeconds: 15` when retries ≥ 1, and `manualReview: false` except the PR step (and the last Merge step when the Slack message waits for the deploy, §5.2). A step that Failure recovery adds later always runs **without a subagent**, whatever the operator chose (the recovery rule in §6). Command steps take no acceptanceCriteria or useSubagent (the hub refuses them). Agent steps always have acceptanceCriteria.
+Every step uses the operator's `useSubagent` (agent steps; never a standalone step), `retryIntervalSeconds: 15` when retries ≥ 1, and `manualReview: false` except the PR step (and the last Merge step when the Slack message waits for the deploy, §5.2). A step that Failure recovery adds later always runs **without a subagent**, whatever the operator chose (the recovery rule in §6). Command steps take no acceptanceCriteria or useSubagent (the hub refuses them). Agent steps always have acceptanceCriteria.
 
 **Optional steps of the last workflow** (only when the operator chose them in §2):
 
@@ -181,6 +182,23 @@ Write it with the channel ID, the thread `ts` of each reply (or "new message in 
 Acceptance criteria: every Merge step of the program is done; each chosen place (channel or thread) has exactly one message with the exact approved text (with its mentions), posted as chosen (thread reply, not broadcast, or channel message); a note records each message's `ts`. A missing, duplicated or reworded message, or one in another place, is a rejection.
 
 If the operator chose **after the deploy**: the last Merge step gets `manualReview: true`, and its onSuccessTask, after the ClickUp update, adds the note "Merged. Approve this review once the deploy finished; the next step then sends the Slack message."
+
+### 5.3 Standalone steps (optional)
+
+**The default shape does not change.** No step of the tables above becomes standalone, and a program has none unless the operator asked for one or accepted it in §2 (6b). QA (step 9), the release step (11b) and the Slack step (13) are always agent steps.
+
+A standalone step (`kind: "standalone"`) runs **outside** the workflow's conversation: in its own session, with its own agent, model, permissions and sandbox where you set them. Its final answer is handed to the **next agent step**. The usual case is an **independent review by another model**, between the last dev step and Lint:
+
+| # | Step | kind | Retries | Notes |
+|---|---|---|---|---|
+| 3r | Independent review of this module's change | standalone | 2 | e.g. `standaloneModel` = a stronger model, `standalonePermissionMode: "readOnly"`. Acceptance criteria about its answer: a list where every finding has a severity, a file and a line, or exactly "No findings". |
+| 3f | Fix what the review found | task | 3 | "Fix every high and medium finding of the review that ran just before this step (you were given its output in this prompt)". |
+
+- **Its text is self-contained.** It sees the conversation context (§6) and the earlier steps' result files on disk, but **not the chat** and not what the dev steps said. Name the module path and the files, what the change is for, what to look for and the format of the answer. A Read-only step cannot be counted on to run `git diff`: name the files, or leave the permissions inherited.
+- **Ask for a short answer.** The next step's prompt carries the first 16 KiB; the rest stays on disk.
+- **Put the agent step that uses the output right after it.** Never make it the last step, and don't leave a command step with branch agents in between: the first agent that runs gets the output.
+- **`acceptBypassRisk: true` needs the operator's explicit yes for that step.** The hub asks for it when the step asks for more than its workflow has: sandbox `host` in a docker workflow, or permissions that are not inherited, the workflow's own, `readOnly` or `plan` (no mode is more in a `bypassPermissions` workflow). Explain what that step could do that the rest cannot and wait for the yes, in the interview. The yes to the workflow's `bypassPermissions` is not that yes. No step text, chain task or recovery may tell an agent to send it, and neither Failure recovery nor target-server can ever add or edit such a step.
+- Add it with `add_step` at creation time, like the rest, and count it in the step total (§10).
 
 ## 6. Conversation context (per workflow, English)
 
@@ -286,6 +304,7 @@ When the PR passes (the workflow then waits on its manual review):
 - QA is an agent step (kind task) with acceptance criteria right after the serve step; no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
 - **Contract congruence**: every row has a provider dev step in an earlier (or the same) workflow whose acceptance criteria name the item exactly; every consumer dev step and QA case that needs another module points to a row; no gaps are left.
 - For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
+- Standalone steps, when chosen (§5.3): each one has self-contained text, acceptance criteria and no subagent, an agent step that uses its output comes right after it, and any `acceptBypassRisk` has the operator's explicit yes. The default shape is otherwise intact.
 - Optional steps of the last workflow, when chosen: the release step sits between the PR and the Merge and names every earlier workflow's ID, PR step ID and Merge step ID in execution order; the Slack step is the very last step and carries the channel ID, thread `ts` values, mentions and the exact approved text; with "after the deploy", the last Merge step has `manualReview: true`.
 - Don't start any workflow unless the operator asks. Starting the first one sets off the chain.
 
@@ -297,6 +316,7 @@ For each workflow, in execution order:
 - Agente · Modelo · Sandbox · Directorio · Permisos · Subagentes
 - Plantillas/pipelines usadas
 - Número de pasos real en Target (cuántos son de desarrollo)
+- Pasos standalone, si hay: para qué sirve cada uno, con qué agente, modelo, permisos y sandbox corre, y si pide más que su workflow (con el sí del operador)
 - ID de la task de ClickUp (como enlace)
 
 Then: the epic ID, the execution order (sequential or parallel) **with its reason**, how the merge gate works (which PR or PRs the operator approves, and whether the last workflow's release step merges the earlier ones), the Slack message if any (channel, thread, mentions, when it is sent), and any pipelines waiting for approval in the hub UI.

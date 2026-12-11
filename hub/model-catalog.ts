@@ -211,6 +211,12 @@ export function enabledModels(runner: string, allowlist: ModelAllowlist, home: s
 	return view ? view.models.filter((m) => m.enabled).map(({ id, label, source }) => ({ id, label, source })) : [];
 }
 
+/** Why `model` can't be used for `runner`, or null when it can: only the ids Settings has enabled for that runner are accepted. */
+export function modelProblem(runner: string, model: string, allowlist: ModelAllowlist, home: string = os.homedir()): string | null {
+	if (enabledModels(runner, allowlist, home).some((m) => m.id === model)) return null;
+	return `model '${model}' is not enabled for ${runner} (enable it in Settings > Agent models, or add it as a custom id)`;
+}
+
 /**
  * Enabled models for every runner from one catalog build. `GET /api/runners?models=1`
  * uses this so a single "List models" click does not rebuild the catalog once per agent.

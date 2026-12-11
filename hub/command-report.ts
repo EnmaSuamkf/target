@@ -69,7 +69,7 @@ function lineCount(text: string): number {
 }
 
 /** Cuts a string to at most `maxBytes` UTF-8 bytes without splitting a character. */
-function cutToBytes(text: string, maxBytes: number): string {
+export function cutToBytes(text: string, maxBytes: number): string {
 	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
 	const cut = Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
 	// A split multi-byte character decodes to U+FFFD at the very end; drop it.

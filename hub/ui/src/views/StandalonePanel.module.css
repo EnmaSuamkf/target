@@ -1,0 +1,143 @@
+/* Inside a step's card, level with its other panes (StepItem.module.css). */
+.panel {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+	margin-left: calc(15px + var(--space-3));
+	padding: var(--space-2) var(--space-3);
+	border-left: 3px solid var(--standalone-500);
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+	background: var(--standalone-50);
+	font-size: var(--text-xs);
+	line-height: 1.5;
+}
+
+.facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-5);
+	margin: 0;
+	min-width: 0;
+}
+
+.fact {
+	min-width: 0;
+}
+
+.fact dt {
+	color: var(--text-muted);
+}
+
+.fact dd {
+	margin: 0;
+	color: var(--text);
+	font-weight: 550;
+	overflow-wrap: anywhere;
+}
+
+.inherited {
+	color: var(--text-muted);
+	font-weight: 400;
+	white-space: nowrap;
+}
+
+.delivery {
+	margin: 0;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.delivered {
+	color: var(--success-700);
+}
+
+.mark {
+	margin-right: var(--space-1);
+	font-weight: 700;
+}
+
+.toggle {
+	justify-self: start;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent-600);
+	font-family: inherit;
+	font-size: inherit;
+	font-weight: 550;
+	text-align: left;
+	cursor: pointer;
+}
+
+.toggle:hover {
+	text-decoration: underline;
+}
+
+.toggle:focus-visible {
+	outline: none;
+	border-radius: var(--radius-sm);
+	box-shadow: var(--ring);
+}
+
+.conversation {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.conversation :global(.hint) {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+/* The whole conversation can be long: it scrolls in its own pane so it never
+   pushes the next step off the page. */
+.preview {
+	max-height: 24rem;
+	overflow: auto;
+	overscroll-behavior: contain;
+	margin: 0;
+	padding: var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--text);
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+/* Keep in sync with MOBILE_QUERY in hooks/useIsMobile.ts. */
+@media (max-width: 768px) {
+	.panel {
+		margin-left: 0;
+		padding: var(--space-3);
+		font-size: var(--text-sm);
+	}
+
+	.facts {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-2) var(--space-3);
+	}
+
+	.toggle {
+		min-height: var(--tap-target);
+	}
+
+	.preview {
+		max-height: 18rem;
+	}
+
+	.buttons > :global(.btn) {
+		flex: 1;
+	}
+}

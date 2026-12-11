@@ -1,10 +1,11 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	AttachmentField,
 	OverridableStepStatus,
 	OverridableWorkflowStatus,
 	SessionInfo,
 	StagedStepImages,
+	StandaloneSettings,
 	Step,
 	StepConfigInput,
 	StepNoteTheme,
@@ -28,7 +29,9 @@ import { CopyTooltip } from "../components/CopyTooltip.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { ExpandableTextarea } from "../components/ExpandableTextarea.tsx";
+import { PrivilegeConfirm } from "../components/PrivilegeConfirm.tsx";
 import { ProgressBar } from "../components/Progress.tsx";
+import { StepKindToggle, type StepFormKind } from "../components/StepKindToggle.tsx";
 import { Switch } from "../components/Switch.tsx";
 import { usePermissions, requires } from "../hooks/usePermissions.ts";
 import { useStagedImages } from "../hooks/useStagedImages.ts";
@@ -39,6 +42,13 @@ import { canMoveStep } from "../lib/stepMove.ts";
 import { hasLiveSchedule, scheduleAvailability } from "../lib/scheduleForm.ts";
 import { isMissedOnce } from "../lib/scheduleNotices.ts";
 import { isArmedInstance, SCHEDULED_ARMED_TITLE } from "../lib/scheduleView.ts";
+import {
+	INHERIT_ALL,
+	standaloneConfirmed,
+	standaloneInput,
+	type PrivilegeRefusal,
+	type StandaloneWorkflow,
+} from "../lib/standalone.ts";
 import { isArchivable } from "../lib/workflowFilter.ts";
 import {
 	adoptNewlyVisibleSteps,
@@ -61,6 +71,7 @@ import { RenameWorkflowModal } from "./RenameWorkflowModal.tsx";
 import { ScheduleModal, type ScheduleSaveResult } from "./ScheduleModal.tsx";
 import { SeriesPanel } from "./SeriesPanel.tsx";
 import { SessionPanel } from "./SessionPanel.tsx";
+import { StandaloneStepFields } from "./StandaloneStepFields.tsx";
 import { StepItem } from "./StepItem.tsx";
 import { WorkflowCanvas } from "./WorkflowCanvas.tsx";
 import styles from "./WorkflowDetail.module.css";
@@ -219,8 +230,10 @@ export function WorkflowDetail({
 	onAttachImages: (field: AttachmentField, stepId: string | null, files: File[]) => Promise<boolean>;
 	onRemoveAttachment: (id: string) => void;
 	onOpenTerminal: () => void;
-	onAddStep: (input: StepConfigInput, staged?: StagedStepImages) => Promise<void>;
-	onSaveStep: (id: string, input: StepConfigInput) => Promise<void>;
+	/** Resolves true only when the hub stored the step, so a refused one keeps the form as it was typed. */
+	onAddStep: (input: StepConfigInput, staged?: StagedStepImages) => Promise<boolean>;
+	/** Same contract as `onAddStep`. */
+	onSaveStep: (id: string, input: StepConfigInput) => Promise<boolean>;
 	onRemoveStep: (id: string) => void;
 	onAbortStep: (id: string) => void;
 	/** The step whose Abort request is in flight, if any (its button reads "Aborting…"). */
@@ -243,7 +256,12 @@ export function WorkflowDetail({
 	onSetStepStatus: (id: string, status: OverridableStepStatus) => void;
 	/** Swaps a step with its neighbour, so it runs one place earlier or later. */
 	onMoveStep: (id: string, direction: "up" | "down") => void;
-	onAddStepsFromTemplate: (templateId: string) => Promise<void>;
+	/**
+	 * Resolves true when the steps were added, and with the hub's refusal when one
+	 * of them asks for more than this workflow has: the form shows it and sends
+	 * the request again with `acceptBypassRisk` once the operator agrees.
+	 */
+	onAddStepsFromTemplate: (templateId: string, acceptBypassRisk: boolean) => Promise<boolean | PrivilegeRefusal>;
 	onAddNote: (stepId: string, content: string, theme: StepNoteTheme) => Promise<void>;
 	onEditNote: (stepId: string, noteId: string, content: string, theme: StepNoteTheme) => Promise<void>;
 	onRemoveNote: (stepId: string, noteId: string) => Promise<void>;
@@ -288,6 +306,19 @@ export function WorkflowDetail({
 	// progress bar, which counts task steps only. It's rendered separately below.
 	const contextStep = useMemo(() => steps.find((s) => s.kind === "context") ?? null, [steps]);
 	const taskSteps = useMemo(() => steps.filter((s) => s.kind !== "context"), [steps]);
+	// What a standalone step inherits. Its own object, rebuilt only when one of
+	// the four changes: `workflow` is a new one on every poll, and pickers that
+	// re-rendered with it would close the dropdown an operator has open.
+	const { harness, model, permissionMode, sandbox } = workflow;
+	const standaloneWorkflow = useMemo<StandaloneWorkflow>(
+		() => ({ harness, model, permissionMode, sandbox }),
+		[harness, model, permissionMode, sandbox],
+	);
+	// The standalone step running right now, if any: the Conversation panel says
+	// that it isn't what that panel is showing.
+	const standaloneRunning = taskSteps.find(
+		(s) => s.kind === "standalone" && (s.status === "running" || s.status === "queued"),
+	);
 
 	useEffect(() => {
 		selectionSynced.current = false;
@@ -1010,6 +1041,7 @@ export function WorkflowDetail({
 								<StepItem
 									key={contextStep.id}
 									step={contextStep}
+									workflow={standaloneWorkflow}
 									selected={false}
 									onToggleSelected={toggleStep}
 									onSave={onSaveStep}
@@ -1052,6 +1084,7 @@ export function WorkflowDetail({
 									<StepItem
 										key={step.id}
 										step={step}
+										workflow={standaloneWorkflow}
 										selected={selection.has(step.id)}
 										onToggleSelected={toggleStep}
 										onSave={onSaveStep}
@@ -1082,6 +1115,7 @@ export function WorkflowDetail({
 						)}
 
 						<AddStepForm
+							workflow={standaloneWorkflow}
 							templates={templates}
 							onAdd={onAddStep}
 							onAddFromTemplate={onAddStepsFromTemplate}
@@ -1105,6 +1139,7 @@ export function WorkflowDetail({
 					canOpen={Boolean(sessionInfo?.sessionId ?? workflow.lastSessionId)}
 					onOpenTerminal={() => void handleOpenTerminal()}
 					opening={opening}
+					standaloneStep={standaloneRunning ? standaloneRunning.orderIndex + 1 : null}
 				/>
 			</div>
 
@@ -1162,15 +1197,18 @@ const TemplatePicker = memo(function TemplatePicker({
 });
 
 function AddStepForm({
+	workflow,
 	templates,
 	onAdd,
 	onAddFromTemplate,
 	sandboxed,
 	locked = false,
 }: {
+	/** What a standalone step inherits from. */
+	workflow: StandaloneWorkflow;
 	templates: Template[];
-	onAdd: (input: StepConfigInput, staged?: StagedStepImages) => Promise<void>;
-	onAddFromTemplate: (templateId: string) => Promise<void>;
+	onAdd: (input: StepConfigInput, staged?: StagedStepImages) => Promise<boolean>;
+	onAddFromTemplate: (templateId: string, acceptBypassRisk: boolean) => Promise<boolean | PrivilegeRefusal>;
 	/** A docker-sandboxed workflow cannot run command steps in this version (docs/pipelines.md, "Where a pipeline runs"). */
 	sandboxed: boolean;
 	/** A Failure recovery is running: the hub refuses new steps from the operator until it ends. */
@@ -1190,16 +1228,27 @@ function AddStepForm({
 	const [recoverOnFailure, setRecoverOnFailure] = useState(false);
 	const [maxRecoveries, setMaxRecoveries] = useState("1");
 	const [templateId, setTemplateId] = useState("");
+	// The hub refused to append the chosen template: one of its standalone steps
+	// asks for more than this workflow has. Kept until the operator agrees to it
+	// or picks another template.
+	const [templateRefusal, setTemplateRefusal] = useState<PrivilegeRefusal | null>(null);
+	const [acceptTemplateRisk, setAcceptTemplateRisk] = useState(false);
 	const [saving, setSaving] = useState(false);
-	// Agent or command. A command step runs a pipeline on the host; it has no
-	// criteria and no subagent, so those fields are hidden while it is selected.
-	const [kind, setKind] = useState<"agent" | "command">("agent");
+	// Agent, command or standalone. A command step runs a pipeline on the host; it
+	// has no criteria and no subagent, so those fields are hidden while it is
+	// selected. A standalone step has no subagent either, and four settings of
+	// its own.
+	const [kind, setKind] = useState<StepFormKind>("agent");
+	const [standalone, setStandalone] = useState<StandaloneSettings>(INHERIT_ALL);
+	const [acceptRisk, setAcceptRisk] = useState(false);
 	const [pipelineId, setPipelineId] = useState("");
 	const [pipelineInputs, setPipelineInputs] = useState<Record<string, string>>({});
 	const [commandReady, setCommandReady] = useState(false);
 	const [onSuccessTask, setOnSuccessTask] = useState("");
 	const [onFailureTask, setOnFailureTask] = useState("");
 	const isCommand = kind === "command";
+	const isStandalone = kind === "standalone";
+	const confirmed = !isStandalone || standaloneConfirmed(standalone, workflow, acceptRisk);
 	const { can } = usePermissions();
 	const canAdd = can("client.workflows.steps.add");
 
@@ -1207,6 +1256,8 @@ function AddStepForm({
 
 	const reset = (): void => {
 		setKind("agent");
+		setStandalone(INHERIT_ALL);
+		setAcceptRisk(false);
 		setPipelineId("");
 		setPipelineInputs({});
 		setOnSuccessTask("");
@@ -1228,7 +1279,7 @@ function AddStepForm({
 		if (saving) return;
 		if (isCommand) {
 			if (!pipelineId || !commandReady) return;
-		} else if (!trimmed) {
+		} else if (!trimmed || !confirmed) {
 			return;
 		}
 		setSaving(true);
@@ -1237,7 +1288,7 @@ function AddStepForm({
 			const retryInterval = intervalEnabled ? Math.max(0, parseInt(interval, 10) || 0) : 0;
 			// Always sent (agent and command steps alike), like the other toggles.
 			const recovery = { recoverOnFailure, maxRecoveries: parseMaxRecoveries(maxRecoveries) };
-			await onAdd(
+			const added = await onAdd(
 				isCommand
 					? {
 							kind: "command",
@@ -1263,21 +1314,35 @@ function AddStepForm({
 							maxRetries: retries,
 							retryIntervalSeconds: retryInterval,
 							...recovery,
+							// Last, because a standalone step's kind and subagent flag win.
+							...(isStandalone ? standaloneInput(standalone, workflow, acceptRisk) : {}),
 						},
 				staged.staged,
 			);
-			reset();
+			if (added) reset();
 		} finally {
 			setSaving(false);
 		}
 	};
 
+	// A refusal is about one template: choosing another one drops it, and with it
+	// whatever was agreed to. Stable, because the picker is memoised.
+	const pickTemplate = useCallback((id: string): void => {
+		setTemplateId(id);
+		setTemplateRefusal(null);
+		setAcceptTemplateRisk(false);
+	}, []);
+
 	const applyTemplate = async (): Promise<void> => {
 		if (!templateId || saving) return;
 		setSaving(true);
 		try {
-			await onAddFromTemplate(templateId);
-			setTemplateId("");
+			const outcome = await onAddFromTemplate(templateId, acceptTemplateRisk);
+			if (outcome === true) pickTemplate("");
+			else if (outcome !== false) {
+				setTemplateRefusal(outcome);
+				setAcceptTemplateRisk(false);
+			}
 		} finally {
 			setSaving(false);
 		}
@@ -1309,33 +1374,28 @@ function AddStepForm({
 	return (
 		<div className={styles.addForm}>
 			<form onSubmit={submit} className={styles.addFormInner}>
-				<div className={styles.kindToggle} role="radiogroup" aria-label="Step kind">
-					<button
-						type="button"
-						role="radio"
-						aria-checked={!isCommand}
-						className={`${styles.kindOption} ${!isCommand ? styles.kindOptionActive : ""}`}
-						onClick={() => setKind("agent")}
-						disabled={saving}
-					>
-						Agent
-					</button>
-					<button
-						type="button"
-						role="radio"
-						aria-checked={isCommand}
-						className={`${styles.kindOption} ${isCommand ? styles.kindOptionActive : ""}`}
-						onClick={() => setKind("command")}
-						disabled={saving || sandboxed}
-						title={sandboxed ? "Command steps run on the host only. This workflow runs in a docker sandbox." : undefined}
-					>
-						Command
-					</button>
-				</div>
+				<StepKindToggle
+					value={kind}
+					onChange={setKind}
+					commandBlocked={
+						sandboxed ? "Command steps run on the host only. This workflow runs in a docker sandbox." : undefined
+					}
+					disabled={saving}
+				/>
 				{isCommand && sandboxed && (
 					<p className="hint">
 						Command steps run on the host only, and this workflow runs in a docker sandbox. Use an agent step here.
 					</p>
+				)}
+				{isStandalone && (
+					<StandaloneStepFields
+						value={standalone}
+						onChange={setStandalone}
+						workflow={workflow}
+						accepted={acceptRisk}
+						onAccepted={setAcceptRisk}
+						disabled={saving}
+					/>
 				)}
 				{isCommand && (
 					<CommandStepFields
@@ -1357,7 +1417,13 @@ function AddStepForm({
 					<ExpandableTextarea
 						id="new-step-desc"
 						value={description}
-						placeholder={isCommand ? "Leave empty to use the pipeline's name" : "What the agent should do in this step…"}
+						placeholder={
+							isCommand
+								? "Leave empty to use the pipeline's name"
+								: isStandalone
+									? "What the agent should do. It can't see the chat, so say everything it needs…"
+									: "What the agent should do in this step…"
+						}
 						onChange={setDescription}
 						expandTitle="Edit task description"
 						attachments={staged.attachmentsFor("description")}
@@ -1415,7 +1481,7 @@ function AddStepForm({
 					/>
 				</div>
 
-				{!isCommand && (
+				{kind === "agent" && (
 				<div className={styles.gateRow}>
 					<div className={styles.gateText}>
 						<span className="label">Use subagent</span>
@@ -1481,9 +1547,19 @@ function AddStepForm({
 						type="submit"
 						className="btn btn--primary btn--sm"
 						disabled={
-							saving || !canAdd || locked || (isCommand ? !pipelineId || !commandReady : description.trim() === "")
+							saving ||
+							!canAdd ||
+							locked ||
+							!confirmed ||
+							(isCommand ? !pipelineId || !commandReady : description.trim() === "")
 						}
-						title={canAdd ? undefined : requires("client.workflows.steps.add")}
+						title={
+							!canAdd
+								? requires("client.workflows.steps.add")
+								: !confirmed
+									? "Confirm the warning about this step's settings first."
+									: undefined
+						}
 					>
 						{saving ? "Adding…" : "Add step"}
 					</button>
@@ -1507,17 +1583,34 @@ function AddStepForm({
 						Or append a template's steps
 					</label>
 					<div className={styles.templateControls}>
-						<TemplatePicker templates={templates} value={templateId} onChange={setTemplateId} />
+						<TemplatePicker templates={templates} value={templateId} onChange={pickTemplate} />
 						<button
 							type="button"
 							className="btn btn--sm"
 							onClick={() => void applyTemplate()}
-							disabled={!templateId || saving || !canAdd}
-							title={canAdd ? undefined : requires("client.workflows.steps.add")}
+							disabled={!templateId || saving || !canAdd || (templateRefusal !== null && !acceptTemplateRisk)}
+							title={
+								!canAdd
+									? requires("client.workflows.steps.add")
+									: templateRefusal !== null && !acceptTemplateRisk
+										? "Confirm the warning below first."
+										: undefined
+							}
 						>
 							Append
 						</button>
 					</div>
+					{templateRefusal && (
+						<PrivilegeConfirm
+							title="The hub didn't add these steps: one asks for more than this workflow allows"
+							reasons={[templateRefusal.message]}
+							accepted={acceptTemplateRisk}
+							onAccepted={setAcceptTemplateRisk}
+							acceptLabel="Append the template's steps anyway."
+							disabled={saving}
+							reveal
+						/>
+					)}
 					<p className="hint">All of the template's steps are appended, even ones already in this workflow.</p>
 				</div>
 			)}

@@ -19,6 +19,7 @@ import {
 	listTemplates,
 	open,
 	setTemplateSyncMeta,
+	TemplateStepError,
 	upsertServerTemplate,
 } from "./db.ts";
 import {
@@ -336,17 +337,26 @@ function upsertTemplates(items: CatalogItem[], syncedAt: string): CatalogSyncDom
 				})
 			: data.steps;
 		const wasServer = existing?.origin === "server";
-		upsertServerTemplate(
-			item.id,
-			{
-				name: item.name,
-				tags: data.tags,
-				steps,
-				tcpSelections,
-				resourceSelections,
-			},
-			"catalog",
-		);
+		try {
+			upsertServerTemplate(
+				item.id,
+				{
+					name: item.name,
+					tags: data.tags,
+					steps,
+					tcpSelections,
+					resourceSelections,
+				},
+				"catalog",
+			);
+		} catch (err) {
+			// A step of a kind only a newer hub knows. The rest of the catalog still
+			// syncs, and a copy of this template that is already here stays as it was.
+			if (!(err instanceof TemplateStepError)) throw err;
+			console.warn(`[catalog-sync] template ${item.id} ("${item.name}") not synced: ${err.message}`);
+			stats.skipped += 1;
+			continue;
+		}
 		if (wasServer) stats.updated += 1;
 		else stats.added += 1;
 	}
