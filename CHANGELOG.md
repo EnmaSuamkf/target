@@ -29,16 +29,16 @@ The current version is reported by every instance to the central server (see
   (version 11) explain it. See `docs/standalone-steps.md`.
 
 - **PR review in build-workflow.** The build-workflow skill (bundled skills
-  now version 12) can add a review of each module's PR after it is opened:
-  a standalone step runs `/code-review medium --comment` (it comments on the
-  PR and never fixes), the workflow's agent fixes what it found, commits and
-  pushes the fixes and answers each review comment, lint, install, test and
-  build run again, and a PR update step pushes the fixes to
-  the same PR and holds the merge gate (the PR step loses its manual review,
-  and the chain task moves to the PR update). The interview asks, one question
-  at a time, whether to add it and which agent, model and effort the review
-  step uses; the release step of the last workflow releases the PR update
-  steps.
+  now version 12) can review each module's PR before QA: the PR opens right
+  after the tests, a standalone step runs `/code-review medium --comment` (it
+  comments on the PR and never fixes), the workflow's agent fixes what it
+  found, commits and pushes the fixes and answers each review comment, lint,
+  install, test and build run again, and then serve, QA and stop run on the
+  reviewed code. A PR update after QA pushes the QA report and whatever QA
+  fixed, and holds the merge gate and the chain task. The interview asks, one
+  question at a time, whether to add it and which agent, model and effort the
+  review step uses; the release step of the last workflow releases the PR
+  update steps.
 
 - **Branch agents in command steps.** A command step can now hold an
   on-success agent and an on-failure agent, each one only a task (no acceptance
