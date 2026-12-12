@@ -6,8 +6,9 @@ description: >-
   a fixed step shape (checkout, install, one or more dev steps, lint, install,
   test, build, serve, QA with an HTML report committed to <module>/QA/, stop,
   PR, merge), an optional PR review after the PR (a standalone /code-review
-  that comments on the PR, a fix step by the workflow's agent, lint/install/
-  test/build and a PR update that holds the merge gate), sequential chaining
+  that comments on the PR, a fix step by the workflow's agent that commits,
+  pushes and answers each comment, lint/install/test/build and a PR update
+  that holds the merge gate), sequential chaining
   between workflows, PRs held unmerged until every
   module has passed QA (optionally released and merged in order by the last
   workflow, so the operator approves only one PR), an optional Slack message at
@@ -44,7 +45,7 @@ The skill is generic. It has no built-in modules, branches, or ports: you always
 
 **Interview**: ask **one question at a time** (`AskUserQuestion` in Claude Code, `AskQuestion` in Cursor; otherwise in chat). Put the recommended option first. Don't re-ask anything the request already answers. Create **nothing** until the interview is done.
 
-**No hand-run commands in Target steps**: every command (checkout, install, lint, test, build, serve, stop, PR, merge, HTTP checks, packaging) runs through a **Target template or pipeline**. Agents only edit code, read reports, write the QA report, drive the browser with free-browser for QA, and update ClickUp/Target through their MCPs. The ClickUp MCP is only for ClickUp. One exception: the **QA agent step** (§5 step 9) may run this module's own QA case scripts under `QA/` (e.g. `node QA/<slug>/api-cases.mjs`, with `QA_BASE_URL`) and single jest files (`npx jest <path>`) against the servers already running. It still never starts, stops or restarts services, installs, builds or commits.
+**No hand-run commands in Target steps**: every command (checkout, install, lint, test, build, serve, stop, PR, merge, HTTP checks, packaging) runs through a **Target template or pipeline**. Agents only edit code, read reports, write the QA report, drive the browser with free-browser for QA, and update ClickUp/Target through their MCPs. The ClickUp MCP is only for ClickUp. One exception: the **QA agent step** (§5 step 9) may run this module's own QA case scripts under `QA/` (e.g. `node QA/<slug>/api-cases.mjs`, with `QA_BASE_URL`) and single jest files (`npx jest <path>`) against the servers already running. It still never starts, stops or restarts services, installs, builds or commits. A second exception: the **PR review fix step** (R2, §5.4) commits and pushes its own fixes to the feature branch and replies to the review comments with `gh`.
 
 **Data safety**: never use real store/customer data. Never change or delete data that already existed (products, customers, orders, settings). Never send real email. If QA has to change a setting, record it, then restore it, and log it in the report. If a case needs data that doesn't exist, QA creates **disposable QA data**: every record's name/slug starts with `QA-`, it is created through the local API or seeds of the local environment, and it is deleted at the end of QA. All of it is logged in the report.
 
@@ -87,7 +88,7 @@ Ask in roughly this order and skip what is already known:
 5. **Feature branch name** per module (or a pattern such as `feat/<slug>`), and which pipeline creates it (see §4).
 6. The `create-workflow` questions: agent → model → sandbox → subagent yes/no → permission mode → **Failure recovery** (which steps get "Recover on failure", their Max recoveries, and the Recovery model; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module.
 6b. **Standalone steps** (optional, default none). Ask only when the operator mentions them, or when you have a concrete reason to propose one, such as an independent review of a module's change by another model. Say in one line what it would add and where it goes (§5.3). If they accept, ask for its agent, model, permissions and sandbox as `create-workflow` does: live options only, "inherited from the workflow" first. The PR review (6c) is asked separately.
-6c. **PR review** (§5.4). Explain it in Spanish in two lines: after the PR, a standalone step reviews it with `/code-review medium --comment` (it leaves the findings as comments on the PR and never fixes anything), the workflow's agent fixes what it found, lint/install/test/build run again and the same PR is updated; the merge gate moves to that update, so the operator approves already reviewed code. QA is not run again after the fixes. Then ask, **one question at a time**:
+6c. **PR review** (§5.4). Explain it in Spanish in two lines: after the PR, a standalone step reviews it with `/code-review medium --comment` (it leaves the findings as comments on the PR and never fixes anything), the workflow's agent fixes what it found, commits and pushes the fixes and answers each comment on the PR, lint/install/test/build run again and the same PR is updated; the merge gate moves to that update, so the operator approves already reviewed code. QA is not run again after the fixes. Then ask, **one question at a time**:
    1. `Sí (Recomendado)` / `No`. With `No`, the shape stays as in §5 and the questions below are skipped.
    2. **Agent** of the review step: live runners with `installed: true` only. Put `claude` first (Recommended): `/code-review` is a Claude Code skill; with another runner the step reviews by instructions instead (§5.4).
    3. **Model**: from that runner's `models[]`, a strong model first (Recommended), e.g. the newest Opus.
@@ -217,33 +218,35 @@ Seven steps between the PR step and the Merge step (before 11b in the last workf
 | # | Step | kind | Retries | Max recoveries | Notes |
 |---|---|---|---|---|---|
 | R1 | Code review of the PR | standalone | 2 | 2 | `standaloneRunner` / `standaloneModel` (and effort) from §2 6c; permissions and sandbox inherited; `useSubagent: false`. Text and acceptance criteria below. |
-| R2 | Fix the review findings | task (the workflow's agent) | 3 | 3 | Right after R1: it gets R1's answer in its prompt. Text and acceptance criteria below. |
+| R2 | Fix the findings, commit and push them, reply on the PR | task (the workflow's agent) | 3 | 3 | Right after R1: it gets R1's answer in its prompt. Text and acceptance criteria below. |
 | R3 | Lint | command | 3 | 2 | Same pipeline, inputs and onFailureTask as step 4. |
 | R4 | Install | command | 2 | 2 | Same as step 5. |
 | R5 | Test | command | 3 | 2 | Same as step 6; its onFailureTask also allows updating a test that a fix of R2 changed on purpose. |
 | R6 | Build (or pack) | command | 0 | 2 | Same as step 7. |
-| R7 | PR update | command (the PR pipeline again) | 3 | 3 | `manualReview: true`: the merge gate. Same pipeline and inputs as step 11, with the title `fix(<scope>): address the code review of the PR`. onSuccessTask: the chain task (§8). onFailureTask: like step 11's, for an existing PR (CI failing, conflicts with the base, wrong branch checked out; never force-push or merge). |
+| R7 | PR update | command (the PR pipeline again) | 3 | 3 | `manualReview: true`: the merge gate. Same pipeline and inputs as step 11, with the title `fix(<scope>): address the code review of the PR`. R2 already pushed the review fixes: R7 commits and pushes only what R3–R6 changed (if anything) and waits for CI. onSuccessTask: the chain task (§8). onFailureTask: like step 11's, for an existing PR (CI failing, conflicts with the base, wrong branch checked out; never force-push or merge). |
 
 The PR pipeline must be **rerunnable from the feature branch**: commit what is new, push, check CI, and never open a second PR. Check its description with `get_pipeline`; if it is not, tell the operator before creating anything.
 
 **R1 text** (self-contained, English; it does not see the chat):
 
 1. Get the PR number and URL with `gh pr view <feature branch> --json number,url` (reading only).
-2. With the `claude` runner: call the Skill tool with skill `code-review` and args `medium <number> --comment` (the same as typing `/code-review medium <number> --comment`). With another runner (no `/code-review`): read the diff with `gh pr diff <number>`, review it for correctness bugs against the plan in the context, and post each finding as an inline comment with `gh`. Never `--fix`; never edit, commit or push. Leave `QA/`, `*.tgz` and lockfiles out of the review.
-3. The final answer goes to R2. Short (at most 60 lines, English): the PR URL; then exactly "No findings", or a numbered list where each finding has its severity (important / nit / pre_existing), file:line, the bug in one line and its failure scenario; then "Posted N inline comments on the PR" (or why posting failed).
+2. With the `claude` runner: call the Skill tool with skill `code-review` and args `medium <number> --comment` (the same as typing `/code-review medium <number> --comment`). With another runner (no `/code-review`): read the diff with `gh pr diff <number>`, review it for correctness bugs against the plan in the context, and post each finding as an inline comment with `gh`. If the skill cannot post inline comments itself, post them with `gh api`. Never `--fix`; never edit, commit or push. Leave `QA/`, `*.tgz` and lockfiles out of the review.
+3. The final answer goes to R2. Short (at most 60 lines, English): the PR URL; then exactly "No findings", or a numbered list where each finding has its severity (important / nit / pre_existing), file:line, **the id of the inline comment posted for it** (R2 replies to it), the bug in one line and its failure scenario; then "Posted N inline comments on the PR" (or why posting failed).
 4. Findings never fail the step. It fails only when the review could not run (gh not authenticated, PR not found, skill missing).
 
-R1 acceptance criteria: the answer names the PR URL and is either exactly "No findings" or a list where every finding has a severity, a file:line and a failure scenario, followed by the comments line; no file was edited, committed or pushed; findings do not fail the step.
+R1 acceptance criteria: the answer names the PR URL and is either exactly "No findings" or a list where every finding has a severity, a file:line, the id of its inline comment and a failure scenario, followed by the comments line; no file was edited, committed or pushed; findings do not fail the step.
 
-**R2 text**:
+**R2 text** (the operator asked that this step commits, pushes and answers the review itself):
 
-- R1's answer was handed to you in this prompt; R1 also posted the findings as comments on the PR, readable with `gh pr view <branch> --comments` and `gh api repos/{owner}/{repo}/pulls/<number>/comments` (reading only).
+- R1's answer was handed to you in this prompt (each finding with the id of its inline comment); read the comments with `gh api repos/{owner}/{repo}/pulls/<number>/comments`.
 - "No findings": add the note "No findings to fix" and end the turn without changes.
 - Otherwise, for each finding: a real bug of this branch → you MUST edit the code (and its tests when behaviour changes) in this step, keeping what the context and the plan ask for, and never renaming a contract item (§2, 3b) that another module uses. Wrong, against the plan, or older than this branch → change nothing for it.
-- Only lint, the full test suite, install, build and git commands are forbidden (R3–R7 run them and push the fixes to the same PR); `npx eslint <file>` and `npx jest <path>` on the touched files are allowed. Don't commit or push, don't touch `QA/`, and in a library don't change the version.
-- End with a short English note: "Fixed: <finding → file>" and "Dismissed: <finding → reason>".
+- Check the fixes with `npx eslint <file>` and `npx jest <path>` on the touched files. The full lint, the full test suite, install and build are forbidden here (R3–R6 run them). Don't touch `QA/`, and in a library don't change the version.
+- **Commit and push**: on the feature branch, `git add` only the files you changed (never `QA/`, build output, coverage, logs, `*.tgz`, state files or secrets); one commit `fix(<scope>): address the code review findings` ending with the agent's `Co-Authored-By` line; `git push origin <feature branch>`. Never force-push, never push to the base branch, never merge.
+- **Reply to every R1 comment** with `gh api repos/{owner}/{repo}/pulls/<number>/comments/<comment id>/replies -f body="…"`, in English, one line: "Fixed in <short sha>: <what changed>" or "Not changed: <reason>". Read each thread first, so a retry never replies twice.
+- End with a short English note: the commit sha, "Fixed: <finding → file>", "Dismissed: <finding → reason>" and how many comments got a reply.
 
-R2 acceptance criteria: every finding of R1 is either fixed in the code (with its test when behaviour changed) or listed as dismissed with a reason in a note on this step, or the note says "No findings to fix"; nothing was committed or pushed; nothing under `QA/` changed.
+R2 acceptance criteria: every finding of R1 is either fixed in the code (with its test when behaviour changed) or dismissed with a reason; the fixes are in one commit pushed to the feature branch (no force push; nothing under `QA/`, build output or secrets committed); every R1 comment has exactly one reply (fixed with the commit sha, or not changed with the reason); a note lists the commit, the fixed and dismissed findings and the reply count. Or the note says "No findings to fix".
 
 ## 6. Conversation context (per workflow, English)
 
@@ -346,7 +349,7 @@ It goes on the merge-gate step: R7 PR update with the PR review (§5.4), otherwi
 ## 9. Before you finish
 
 - `get_workflow` on each one. Confirm the step count and order, retries, that only the merge-gate step has `manualReview` (plus the last Merge with "after the deploy"), every onSuccess/onFailure task, and the context.
-- PR review, when chosen (§5.4): R1–R7 sit between the PR and the Merge (before 11b); the PR step has no `manualReview` and no chain task; R7 has `manualReview: true` and the chain task; R1 is standalone with the chosen agent and model and no subagent, and R2 comes right after it; the release step names the R7 step IDs.
+- PR review, when chosen (§5.4): R1–R7 sit between the PR and the Merge (before 11b); the PR step has no `manualReview` and no chain task; R7 has `manualReview: true` and the chain task; R1 is standalone with the chosen agent and model and no subagent, and returns the comment id of each finding; R2 comes right after it and commits, pushes and replies to every comment; the release step names the R7 step IDs.
 - QA is an agent step (kind task) with acceptance criteria right after the serve step; no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
 - **Contract congruence**: every row has a provider dev step in an earlier (or the same) workflow whose acceptance criteria name the item exactly; every consumer dev step and QA case that needs another module points to a row; no gaps are left.
 - For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
