@@ -8,7 +8,7 @@ description: >-
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form.
-TARGET_SKILL_VERSION: "11"
+TARGET_SKILL_VERSION: "12"
 managedBy: target
 ---
 
