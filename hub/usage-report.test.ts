@@ -208,7 +208,8 @@ test("context percentage is against the model's real window, and is 0 rather tha
 
 test("the report event is built from usageSnapshot, so the wire can't drift from the meter", () => {
 	const source = read("workflow.ts");
-	assert.match(source, /reportEmit\(\s*"usage\.snapshot",[\s\S]{0,200}data: usageSnapshot\(u, runtime\.harness\),/);
+	// `marks` only adds keys, and only for a standalone step (see standalone-steps.test.ts).
+	assert.match(source, /reportEmit\(\s*"usage\.snapshot",[\s\S]{0,200}data: \{ \.\.\.usageSnapshot\(u, runtime\.harness\), \.\.\.marks \},/);
 	// The old hand-rolled payload, which is what quoted the bare field.
 	assert.doesNotMatch(source, /input_tokens: u\.inputTokens/);
 });
@@ -276,8 +277,8 @@ test("usageSnapshot carries the runner id as `agent` for each runner, and omits 
 	}
 });
 
-test("reportUsageSnapshot threads the workflow's harness into the payload", () => {
-	assert.match(read("workflow.ts"), /const runtime = hookRuntime\(workflow\.hookUrl\);[\s\S]{0,600}usageSnapshot\(u, runtime\.harness\)/);
+test("reportUsageSnapshot threads the harness the step runs on into the payload", () => {
+	assert.match(read("workflow.ts"), /const \{ runtime \} = stepTarget\(step, workflow\);[\s\S]{0,600}usageSnapshot\(u, runtime\.harness\)/);
 });
 
 // --- cost_usd: only a figure the runner itself recorded, never computed here ---

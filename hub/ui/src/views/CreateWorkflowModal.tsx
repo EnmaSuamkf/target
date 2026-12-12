@@ -28,10 +28,12 @@ import { DirectoryBrowser } from "../components/DirectoryBrowser.tsx";
 import { DockerMountEditor } from "../components/DockerMountEditor.tsx";
 import { Field } from "../components/Field.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { PrivilegeConfirm } from "../components/PrivilegeConfirm.tsx";
 import { usePermissions, requires } from "../hooks/usePermissions.ts";
 import { isUsableCopy, templateOptionLabel } from "../lib/catalogCopy.ts";
 import { needsCopilotToken, tokenInfoLine, tokenSubmitBlock } from "../lib/copilotToken.ts";
 import { prettyPath, relativeTime, truncate } from "../lib/format.ts";
+import type { PrivilegeRefusal } from "../lib/standalone.ts";
 import styles from "./CreateWorkflowModal.module.css";
 
 /**
@@ -89,6 +91,14 @@ import styles from "./CreateWorkflowModal.module.css";
  * Leaving them in would offer to seed a second set of steps on top of the
  * copied ones, and a second context to fight the copied one. What they'd have
  * decided is stated instead, above the form, as what is about to be copied.
+ *
+ * ## Steps that ask for more than the workflow has
+ *
+ * A template, or the workflow being cloned, can carry standalone steps with
+ * permissions or a sandbox of their own. When what this form creates would give
+ * them more than the workflow itself gets, the hub refuses, and the refusal is
+ * shown here (`PrivilegeConfirm`) for the operator to agree to or to change the
+ * form. Agreeing sends the same request again with `acceptBypassRisk`.
  */
 
 const PERMISSION_OPTIONS: { value: "" | PermissionMode; label: string; description: string }[] = [
@@ -178,6 +188,9 @@ function conversationOptionLabel(option: Conversation): string {
 	return `${truncate(option.title, 48)} · ${dir} · ${relativeTime(option.updatedAt)}`;
 }
 
+/** The refusals this dialog answers itself, instead of leaving them to a toast. */
+export type CreateRefusal = CopilotTokenRequired | PrivilegeRefusal;
+
 /** What a clone is proposed as — mirrors the hub's `cloneName` (hub/workflow.ts). */
 function cloneName(name: string): string {
 	return `Clone - ${name}`;
@@ -197,13 +210,14 @@ export function CreateWorkflowModal({
 	source?: Workflow | null;
 	onClose: () => void;
 	/**
-	 * Resolves with the hub's structured `copilot_token_required` refusal when
-	 * that is why it failed (the caller already skipped its error toast), so the
-	 * token panel can open with the server's message; void/null otherwise.
+	 * Resolves with the hub's structured refusal when that is why it failed (the
+	 * caller already skipped its error toast): `copilot_token_required`, which
+	 * opens the token panel with the server's message, or
+	 * `accept_bypass_risk_required`, which asks to confirm it. void/null otherwise.
 	 */
-	onCreate: (input: CreateWorkflowInput) => Promise<CopilotTokenRequired | null | void>;
+	onCreate: (input: CreateWorkflowInput) => Promise<CreateRefusal | null | void>;
 	/** Called instead of `onCreate` in clone mode; same contract. */
-	onClone: (input: CloneWorkflowInput) => Promise<CopilotTokenRequired | null | void>;
+	onClone: (input: CloneWorkflowInput) => Promise<CreateRefusal | null | void>;
 }): React.JSX.Element {
 	const { can } = usePermissions();
 	const canCreate = can("client.workflows.create");
@@ -263,6 +277,10 @@ export function CreateWorkflowModal({
 	// the server's own message when its check disagreed with ours at submit.
 	const [tokenStatus, setTokenStatus] = useState<CopilotTokenStatus | null>(null);
 	const [tokenNotice, setTokenNotice] = useState<string | null>(null);
+	// The hub refused because a standalone step would get more than this workflow,
+	// and whether the operator agreed to that.
+	const [privilegeRefusal, setPrivilegeRefusal] = useState<PrivilegeRefusal | null>(null);
+	const [acceptPrivileges, setAcceptPrivileges] = useState(false);
 	const [defaultDockerMounts, setDefaultDockerMounts] = useState<string[]>([]);
 	const [dockerMounts, setDockerMounts] = useState<string[]>([]);
 
@@ -375,6 +393,14 @@ export function CreateWorkflowModal({
 		setRunner(next);
 		setModel(modelFor(next));
 	};
+
+	// A refusal is about the exact choices that were sent: changing any of the
+	// ones it depends on drops it, and what was agreed to with it. The next
+	// submit asks the hub again.
+	useEffect(() => {
+		setPrivilegeRefusal(null);
+		setAcceptPrivileges(false);
+	}, [open, source?.id, templateId, permissionMode, sandbox, runner]);
 
 	// The conversation list is per runtime — that IS the agent filter — so it is
 	// refetched whenever the selected runtime changes, and any conversation
@@ -557,8 +583,19 @@ export function CreateWorkflowModal({
 		name.trim() !== "" &&
 		!unusableConversation &&
 		(!bypass || acceptRisk) &&
+		(privilegeRefusal === null || acceptPrivileges) &&
 		!saving &&
 		canCreate;
+
+	const showRefusal = (refused: CreateRefusal): void => {
+		if (refused.error === "accept_bypass_risk_required") {
+			setPrivilegeRefusal(refused);
+			setAcceptPrivileges(false);
+			return;
+		}
+		setTokenStatus(refused.status);
+		setTokenNotice(refused.message);
+	};
 
 	const submit = async (ev: React.FormEvent): Promise<void> => {
 		ev.preventDefault();
@@ -581,13 +618,10 @@ export function CreateWorkflowModal({
 					image: sandbox === "docker" ? image.trim() : "",
 					...(sandbox === "docker" ? { dockerMounts } : {}),
 					permissionMode,
-					...(bypass ? { acceptBypassRisk: true } : {}),
+					...(bypass || privilegeRefusal ? { acceptBypassRisk: true } : {}),
 				};
 				const refused = await onClone(input);
-				if (refused) {
-					setTokenStatus(refused.status);
-					setTokenNotice(refused.message);
-				}
+				if (refused) showRefusal(refused);
 				return;
 			}
 			const input: CreateWorkflowInput = { name: name.trim() };
@@ -605,12 +639,9 @@ export function CreateWorkflowModal({
 				// server (a workflow still can't be born with free-text context).
 				if (conversationNote.trim()) input.conversationNote = conversationNote.trim();
 			}
-			if (bypass) input.acceptBypassRisk = true;
+			if (bypass || privilegeRefusal) input.acceptBypassRisk = true;
 			const refused = await onCreate(input);
-			if (refused) {
-				setTokenStatus(refused.status);
-				setTokenNotice(refused.message);
-			}
+			if (refused) showRefusal(refused);
 		} finally {
 			setSaving(false);
 		}
@@ -1066,6 +1097,24 @@ export function CreateWorkflowModal({
 							</select>
 						)}
 					</Field>
+				)}
+
+				{privilegeRefusal && (
+					<PrivilegeConfirm
+						title={
+							source
+								? "The hub didn't clone it: a step asks for more than the clone allows"
+								: "The hub didn't create it: a step asks for more than the workflow allows"
+						}
+						reasons={[privilegeRefusal.message]}
+						accepted={acceptPrivileges}
+						onAccepted={setAcceptPrivileges}
+						acceptLabel={
+							source ? "Clone the workflow with that step anyway." : "Create the workflow with that step anyway."
+						}
+						disabled={saving}
+						reveal
+					/>
 				)}
 			</form>
 		</Modal>

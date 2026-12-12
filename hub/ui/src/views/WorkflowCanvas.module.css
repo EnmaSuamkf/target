@@ -189,6 +189,17 @@
 	background: var(--surface-sunken);
 }
 
+/* A standalone step: a dashed frame standing off the card, i.e. a step that is
+   on the spine but not inside the conversation the others share. A frame, not a
+   border or a fill, because those two say how a card is GOING (and a dashed
+   border already means a retry wait). It is drawn in the gap around the card,
+   which is far wider than it, so it can't touch a neighbour. */
+.cardStandalone,
+.cardStandalone:focus-visible {
+	outline: 2px dashed var(--standalone-500);
+	outline-offset: 4px;
+}
+
 /* A step ticked for the next run. Deliberately a ring rather than a fill: the
    card's own colour is its status, and the two must not compete. */
 .cardSelected {
@@ -261,6 +272,10 @@
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 3;
 	line-clamp: 3;
+	/* As tall as those lines, not as its row: stretched, it would show the top half
+	   of the line after the last one. */
+	align-self: start;
+	max-height: 100%;
 }
 
 .cardSubtitle {
@@ -290,6 +305,16 @@
 	color: var(--text-subtle);
 	font-size: 0.6875rem;
 	white-space: nowrap;
+}
+
+.flagStandalone {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	border-color: var(--standalone-200);
+	background: var(--standalone-50);
+	color: var(--standalone-700);
+	font-weight: 600;
 }
 
 /* --- card states: the same hues the badges use --- */
@@ -662,6 +687,15 @@
 	border: 1px dashed var(--border-strong);
 	border-left: 3px solid var(--gray-300);
 	border-radius: 2px;
+	background: var(--surface);
+}
+
+.swatchStandalone {
+	border: 1px solid var(--border-strong);
+	outline: 1px dashed var(--standalone-500);
+	outline-offset: 1px;
+	/* The outline takes no room of its own: without this it touches the label. */
+	margin: 0 2px;
 	background: var(--surface);
 }
 

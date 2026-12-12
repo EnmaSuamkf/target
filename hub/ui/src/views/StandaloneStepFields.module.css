@@ -1,0 +1,50 @@
+.fields {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+/* What a standalone step is, said before anything is asked about it. */
+.help {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border-left: 3px solid var(--standalone-500);
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+	background: var(--standalone-50);
+	color: var(--gray-700);
+	font-size: var(--text-xs);
+	line-height: 1.55;
+}
+
+/* Two columns of two; `align-items: start` so a hint under one picker doesn't
+   stretch the one beside it. */
+.grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: start;
+	gap: var(--space-3);
+}
+
+/* A long option (a model's full id) must be cut inside the picker rather than
+   widening the form. */
+.grid select {
+	min-width: 0;
+	text-overflow: ellipsis;
+}
+
+@media (max-width: 560px) {
+	.grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* Keep in sync with MOBILE_QUERY in hooks/useIsMobile.ts. */
+@media (max-width: 768px) {
+	.grid {
+		gap: var(--space-4);
+	}
+
+	.help {
+		font-size: var(--text-sm);
+	}
+}

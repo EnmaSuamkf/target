@@ -63,6 +63,7 @@ import type {
 	PermissionsState,
 	Step,
 	StepConfigInput,
+	StepConversation,
 	StepNote,
 	StepNoteInput,
 	Resource,
@@ -634,6 +635,14 @@ export function openStepTerminal(workflowId: string, stepId: string): Promise<un
 }
 
 /**
+ * Reads a step's own conversation without opening anything. Admin-gated like
+ * `openStepTerminal` above: it returns what was said in it.
+ */
+export function getStepConversation(workflowId: string, stepId: string): Promise<StepConversation> {
+	return request<StepConversation>(`/api/workflows/${workflowId}/steps/${stepId}/conversation`, { admin: true });
+}
+
+/**
  * Force-fails a step whose dispatch never called back, preserving its session —
  * and, on a step held at its manual-review gate, refuses the result instead:
  * the step fails and the workflow stops with it. Same route either way; the
@@ -652,14 +661,24 @@ export async function abortStep(
 	return { workflow: data.workflow, abort: data.abort ?? null };
 }
 
-/** Appends all of a template's steps, whether or not the workflow already has steps worded the same way. */
+/**
+ * Appends all of a template's steps, whether or not the workflow already has steps worded the same way.
+ *
+ * The hub refuses a template with a standalone step that asks for more than the
+ * workflow has, unless `acceptBypassRisk` says the operator agreed to it.
+ */
 export function addStepsFromTemplate(
 	workflowId: string,
 	templateId: string,
+	options?: { acceptBypassRisk?: boolean },
 ): Promise<{ workflow: Workflow; steps: Step[]; added: number }> {
 	return request<{ workflow: Workflow; steps: Step[]; added: number }>(
 		`/api/workflows/${workflowId}/steps/from-template`,
-		{ method: "POST", admin: true, body: json({ templateId }) },
+		{
+			method: "POST",
+			admin: true,
+			body: json({ templateId, ...(options?.acceptBypassRisk ? { acceptBypassRisk: true } : {}) }),
+		},
 	);
 }
 

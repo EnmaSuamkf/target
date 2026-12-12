@@ -33,6 +33,7 @@
  *   POST   /api/workflows/:id/steps/:stepId/abort        → abort a step stuck running, or reject one waiting for its review (admin token)
  *   POST   /api/workflows/:id/steps/:stepId/fail-attempt → a command step's on-success agent fails its own attempt {reason}: retries, then Failure recovery (admin token)
  *   POST   /api/workflows/:id/steps/:stepId/open-terminal  → spawn a local terminal resuming THIS step's session (admin token)
+ *   GET    /api/workflows/:id/steps/:stepId/conversation   → THIS step's session: agent, usage, preview and resume command, without opening anything (admin token)
  *   POST   /api/workflows/:id/steps/:stepId/continue      → release a step waiting for its manual review (admin token)
  *   POST   /api/workflows/:id/steps/:stepId/status        → force a step's status by hand (admin token)
  *   POST   /api/workflows/:id/steps/:stepId/move          → move a pending step one place up/down (admin token)
@@ -214,6 +215,7 @@ import {
 	saveUiSettings,
 	stepProgress,
 	TemplateBundleError,
+	TemplateStepError,
 	updateTemplate,
 	type Attachment,
 	type AttachmentField,
@@ -221,12 +223,13 @@ import {
 	type OverridableStepStatus,
 	type OverridableWorkflowStatus,
 	type ShortcutAction,
+	type StandaloneFields,
 	type Step,
 	type StepKind,
 	type Template,
 	type Workflow,
 } from "./db.ts";
-import { ModelSettingsError, enabledModels, enabledModelsByRunner, modelSettingsView, parseModelAllowlist, validModelId } from "./model-catalog.ts";
+import { ModelSettingsError, enabledModelsByRunner, modelProblem, modelSettingsView, parseModelAllowlist, validModelId } from "./model-catalog.ts";
 import { DockerMountError, effectiveDockerMounts, parseDockerMountsInput, resyncAllDockerWorkflowMounts } from "./docker-mounts.ts";
 import { executeTcpTool } from "./tcp-executor.ts";
 import { findTcpTool } from "./tcp-catalog.ts";
@@ -298,7 +301,9 @@ import {
 	copilotTokenStatus,
 	ghInstalled,
 } from "./copilot-token.ts";
-import { canReadTokenUsage, readTokenUsage } from "./transcript.ts";
+import { inheritedRuntime, standaloneRuntime, stepTarget } from "./standalone.ts";
+import { standaloneOutputDelivered } from "./standalone-report.ts";
+import { canReadTokenUsage, readTokenUsage, sessionTranscriptFile } from "./transcript.ts";
 import {
 	authenticateRecovery,
 	RecoveryApiError,
@@ -359,7 +364,10 @@ import {
 	WorkflowError,
 	WorkflowNotArchivableError,
 	type CloneOverrides,
-	assertTemplateCommandSteps,
+	assertStepsCanBeAdded,
+	checkStandaloneSettings,
+	templateStepOptions,
+	WorkflowEscalationError,
 } from "./workflow.ts";
 import {
 	getStep,
@@ -881,6 +889,18 @@ function publicNotice(notice: ScheduleNotice): Record<string, unknown> {
 	return { ...notice };
 }
 
+/**
+ * What a standalone step runs with: its own settings, or its workflow's where
+ * it has none (a null model is the CLI's default). Null for every other kind,
+ * and when the workflow's hook is not on this machine.
+ */
+function standaloneEffective(step: Step): Record<string, string | null> | null {
+	if (step.kind !== "standalone") return null;
+	const workflow = getWorkflow(step.workflowId);
+	const runs = workflow ? standaloneRuntime(step, workflow) : null;
+	return runs && { runner: runs.runner, model: runs.model, permissionMode: runs.permissionMode, sandbox: runs.sandbox };
+}
+
 function publicStep(step: Step, cfg: HubConfig): Record<string, unknown> {
 	const queued = resolveQueuedReason(step);
 	return {
@@ -899,10 +919,20 @@ function publicStep(step: Step, cfg: HubConfig): Record<string, unknown> {
 		onSuccessTask: step.onSuccessTask,
 		onFailureTask: step.onFailureTask,
 		pipeline: pipelineSummaryFor(step.pipelineId),
+		// A standalone step's own settings (null = inherited from its workflow), and
+		// what it runs with once those are filled in. All null for every other kind.
+		standaloneRunner: step.standaloneRunner,
+		standaloneModel: step.standaloneModel,
+		standalonePermissionMode: step.standalonePermissionMode,
+		standaloneSandbox: step.standaloneSandbox,
+		standaloneEffective: standaloneEffective(step),
 		orderIndex: step.orderIndex,
 		description: step.description,
 		status: step.status,
 		result: step.result,
+		// Whether the main conversation has a standalone step's output yet. Null for
+		// every other kind, and until the step is done with one.
+		outputDelivered: standaloneOutputDelivered(step),
 		error: step.error,
 		sessionId: step.sessionId,
 		createdAt: step.createdAt,
@@ -1129,6 +1159,21 @@ function publicResourceSet(set: ResourceSet): Record<string, unknown> {
 	};
 }
 
+/**
+ * Runs a write that stores template steps, answering 400 with the reason when
+ * one of them is of a kind this hub does not know (`TemplateStepError`). Null
+ * then; what `store` returned otherwise. Any other error is the caller's.
+ */
+function storeTemplate<T>(res: http.ServerResponse, store: () => T): T | null {
+	try {
+		return store();
+	} catch (err) {
+		if (!(err instanceof TemplateStepError)) throw err;
+		sendJson(res, 400, { error: err.message, code: err.code });
+		return null;
+	}
+}
+
 function publicTemplate(template: Template): Record<string, unknown> {
 	return {
 		id: template.id,
@@ -1147,25 +1192,24 @@ function publicTemplate(template: Template): Record<string, unknown> {
 }
 
 /** Reads the optional run config (acceptance criteria + manual-review gate + subagent toggle + retry budget + retry wait) from a step create/edit body. */
-/**
- * The command fields of a step create or edit body. Only the fields the client
- * sent are returned, so an edit that omits them leaves the stored step alone.
- * A bad shape is a WorkflowError, which the routes answer as a 400.
- */
-function readCommandFields(body: Record<string, unknown>): {
+/** What a step create or edit body says about the step's kind, and the settings only one kind has. */
+interface StepKindFields extends Partial<StandaloneFields> {
 	kind?: StepKind;
 	pipelineId?: string | null;
 	pipelineInputs?: Record<string, string> | null;
 	onSuccessTask?: string | null;
 	onFailureTask?: string | null;
-} {
-	const out: {
-		kind?: StepKind;
-		pipelineId?: string | null;
-		pipelineInputs?: Record<string, string> | null;
-		onSuccessTask?: string | null;
-		onFailureTask?: string | null;
-	} = {};
+	acceptBypassRisk?: boolean;
+}
+
+/**
+ * The kind of a step create or edit body, and its command and standalone
+ * fields. Only the fields the client sent are returned, so an edit that omits
+ * them leaves the stored step alone. A bad shape is a WorkflowError, which the
+ * routes answer as a 400.
+ */
+function readKindFields(body: Record<string, unknown>): StepKindFields {
+	const out: StepKindFields = {};
 	// A command step's branch agents (docs/pipelines.md, "Branch agents"). Only
 	// sent fields are returned; null or a blank string clears the agent.
 	for (const key of ["onSuccessTask", "onFailureTask"] as const) {
@@ -1175,11 +1219,19 @@ function readCommandFields(body: Record<string, unknown>): {
 		out[key] = typeof value === "string" && value.trim() !== "" ? value : null;
 	}
 	if ("kind" in body) {
-		if (body.kind !== "task" && body.kind !== "command") {
-			throw new WorkflowError("kind must be \"task\" or \"command\"");
+		if (body.kind !== "task" && body.kind !== "command" && body.kind !== "standalone") {
+			throw new WorkflowError("kind must be \"task\", \"command\" or \"standalone\"");
 		}
 		out.kind = body.kind;
 	}
+	// A standalone step's settings; null or a blank string = inherited.
+	for (const key of ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"] as const) {
+		if (!(key in body)) continue;
+		const value = body[key];
+		if (value !== null && typeof value !== "string") throw new WorkflowError(`${key} must be a string or null`);
+		out[key] = typeof value === "string" ? value.trim() || null : null;
+	}
+	if (body.acceptBypassRisk === true) out.acceptBypassRisk = true;
 	if ("pipelineId" in body) {
 		out.pipelineId = typeof body.pipelineId === "string" && body.pipelineId !== "" ? body.pipelineId : null;
 	}
@@ -1292,6 +1344,11 @@ function sendWorkflowError(res: http.ServerResponse, err: unknown): void {
 		sendJson(res, 409, { error: "recovering", message: err.message });
 		return;
 	}
+	if (err instanceof WorkflowEscalationError) {
+		// The code lets the UI offer to confirm it, instead of only showing the text.
+		sendJson(res, 400, { error: err.message, code: "accept_bypass_risk_required" });
+		return;
+	}
 	sendJson(res, err instanceof WorkflowError ? 400 : 500, { error: String((err as Error).message ?? err) });
 }
 
@@ -1397,8 +1454,7 @@ function readJsonBody(
  * is also why a picker can't offer something this refuses.
  */
 function modelRejection(runner: string, model: string): string | null {
-	if (enabledModels(runner, getAgentModelSettings().runners).some((m) => m.id === model)) return null;
-	return `model '${model}' is not enabled for ${runner} (enable it in Settings > Agent models, or add it as a custom id)`;
+	return modelProblem(runner, model, getAgentModelSettings().runners);
 }
 
 /**
@@ -2037,11 +2093,11 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			});
 		};
 		if (sub === "steps" && !stepId && req.method === "POST") {
-			withBody((body) => sendJson(res, 200, recoveryAddStep(recovery, body)));
+			withBody(async (body) => sendJson(res, 200, await recoveryAddStep(recovery, body)));
 			return;
 		}
 		if (sub === "steps" && stepId && !action && req.method === "PATCH") {
-			withBody((body) => sendJson(res, 200, recoveryEditStep(recovery, stepId, body)));
+			withBody(async (body) => sendJson(res, 200, await recoveryEditStep(recovery, stepId, body)));
 			return;
 		}
 		if (sub === "steps" && stepId && !action && req.method === "DELETE") {
@@ -2409,14 +2465,17 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						rejectUnusableServerResource(res, blockedRef);
 						return;
 					}
-					const template = insertTemplate({
-						name,
-						tags: body.tags,
-						steps: body.steps,
-						tcpIds: body.tcpIds,
-						tcpSelections: body.tcpSelections,
-						resourceSelections: body.resourceSelections,
-					});
+					const template = storeTemplate(res, () =>
+						insertTemplate({
+							name,
+							tags: body.tags,
+							steps: body.steps,
+							tcpIds: body.tcpIds,
+							tcpSelections: body.tcpSelections,
+							resourceSelections: body.resourceSelections,
+						}),
+					);
+					if (!template) return;
 					log(`template '${template.name}' (${template.id}) created`);
 					sendJson(res, 200, { template: publicTemplate(template) });
 				});
@@ -2450,11 +2509,12 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				return;
 			}
 			readJsonBody(req, res, catalogMaxBytes, (body) => {
-				let result;
+				let result: ReturnType<typeof importTemplateBundle> | null;
 				try {
 					// Pipelines and templates land in one transaction (template-bundle.ts): a refused
 					// bundle leaves nothing behind, and a pipeline is never approved by an import.
-					result = importTemplateBundle(body);
+					result = storeTemplate(res, () => importTemplateBundle(body));
+					if (!result) return;
 				} catch (err) {
 					// The parser's `code` IS the wire error ("unknown_kind",
 					// "unsupported_schema_version", …) so the UI can say which of them
@@ -2561,7 +2621,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					rejectUnusableServerResource(res, blockedRef);
 					return;
 				}
-				const template = updateTemplate(templateId, input);
+				const template = storeTemplate(res, () => updateTemplate(templateId, input));
+				if (res.headersSent) return;
 				if (!template) {
 					sendJson(res, 404, { error: "unknown_template" });
 					return;
@@ -4386,7 +4447,16 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					}
 				}
 				try {
-					if (template) assertTemplateCommandSteps(template.steps, sandbox === "docker");
+					// A standalone step of the template that asks for more than this workflow
+					// will have. The same confirmation as the workflow's own bypass mode.
+					const consent = { acceptBypassRisk: body.acceptBypassRisk === true };
+					if (template) {
+						await assertStepsCanBeAdded(
+							template.steps,
+							{ runner: effectiveRunner, permissionMode: permissionMode ?? null, sandbox: sandbox ?? "host" },
+							consent,
+						);
+					}
 					const workflow = createWorkflow(name, {
 						workdir,
 						permissionMode,
@@ -4401,21 +4471,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					});
 					if (template) {
 						for (const step of template.steps) {
-							addStep(workflow.id, step.description, {
-								acceptanceCriteria: step.acceptanceCriteria,
-								manualReview: step.manualReview,
-								useSubagent: step.useSubagent,
-								maxRetries: step.maxRetries,
-								retryIntervalSeconds: step.retryIntervalSeconds,
-								recoverOnFailure: step.recoverOnFailure,
-								maxRecoveries: step.maxRecoveries,
-								templateNotes: step.notes,
-								kind: step.kind,
-								pipelineId: step.pipelineId,
-								pipelineInputs: step.pipelineInputs,
-								onSuccessTask: step.onSuccessTask ?? null,
-								onFailureTask: step.onFailureTask ?? null,
-							});
+							addStep(workflow.id, step.description, { ...templateStepOptions(step), ...consent });
 						}
 						if (template.tcpSelections.length > 0) applyTemplateTcpsToWorkflow(workflow.id, template.tcpSelections);
 						if (template.resourceSelections.length > 0)
@@ -4508,7 +4564,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				}
 			}
 			try {
-				const clone = cloneWorkflow(workflowId, overrides);
+				const clone = cloneWorkflow(workflowId, overrides, { acceptBypassRisk: body.acceptBypassRisk === true });
 				log(`workflow ${workflowId} cloned as '${clone.name}' (${clone.id}) — agent '${clone.agentName}'`);
 				sendJson(res, 200, {
 					workflow: publicWorkflow(clone),
@@ -5031,7 +5087,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		if (!requirePermission(cfg, req, res, "client.workflows.steps.add")) {
 			return;
 		}
-		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+		readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 			const description = typeof body.description === "string" ? body.description : "";
 			// `afterStepId` inserts the new step directly after that one instead of
 			// appending it at the end — the "add a step after the one I'm reviewing"
@@ -5039,7 +5095,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			// what every other caller does.
 			const afterStepId = typeof body.afterStepId === "string" && body.afterStepId !== "" ? body.afterStepId : null;
 			try {
-				const step = addStep(workflowId, description, { ...readStepConfig(body), ...readCommandFields(body), afterStepId });
+				const options = { ...readStepConfig(body), ...readKindFields(body), afterStepId };
+				await checkStandaloneSettings(workflowId, options);
+				const step = addStep(workflowId, description, options);
 				sendJson(res, 200, { step: publicStep(step, cfg) });
 			} catch (err) {
 				sendWorkflowError(res, err);
@@ -5059,7 +5117,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 404, { error: "unknown_workflow" });
 			return;
 		}
-		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+		readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 			const templateId = typeof body.templateId === "string" ? body.templateId : "";
 			const template = getTemplate(templateId);
 			if (!template) {
@@ -5077,8 +5135,10 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			}
 			try {
 				// Checked before the first step is added: a template whose pipeline is
-				// gone fails the seed whole, rather than part-way through it.
-				assertTemplateCommandSteps(template.steps, hookRuntime(workflow.hookUrl).sandbox?.kind === "docker");
+				// gone, or whose standalone step may not run here, fails the seed whole,
+				// rather than part-way through it.
+				const consent = { acceptBypassRisk: body.acceptBypassRisk === true };
+				await assertStepsCanBeAdded(template.steps, inheritedRuntime(workflow), consent);
 				// Every template step is appended, every time. Repeating a template is a
 				// normal thing to want — the same review-and-fix checklist run for a
 				// second round, a deploy template applied per environment — and a step
@@ -5086,21 +5146,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				// workflow quietly missing work the operator asked for.
 				let added = 0;
 				for (const step of template.steps) {
-					addStep(workflowId, step.description, {
-						acceptanceCriteria: step.acceptanceCriteria,
-						manualReview: step.manualReview,
-						useSubagent: step.useSubagent,
-						maxRetries: step.maxRetries,
-						retryIntervalSeconds: step.retryIntervalSeconds,
-						recoverOnFailure: step.recoverOnFailure,
-						maxRecoveries: step.maxRecoveries,
-						templateNotes: step.notes,
-						kind: step.kind,
-						pipelineId: step.pipelineId,
-						pipelineInputs: step.pipelineInputs,
-						onSuccessTask: step.onSuccessTask ?? null,
-						onFailureTask: step.onFailureTask ?? null,
-					});
+					addStep(workflowId, step.description, { ...templateStepOptions(step), ...consent });
 					added++;
 				}
 				if (template.tcpSelections.length > 0) applyTemplateTcpsToWorkflow(workflowId, template.tcpSelections);
@@ -5179,10 +5225,12 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		if (!requirePermission(cfg, req, res, "client.workflows.steps.edit")) {
 			return;
 		}
-		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+		readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 			const description = typeof body.description === "string" ? body.description : "";
 			try {
-				const step = editStep(workflowId, parts[4], description, { ...readStepConfig(body), ...readCommandFields(body) });
+				const options = { ...readStepConfig(body), ...readKindFields(body) };
+				await checkStandaloneSettings(workflowId, options, parts[4]);
+				const step = editStep(workflowId, parts[4], description, options);
 				sendJson(res, 200, { step: publicStep(step, cfg) });
 			} catch (err) {
 				sendWorkflowError(res, err);
@@ -5340,7 +5388,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 400, { error: "no_session_yet" });
 			return;
 		}
-		const runtime = hookRuntime(workflow.hookUrl);
+		// The hook this step runs on: its own, for a standalone step.
+		const { runtime } = stepTarget(step, workflow);
 		if (!runtime.workdir) {
 			sendJson(res, 400, { error: "unknown_workdir" });
 			return;
@@ -5360,6 +5409,67 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				sendJson(res, 500, { error: String((err as Error).message ?? err) });
 			}
 		})();
+		return;
+	}
+
+	// --- /api/workflows/:id/steps/:stepId/conversation (read THIS step's conversation) ---
+	//
+	// What the route above opens, without opening it: the step's session, the
+	// agent it belongs to, what it has used, its text, and the command that would
+	// resume it. The workflow's `session-info` answers for the main conversation
+	// only, so for a standalone step, which runs in a session of its own, this is
+	// the one place to look. A step with no session yet answers with `sessionId`
+	// and `preview` null. Admin-gated although it only reads: like
+	// /api/conversations, it returns the content of a conversation.
+
+	if (workflowId && parts[3] === "steps" && parts[4] && parts[5] === "conversation" && !parts[6] && req.method === "GET") {
+		if (!isAdmin(cfg, req.headers)) {
+			sendJson(res, 401, { error: "unauthorized" });
+			return;
+		}
+		const workflow = getWorkflow(workflowId);
+		if (!workflow) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		const step = getStep(parts[4]);
+		if (!step || step.workflowId !== workflowId) {
+			sendJson(res, 404, { error: "unknown_step" });
+			return;
+		}
+		const { runtime } = stepTarget(step, workflow);
+		const sessionId = step.sessionId;
+		const file = sessionId ? sessionTranscriptFile(runtime.workdir, sessionId, runtime.harness) : null;
+		sendJson(res, 200, {
+			sessionId,
+			harness: runtime.harness,
+			model: runtime.model,
+			workdir: runtime.workdir,
+			sandbox: runtime.sandbox?.kind ?? "host",
+			image: runtime.sandbox?.image ?? null,
+			usage:
+				sessionId && canReadTokenUsage(runtime.workdir, sessionId, runtime.harness)
+					? readTokenUsage(runtime.workdir ?? "", sessionId, runtime.harness)
+					: null,
+			preview:
+				sessionId && file && fs.existsSync(file)
+					? readConversationPreview(
+							{
+								runner: (runtime.harness ?? "claude") as PublishableRunner,
+								sessionId,
+								path: file,
+								workdir: runtime.workdir,
+								title: "",
+								updatedAt: "",
+								sizeBytes: 0,
+							},
+							// All of it: the note a shortened preview starts with is about
+							// picking the conversation of a new workflow.
+							Number.MAX_SAFE_INTEGER,
+						)
+					: null,
+			resumeCommand: harnessResumeCommand(runtime.harness, sessionId, runtime.sandbox, runtime.workdir),
+		});
 		return;
 	}
 

@@ -15,14 +15,15 @@
  * Scope (decision 3): the failed step and any pending step of ITS OWN workflow
  * may be edited; steps may be added; pending steps deleted or moved; notes
  * added. Done steps, other workflows, the conversation context, a step's kind
- * and its pipeline are out of reach. Every change leaves a "Recovery:" step
+ * and its pipeline are out of reach. So is a standalone step that asks for more
+ * than its workflow has (`standaloneEscalation`): a recovery can neither create
+ * one nor edit one, not even its text. Every change leaves a "Recovery:" step
  * note with before → after and the reason, and is appended to the recovery's
  * `changes` (the `step.recovery` events carry their summary).
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import type * as http from "node:http";
-import { hookRuntime } from "./awb.ts";
 import { readConversationPreview } from "./conversations.ts";
 import {
 	getRecovery,
@@ -32,12 +33,25 @@ import {
 	listStepNotes,
 	listSteps,
 	type Recovery,
+	type StandaloneFields,
 	type Step,
+	type StepKind,
+	type Workflow,
 } from "./db.ts";
 import { getPipeline, pipelineSpec } from "./pipeline-store.ts";
-import { transcriptPath } from "./transcript.ts";
+import { inheritedRuntime, standaloneEscalation, standaloneRuntime, stepSession, stepTarget } from "./standalone.ts";
+import { sessionTranscriptFile, transcriptPath } from "./transcript.ts";
 import { recordHubNote } from "./step-notes.ts";
-import { addStep, editStep, moveStep, recordRecoveryChange, removeStep, reopenStep, WorkflowError } from "./workflow.ts";
+import {
+	addStep,
+	checkStandaloneSettings,
+	editStep,
+	moveStep,
+	recordRecoveryChange,
+	removeStep,
+	reopenStep,
+	WorkflowError,
+} from "./workflow.ts";
 import type { Logger } from "./runner.ts";
 import type { PublishableRunner } from "./awb.ts";
 
@@ -137,14 +151,23 @@ function traceChanges(recovery: Recovery, step: Step, lines: string[], reason: s
 const TRANSCRIPT_TURNS = 8;
 const TRANSCRIPT_CHARS = 8_000;
 
-/** The tail of the conversation the failed step ran in, when this machine has it. Best-effort. */
-function transcriptExcerpt(step: Step, hookUrl: string, lastSessionId: string | null): string | null {
+/**
+ * The tail of the conversation the failed step ran in, when this machine has it:
+ * the workflow's, or a standalone step's own. Best-effort.
+ */
+function transcriptExcerpt(step: Step, workflow: Workflow): string | null {
 	try {
-		const runtime = hookRuntime(hookUrl);
-		const sessionId = step.sessionId ?? lastSessionId;
+		const { runtime } = stepTarget(step, workflow);
+		const sessionId = stepSession(step, workflow);
 		if (!sessionId || !runtime.workdir) return null;
-		const file = sessionId.startsWith("/") ? sessionId : transcriptPath(runtime.workdir, sessionId);
-		if (!fs.existsSync(file)) return null;
+		const file =
+			step.kind === "standalone"
+				? // Its agent need not be the workflow's, and each keeps its transcripts elsewhere.
+					sessionTranscriptFile(runtime.workdir, sessionId, runtime.harness)
+				: sessionId.startsWith("/")
+					? sessionId
+					: transcriptPath(runtime.workdir, sessionId);
+		if (!file || !fs.existsSync(file)) return null;
 		const preview = readConversationPreview(
 			{
 				runner: (runtime.harness ?? "claude") as PublishableRunner,
@@ -171,16 +194,24 @@ function judgeReason(recovery: Recovery): string | null {
 	return match ? match[1]! : recovery.reason;
 }
 
+/** Why a standalone step is out of a recovery's reach (it asks for more than its workflow has), or null. */
+function escalation(step: Step, workflow: Workflow | null): string | null {
+	const from = step.kind === "standalone" && workflow ? inheritedRuntime(workflow) : null;
+	return from ? standaloneEscalation(step, from) : null;
+}
+
 function stepView(step: Step, recovery: Recovery): Record<string, unknown> {
 	const pipeline = step.pipelineId ? getPipeline(step.pipelineId) : null;
 	const spec = pipeline ? pipelineSpec(pipeline) : null;
+	const workflow = getWorkflow(step.workflowId);
+	const escalates = escalation(step, workflow);
 	return {
 		id: step.id,
 		number: step.orderIndex + 1,
 		kind: step.kind,
 		status: step.status,
 		isFailedStep: step.id === recovery.stepId,
-		editable: step.id === recovery.stepId || step.status === "pending",
+		editable: escalates === null && (step.id === recovery.stepId || step.status === "pending"),
 		description: step.description,
 		acceptanceCriteria: step.acceptanceCriteria,
 		result: step.result,
@@ -205,6 +236,16 @@ function stepView(step: Step, recovery: Recovery): Record<string, unknown> {
 					pipelineInputs: step.pipelineInputs,
 					onSuccessTask: step.onSuccessTask,
 					onFailureTask: step.onFailureTask,
+				}
+			: {}),
+		...(step.kind === "standalone"
+			? {
+					standaloneRunner: step.standaloneRunner,
+					standaloneModel: step.standaloneModel,
+					standalonePermissionMode: step.standalonePermissionMode,
+					standaloneSandbox: step.standaloneSandbox,
+					standaloneEffective: workflow ? standaloneRuntime(step, workflow) : null,
+					escalates,
 				}
 			: {}),
 		notes: listStepNotes(step.id).map((n) => ({ content: n.content, source: n.source, createdAt: n.createdAt })),
@@ -243,7 +284,7 @@ export function recoveryView(recovery: Recovery): Record<string, unknown> {
 					error: failed.error ?? recovery.reason,
 					judgeReason: judgeReason(recovery),
 					notes: listStepNotes(failed.id).map((n) => ({ content: n.content, source: n.source, createdAt: n.createdAt })),
-					transcriptExcerpt: transcriptExcerpt(failed, workflow.hookUrl, workflow.lastSessionId),
+					transcriptExcerpt: transcriptExcerpt(failed, workflow),
 				}
 			: null,
 		steps: steps.filter((s) => s.kind !== "context").map((s) => stepView(s, recovery)),
@@ -265,12 +306,17 @@ const EDITABLE_FIELDS = [
 	"pipelineInputs",
 	"onSuccessTask",
 	"onFailureTask",
+	"standaloneRunner",
+	"standaloneModel",
+	"standalonePermissionMode",
+	"standaloneSandbox",
 ] as const;
 type EditableField = (typeof EDITABLE_FIELDS)[number];
 
-const COMMAND_ONLY: readonly EditableField[] = ["pipelineInputs", "onSuccessTask", "onFailureTask"];
+const COMMAND_ONLY = ["pipelineInputs", "onSuccessTask", "onFailureTask"] as const;
+const STANDALONE_ONLY = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"] as const;
 
-interface StepFields {
+interface StepFields extends Partial<StandaloneFields> {
 	description?: string;
 	acceptanceCriteria?: string | null;
 	maxRetries?: number;
@@ -332,7 +378,28 @@ function readFields(body: Record<string, unknown>, allowed: readonly string[]): 
 		if (value !== null && typeof value !== "string") badField(key, "a string or null");
 		out[key] = typeof value === "string" && value.trim() !== "" ? value : null;
 	}
+	for (const key of STANDALONE_ONLY) {
+		if (!has(key)) continue;
+		const value = body[key];
+		if (value !== null && typeof value !== "string") badField(key, "a string or null");
+		out[key] = typeof value === "string" ? value.trim() || null : null;
+	}
 	return out;
+}
+
+/** Refuses the fields that belong to a step of another kind. */
+function refuseFieldsOfOtherKinds(kind: StepKind, fields: StepFields): void {
+	if (kind !== "command" && COMMAND_ONLY.some((f) => f in fields)) {
+		throw new RecoveryApiError(400, "field_not_allowed", `${COMMAND_ONLY.join(", ")} belong to command steps`);
+	}
+	if (kind !== "standalone" && STANDALONE_ONLY.some((f) => f in fields)) {
+		throw new RecoveryApiError(400, "field_not_allowed", `${STANDALONE_ONLY.join(", ")} belong to standalone steps`);
+	}
+}
+
+/** The standalone settings a body carries, for the engine: only the ones it sent. */
+function standaloneSettings(fields: StepFields): Partial<StandaloneFields> {
+	return Object.fromEntries(STANDALONE_ONLY.filter((f) => f in fields).map((f) => [f, fields[f]]));
 }
 
 function fieldValue(step: Step, field: EditableField): unknown {
@@ -354,27 +421,47 @@ function diffLines(before: Step, after: Step): string[] {
 	return lines;
 }
 
-/** Turns an engine refusal into a 400 the agent can read. */
+/** An engine refusal as a 400 the agent can read. Any other error is left as it is. */
+function refusal(err: unknown): unknown {
+	return err instanceof WorkflowError ? new RecoveryApiError(400, "refused", err.message) : err;
+}
+
 function engine<T>(fn: () => T): T {
 	try {
 		return fn();
 	} catch (err) {
-		if (err instanceof WorkflowError) throw new RecoveryApiError(400, "refused", err.message);
-		throw err;
+		throw refusal(err);
 	}
 }
 
+/**
+ * Refuses a standalone step that could not run on this machine. It has to ask
+ * the machine, which takes a moment: the recovery may be over by the end of it.
+ */
+async function assertCanRun(recovery: Recovery, options: Parameters<typeof checkStandaloneSettings>[1], stepId?: string): Promise<void> {
+	try {
+		await checkStandaloneSettings(recovery.workflowId, options, stepId);
+	} catch (err) {
+		throw refusal(err);
+	}
+	stillRunning(recovery);
+}
+
 /** PATCH /api/recovery/:workflowId/steps/:stepId */
-export function recoveryEditStep(recovery: Recovery, stepId: string, body: Record<string, unknown>): Record<string, unknown> {
+export async function recoveryEditStep(
+	recovery: Recovery,
+	stepId: string,
+	body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
 	const live = stillRunning(recovery);
 	const reason = requireReason(body);
 	const { reason: _ignored, ...rest } = body;
-	const before = editableStep(live, stepId);
+	const { kind } = editableStep(live, stepId);
 	const fields = readFields(rest, EDITABLE_FIELDS);
-	if (before.kind !== "command" && COMMAND_ONLY.some((f) => f in fields)) {
-		throw new RecoveryApiError(400, "field_not_allowed", "pipelineInputs, onSuccessTask and onFailureTask belong to command steps");
-	}
+	refuseFieldsOfOtherKinds(kind, fields);
 	if (Object.keys(fields).length === 0) throw new RecoveryApiError(400, "nothing_to_change", "send at least one field to change");
+	await assertCanRun(live, standaloneSettings(fields), stepId);
+	const before = editableStep(live, stepId);
 	engine(() =>
 		editStep(live.workflowId, stepId, fields.description ?? before.description, {
 			// editStep reads a null criterion as "unchanged"; an empty one clears it.
@@ -388,6 +475,7 @@ export function recoveryEditStep(recovery: Recovery, stepId: string, body: Recor
 			...(fields.pipelineInputs !== undefined ? { pipelineInputs: fields.pipelineInputs } : {}),
 			...(fields.onSuccessTask !== undefined ? { onSuccessTask: fields.onSuccessTask } : {}),
 			...(fields.onFailureTask !== undefined ? { onFailureTask: fields.onFailureTask } : {}),
+			...standaloneSettings(fields),
 			actor: "recovery",
 		}),
 	);
@@ -398,25 +486,26 @@ export function recoveryEditStep(recovery: Recovery, stepId: string, body: Recor
 }
 
 /** POST /api/recovery/:workflowId/steps */
-export function recoveryAddStep(recovery: Recovery, body: Record<string, unknown>): Record<string, unknown> {
+export async function recoveryAddStep(recovery: Recovery, body: Record<string, unknown>): Promise<Record<string, unknown>> {
 	const live = stillRunning(recovery);
 	const reason = requireReason(body);
 	const { reason: _r, afterStepId: rawAfter, kind: rawKind, pipelineId: rawPipeline, ...rest } = body;
 	const kind = rawKind === undefined ? "task" : rawKind;
-	if (kind !== "task" && kind !== "command") throw new RecoveryApiError(400, "invalid_field", 'kind must be "task" or "command"');
+	if (kind !== "task" && kind !== "command" && kind !== "standalone") {
+		throw new RecoveryApiError(400, "invalid_field", 'kind must be "task", "command" or "standalone"');
+	}
 	const afterStepId = typeof rawAfter === "string" && rawAfter !== "" ? rawAfter : null;
 	if (afterStepId) stepOf(live, afterStepId);
 	const fields = readFields(rest, EDITABLE_FIELDS);
-	if (kind === "task" && COMMAND_ONLY.some((f) => f in fields)) {
-		throw new RecoveryApiError(400, "field_not_allowed", "pipelineInputs, onSuccessTask and onFailureTask belong to command steps");
-	}
-	if (kind === "task" && !fields.description) throw new RecoveryApiError(400, "invalid_field", "description must be a non-empty string");
+	refuseFieldsOfOtherKinds(kind, fields);
+	if (kind !== "command" && !fields.description) throw new RecoveryApiError(400, "invalid_field", "description must be a non-empty string");
 	// A step a recovery adds runs inline: the operator reads its work in the
 	// workflow's own conversation. Refused rather than silently dropped.
 	if (fields.useSubagent === true) {
 		throw new RecoveryApiError(400, "invalid_field", "a step added by a recovery runs without a subagent: useSubagent must be false");
 	}
 	const pipelineId = typeof rawPipeline === "string" && rawPipeline !== "" ? rawPipeline : null;
+	await assertCanRun(live, { kind, ...standaloneSettings(fields) });
 	const step = engine(() =>
 		addStep(live.workflowId, fields.description ?? "", {
 			kind,
@@ -431,6 +520,7 @@ export function recoveryAddStep(recovery: Recovery, body: Record<string, unknown
 			...(fields.maxRecoveries !== undefined ? { maxRecoveries: fields.maxRecoveries } : {}),
 			...(fields.onSuccessTask !== undefined ? { onSuccessTask: fields.onSuccessTask } : {}),
 			...(fields.onFailureTask !== undefined ? { onFailureTask: fields.onFailureTask } : {}),
+			...standaloneSettings(fields),
 			afterStepId,
 			actor: "recovery",
 		}),

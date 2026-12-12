@@ -247,7 +247,7 @@ export function scheduleAvailability(
  * which nobody is around to do at 03:00.
  */
 export function manualReviewWarning(steps: readonly Pick<Step, "kind" | "manualReview" | "description">[]): string | null {
-	const gated = steps.filter((s) => (s.kind ?? "task") === "task" && s.manualReview);
+	const gated = steps.filter((s) => ["task", "standalone"].includes(s.kind ?? "task") && s.manualReview);
 	if (gated.length === 0) return null;
 	const which = gated.length === 1 ? "1 step has" : `${gated.length} steps have`;
 	return `${which} manual review enabled. A scheduled run stops at ${gated.length === 1 ? "it" : "each of them"} and waits until someone presses Continue.`;

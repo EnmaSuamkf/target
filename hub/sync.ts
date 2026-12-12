@@ -35,6 +35,7 @@ import {
 	getTemplate,
 	getWorkflow,
 	getWorkflowByRemoteId,
+	isStepKind,
 	listSeriesInstances,
 	listSteps,
 	listWorkflows,
@@ -43,11 +44,14 @@ import {
 	saveSyncStepMap,
 	setSyncStepKey,
 	setWorkflowRemoteMeta,
+	STEP_KINDS,
+	unknownStepKind,
 	updateWorkflowSchedule,
 	type OverridableStepStatus,
 	type OverridableWorkflowStatus,
 	normalizeTemplateStepNotes,
 	type ScheduleNotice,
+	type StepKind,
 	type Workflow,
 } from "./db.ts";
 import { enabledModels, validModelId } from "./model-catalog.ts";
@@ -60,6 +64,7 @@ import {
 	upsertServerResourceSet,
 } from "./rci-store.ts";
 import { normalizeTcpSelections } from "./tcp-selection.ts";
+import { inheritedRuntime, standaloneFieldsFromWire, standaloneWireFields, type InheritedRuntime } from "./standalone.ts";
 import {
 	applyTemplateTcpsToWorkflow,
 	deleteTcp,
@@ -71,7 +76,9 @@ import { TARGET_VERSION } from "./version.ts";
 import {
 	addStep,
 	abortStep,
+	assertStepsCanBeAdded,
 	cancelSchedule,
+	checkStandaloneSettings,
 	continueStep,
 	createWorkflow,
 	editStep,
@@ -90,6 +97,7 @@ import {
 	setSchedule,
 	setWorkflowArchiveListener,
 	startWorkflow,
+	templateStepOptions,
 	type StepMoveDirection,
 	WorkflowError,
 } from "./workflow.ts";
@@ -485,10 +493,16 @@ function syncRunnerCapabilities(): { runners: ReturnType<typeof availableRunners
 	return { runners: availableRunners() };
 }
 
-/** Capabilities advertised on register and heartbeat (sync/v2 resource commands). */
+/**
+ * Capabilities advertised on register and heartbeat (sync/v2 resource commands).
+ * `step_kinds` is what a server has to look for before it sends a step of any
+ * kind but an agent step: a hub that doesn't list one would refuse it, and an
+ * older hub, which has no such list, would run it as an agent step.
+ */
 export function syncClientCapabilities() {
 	return {
 		commands: [...SYNC_COMMAND_TYPES],
+		step_kinds: [...STEP_KINDS],
 		...syncRunnerCapabilities(),
 		resources: { version: 2 as const, tcp_tools: true, resource_sets: true, pipelines: true },
 	};
@@ -804,6 +818,8 @@ function instanceCreatedPayload(workflow: Workflow): Record<string, unknown> {
 			// Failure recovery (contract with target-server): the toggle and its budget.
 			recover_on_failure: s.recoverOnFailure === true,
 			max_recoveries: s.maxRecoveries ?? 1,
+			// A standalone step, under the same names as in the plan snapshot.
+			...(s.kind === "standalone" ? { kind: s.kind, ...standaloneWireFields(s) } : {}),
 		}));
 	return {
 		series_id: workflow.seriesId,
@@ -1008,39 +1024,103 @@ function createRemoteWorkflow(
 	return updated;
 }
 
+/** The `kind` of a remote step payload; undefined when it names none. One this hub doesn't have is refused. */
+function remoteStepKind(payload: Record<string, unknown>): (typeof STEP_KINDS)[number] | undefined {
+	const kind = payload.kind;
+	if (kind === undefined || kind === null) return undefined;
+	if (!isStepKind(kind)) throw new WorkflowError(unknownStepKind(kind));
+	return kind;
+}
+
+/**
+ * What `addStep` takes to add the step a remote payload describes (`step.add`,
+ * the steps of `workflow.create_with_steps`). Without a `kind` it is an agent
+ * step, as every one was before there were others.
+ *
+ * The actor is the server's, which is what keeps it from adding a standalone
+ * step that asks for more than its workflow has.
+ */
+function remoteStepOptions(payload: Record<string, unknown>) {
+	const kind = remoteStepKind(payload) ?? "task";
+	const isCommand = kind === "command";
+	return {
+		kind,
+		acceptanceCriteria:
+			!isCommand && typeof payload.acceptance_criteria === "string" ? payload.acceptance_criteria : null,
+		manualReview: payload.manual_review === true,
+		// Only an agent step has a subagent, whatever the server's form defaults to.
+		useSubagent: kind === "task" ? payload.use_subagent !== false : false,
+		maxRetries: typeof payload.max_retries === "number" ? payload.max_retries : 0,
+		retryIntervalSeconds:
+			typeof payload.retry_interval_seconds === "number" ? payload.retry_interval_seconds : 0,
+		// Failure recovery: absent = the step defaults (off, a budget of 1).
+		...remoteRecoveryFields(payload),
+		templateNotes: Array.isArray(payload.notes) ? normalizeTemplateStepNotes(payload.notes) : undefined,
+		// A command step (docs/pipelines.md, "Phase 2"): the pipeline it runs, and
+		// maybe its branch agents.
+		...(isCommand
+			? {
+					pipelineId: typeof payload.pipeline_id === "string" ? payload.pipeline_id : null,
+					pipelineInputs: stringRecord(payload.pipeline_inputs),
+					onSuccessTask: typeof payload.on_success_task === "string" ? payload.on_success_task : null,
+					onFailureTask: typeof payload.on_failure_task === "string" ? payload.on_failure_task : null,
+				}
+			: {}),
+		// A standalone step's settings. On any other kind `addStep` refuses them.
+		...standaloneFieldsFromWire(payload),
+		actor: "server" as const,
+	};
+}
+
+/**
+ * What a standalone step would inherit in the workflow a create command makes,
+ * which has to be known before it is made: a list of steps that can't all be
+ * added must leave nothing behind. A workflow the server creates is Read-only
+ * (`createRemoteWorkflow` sets no permission mode). One that is already here,
+ * because the command was sent again, answers for itself.
+ */
+function remoteRuntime(remoteId: string, payload: Record<string, unknown>): InheritedRuntime | null {
+	const existing = getWorkflowByRemoteId(remoteId);
+	if (existing) return inheritedRuntime(existing);
+	return {
+		runner: parseRunner(payload.agent) ?? "claude",
+		permissionMode: null,
+		sandbox: parseSandbox(payload.sandbox) ?? "host",
+	};
+}
+
 const COMMAND_HANDLERS: Record<SyncCommandType, CommandHandler> = {
 	"workflow.create": (command) => {
 		const workflow = createRemoteWorkflow(command.remote_id, command.payload);
 		return { localId: workflow.id };
 	},
-	"workflow.create_with_steps": (command) => {
+	"workflow.create_with_steps": async (command) => {
 		const remoteId = command.remote_id;
-		const workflow = createRemoteWorkflow(remoteId, command.payload);
-		const steps = Array.isArray(command.payload.steps) ? command.payload.steps : [];
-		for (const raw of steps) {
-			if (!raw || typeof raw !== "object") continue;
+		const raws = Array.isArray(command.payload.steps) ? command.payload.steps : [];
+		const steps = raws.flatMap((raw) => {
+			if (!raw || typeof raw !== "object") return [];
 			const step = raw as Record<string, unknown>;
 			const stepKey = typeof step.step_key === "string" ? step.step_key : "";
 			const description = typeof step.description === "string" ? step.description : "";
-			if (!stepKey || !description.trim()) continue;
-			const added = addStep(workflow.id, description, {
-				acceptanceCriteria:
-					typeof step.acceptance_criteria === "string" ? step.acceptance_criteria : null,
-				manualReview: step.manual_review === true,
-				useSubagent: step.use_subagent !== false,
-				maxRetries: typeof step.max_retries === "number" ? step.max_retries : 0,
-				retryIntervalSeconds:
-					typeof step.retry_interval_seconds === "number" ? step.retry_interval_seconds : 0,
-				...remoteRecoveryFields(step),
-			});
+			if (!stepKey || !description.trim()) return [];
+			const orderIndex = typeof step.order_index === "number" ? step.order_index : null;
+			return [{ stepKey, description, orderIndex, options: remoteStepOptions(step) }];
+		});
+		await assertStepsCanBeAdded(
+			steps.map(({ description, options }) => ({ description, ...options })),
+			remoteRuntime(remoteId, command.payload),
+			{ actor: "server" },
+			"step",
+		);
+		const workflow = createRemoteWorkflow(remoteId, command.payload);
+		for (const { stepKey, description, orderIndex, options } of steps) {
+			const added = addStep(workflow.id, description, options);
 			setSyncStepKey(remoteId, stepKey, added.id);
-			if (typeof step.order_index === "number") {
-				moveStepToIndex(workflow.id, added.id, step.order_index);
-			}
+			if (orderIndex !== null) moveStepToIndex(workflow.id, added.id, orderIndex);
 		}
 		return { localId: workflow.id };
 	},
-	"workflow.apply_template": (command) => {
+	"workflow.apply_template": async (command) => {
 		const remoteId = command.remote_id;
 		const payload = command.payload;
 		const templateId = typeof payload.template_id === "string" ? payload.template_id : "";
@@ -1048,18 +1128,10 @@ const COMMAND_HANDLERS: Record<SyncCommandType, CommandHandler> = {
 		if (!template) throw new WorkflowError("unknown template");
 		const name =
 			(typeof payload.name === "string" && payload.name.trim()) || template.name || "From template";
+		await assertStepsCanBeAdded(template.steps, remoteRuntime(remoteId, payload), { actor: "server" });
 		const workflow = createRemoteWorkflow(remoteId, { ...payload, name });
 		for (const step of template.steps) {
-			addStep(workflow.id, step.description, {
-				acceptanceCriteria: step.acceptanceCriteria,
-				manualReview: step.manualReview,
-				useSubagent: step.useSubagent,
-				maxRetries: step.maxRetries,
-				retryIntervalSeconds: step.retryIntervalSeconds,
-				recoverOnFailure: step.recoverOnFailure,
-				maxRecoveries: step.maxRecoveries,
-				templateNotes: step.notes,
-			});
+			addStep(workflow.id, step.description, { ...templateStepOptions(step), actor: "server" });
 		}
 		if (template.tcpSelections.length > 0) applyTemplateTcpsToWorkflow(workflow.id, template.tcpSelections);
 		if (template.resourceSelections.length > 0) {
@@ -1144,47 +1216,22 @@ const COMMAND_HANDLERS: Record<SyncCommandType, CommandHandler> = {
 		workflowStatusCache.set(updated.id, updated.status);
 		return { localId: updated.id };
 	},
-	"step.add": (command) => {
+	"step.add": async (command) => {
 		const remoteId = command.remote_id;
 		const payload = command.payload;
 		const workflow = resolveStepCommandWorkflow(remoteId);
 		const stepKey = typeof payload.step_key === "string" ? payload.step_key : "";
 		const description = typeof payload.description === "string" ? payload.description : "";
-		// A command step (docs/pipelines.md, "Phase 2"): the server marks it with
-		// `kind`, names its pipeline, and may carry its branch agents. Without `kind`
-		// it is an agent step, as every step.add was before.
-		const isCommand = payload.kind === "command";
-		const added = addStep(workflow.id, description, {
-			acceptanceCriteria: isCommand
-				? null
-				: typeof payload.acceptance_criteria === "string"
-					? payload.acceptance_criteria
-					: null,
-			manualReview: payload.manual_review === true,
-			useSubagent: isCommand ? false : payload.use_subagent !== false,
-			maxRetries: typeof payload.max_retries === "number" ? payload.max_retries : 0,
-			retryIntervalSeconds:
-				typeof payload.retry_interval_seconds === "number" ? payload.retry_interval_seconds : 0,
-			// Failure recovery: absent = the step defaults (off, a budget of 1).
-			...remoteRecoveryFields(payload),
-			templateNotes: Array.isArray(payload.notes) ? normalizeTemplateStepNotes(payload.notes) : undefined,
-			...(isCommand
-				? {
-						kind: "command" as const,
-						pipelineId: typeof payload.pipeline_id === "string" ? payload.pipeline_id : null,
-						pipelineInputs: stringRecord(payload.pipeline_inputs),
-						onSuccessTask: typeof payload.on_success_task === "string" ? payload.on_success_task : null,
-						onFailureTask: typeof payload.on_failure_task === "string" ? payload.on_failure_task : null,
-					}
-				: {}),
-		});
+		const options = remoteStepOptions(payload);
+		await checkStandaloneSettings(workflow.id, options);
+		const added = addStep(workflow.id, description, options);
 		setSyncStepKey(remoteId, stepKey, added.id);
 		if (typeof payload.order_index === "number") {
 			moveStepToIndex(workflow.id, added.id, payload.order_index);
 		}
 		return { localId: workflow.id };
 	},
-	"step.edit": (command) => {
+	"step.edit": async (command) => {
 		const remoteId = command.remote_id;
 		const payload = command.payload;
 		const workflow = resolveStepCommandWorkflow(remoteId);
@@ -1193,11 +1240,16 @@ const COMMAND_HANDLERS: Record<SyncCommandType, CommandHandler> = {
 		if (!existing) throw new WorkflowError("unknown step");
 		const description =
 			typeof payload.description === "string" ? payload.description : existing.description;
-		editStep(workflow.id, stepId, description, {
+		// The kind only changes when the server names another one.
+		const kind: StepKind = remoteStepKind(payload) ?? existing.kind;
+		const options = {
+			kind,
 			acceptanceCriteria:
 				typeof payload.acceptance_criteria === "string" ? payload.acceptance_criteria : undefined,
 			manualReview: typeof payload.manual_review === "boolean" ? payload.manual_review : undefined,
-			useSubagent: typeof payload.use_subagent === "boolean" ? payload.use_subagent : undefined,
+			// A standalone step has none to turn on, whatever the server's form sends.
+			useSubagent:
+				kind !== "standalone" && typeof payload.use_subagent === "boolean" ? payload.use_subagent : undefined,
 			maxRetries: typeof payload.max_retries === "number" ? payload.max_retries : undefined,
 			retryIntervalSeconds:
 				typeof payload.retry_interval_seconds === "number" ? payload.retry_interval_seconds : undefined,
@@ -1211,7 +1263,14 @@ const COMMAND_HANDLERS: Record<SyncCommandType, CommandHandler> = {
 			...(existing.kind === "command" && "on_failure_task" in payload
 				? { onFailureTask: typeof payload.on_failure_task === "string" ? payload.on_failure_task : null }
 				: {}),
-		});
+			// A standalone step's settings: omitted = kept, null = inherited.
+			...standaloneFieldsFromWire(payload),
+			// The server's, which keeps it away from a standalone step that asks, or
+			// would ask, for more than its workflow has.
+			actor: "server" as const,
+		};
+		await checkStandaloneSettings(workflow.id, options, stepId);
+		editStep(workflow.id, stepId, description, options);
 		return { localId: workflow.id };
 	},
 	"step.remove": (command) => {

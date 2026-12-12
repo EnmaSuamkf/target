@@ -71,6 +71,14 @@
 	--recovery-500: #8b5cf6;
 	--recovery-700: #6d28d9;
 
+	/* Standalone — a step that runs outside the workflow's conversation. Teal, a
+	   hue no run status uses: it says what a step IS, and must never read as how
+	   it is going. */
+	--standalone-50: #f0fdfa;
+	--standalone-200: #99f6e4;
+	--standalone-500: #14b8a6;
+	--standalone-700: #0f766e;
+
 	/* Semantic surface roles — components reference these, not raw greys, so
 	   the palette can move without touching every component. */
 	--bg: var(--gray-50);

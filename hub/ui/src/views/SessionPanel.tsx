@@ -18,6 +18,7 @@ export function SessionPanel({
 	canOpen,
 	onOpenTerminal,
 	opening,
+	standaloneStep = null,
 }: {
 	info: SessionInfo | null;
 	/**
@@ -31,6 +32,12 @@ export function SessionPanel({
 	canOpen: boolean;
 	onOpenTerminal: () => void;
 	opening: boolean;
+	/**
+	 * The number of the standalone step running right now, if one is. It runs in a
+	 * conversation of its own, and everything here stays about the main one, which
+	 * is worth saying while something is visibly running somewhere else.
+	 */
+	standaloneStep?: number | null;
 }): React.JSX.Element {
 	const usage = info?.usage ?? null;
 	// Already compacted at least once: the conversation the steps share has lost
@@ -69,6 +76,13 @@ export function SessionPanel({
 					This workflow continues a conversation you were already having — its steps run in that conversation, on top of
 					everything said in it before the workflow existed. A restart goes back to it rather than starting a blank
 					session.
+				</p>
+			)}
+
+			{standaloneStep !== null && (
+				<p className="hint" data-standalone-running>
+					Step {standaloneStep} is running outside this conversation, in one of its own. This panel keeps showing the
+					main conversation; the step&rsquo;s own is on its card.
 				</p>
 			)}
 

@@ -20,6 +20,7 @@ import {
 import {
 	createAwbHook,
 	deleteAwbHook,
+	deleteStandaloneHooks,
 	abortAwbRun,
 	type AbortOutcome,
 	ensureHookMounts,
@@ -27,6 +28,7 @@ import {
 	hookRuntime,
 	recoveryHookName,
 	setHookModel,
+	standaloneHookName,
 	upsertRecoveryHook,
 	PUBLISHABLE_RUNNERS,
 	type HookOptions,
@@ -41,9 +43,22 @@ import { readConversationPreview, type ConversationSummary } from "./conversatio
 import { emit as reportEmit } from "./reporter.ts";
 import { recordHubNote } from "./step-notes.ts";
 import { loadEffectiveReportConfig } from "./remote-config.ts";
+import {
+	inheritedRuntime,
+	NOT_ON_THIS_MACHINE,
+	standaloneEscalation,
+	standaloneRuntime,
+	standaloneSettingsProblem,
+	standaloneValueProblem,
+	standaloneWireFields,
+	stepSession,
+	stepTarget,
+	type InheritedRuntime,
+} from "./standalone.ts";
+import { storeStandaloneReport } from "./standalone-report.ts";
 import { listWorkflowResourceSelections, setWorkflowResourceSelections } from "./rci-store.ts";
 import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store.ts";
-import { readTokenUsage, transcriptPath, usageSnapshot } from "./transcript.ts";
+import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
 import {
 	beginRetry,
 	clearCommandReports,
@@ -93,6 +108,7 @@ import {
 	setWorkflowRemoteMeta,
 	setStatusBeforeReview,
 	setStepSelection,
+	setStepSession,
 	type SetStepSelectionOptions,
 	setWorkflowSessionId,
 	setWorkflowStatus as setWorkflowStatusRow,
@@ -105,7 +121,10 @@ import {
 	updateStepConfig,
 	updateStepDescription,
 	updateStepKind,
+	isStepKind,
+	unknownStepKind,
 	updateStepBranchTasks,
+	updateStepStandalone,
 	markStepBranch,
 	setBranchSession,
 	isBranchPhase,
@@ -113,6 +132,7 @@ import {
 	type Attachment,
 	type OverridableStepStatus,
 	type OverridableWorkflowStatus,
+	type StandaloneFields,
 	type Step,
 	type StepKind,
 	type StepPhase,
@@ -167,6 +187,13 @@ import { dispatchStep, type Logger } from "./runner.ts";
 import { lockStepResults, stepResultsDir, unlockStepResults, writeStepResults } from "./step-results.ts";
 
 export class WorkflowError extends Error {}
+
+/**
+ * A standalone step asks for more than its workflow has (`standaloneEscalation`)
+ * and nobody who may allow that has. A subclass so the HTTP layer can tell it
+ * apart from any other refusal, and the UI can offer to confirm it.
+ */
+export class WorkflowEscalationError extends WorkflowError {}
 
 /**
  * Thrown by the run entry points (start/resume/restart/▶ step run) when the
@@ -427,13 +454,15 @@ function recoverAfterTimeout(stepId: string, workflowId: string, error: string, 
  * step's `retryIntervalSeconds` like a judge-reject retry, then re-reads the
  * step and only dispatches if it's still `pending` (an abort/restart/manual
  * ▶ run in the meantime wins). The re-run resumes the workflow's shared
- * session and carries a note that the previous attempt timed out, so the
- * agent continues from partial progress instead of starting over blind.
+ * session (a standalone step's own one) and carries a note that the previous
+ * attempt timed out, so the agent continues from partial progress instead of
+ * starting over blind.
  */
 async function retryTimedOutStep(step: Step, workflow: Workflow, cfg: HubConfig, log: Logger): Promise<void> {
 	// The wait this retry was scheduled with: `beginRetry` stored it before this call.
 	const scheduledRetryAt = step.retryAt;
-	await abortAwbRun(workflow.hookUrl, workflow.secret, step.id, log);
+	const target = stepTarget(step, workflow);
+	await abortAwbRun(target.hookUrl, target.secret, step.id, log);
 	if (step.retryIntervalSeconds > 0) {
 		log(`step ${step.id} waiting ${step.retryIntervalSeconds}s before the timeout retry`);
 		await wait(step.retryIntervalSeconds);
@@ -576,6 +605,7 @@ export async function continueStep(workflowId: string, stepId: string, cfg: HubC
 	refuseContextStep(step);
 	if (step.status !== "waiting") throw new WorkflowError("only a step waiting for its manual review can be continued");
 	if (!releaseWaitingStep(stepId)) throw new WorkflowError("only a step waiting for its manual review can be continued");
+	storeStandaloneReport(stepId);
 	const stashed = takeStatusBeforeReview(workflowId);
 	log(`step ${stepId} released by its manual review`);
 	// This is the moment the step becomes `done`, so it is the moment it has to
@@ -667,6 +697,13 @@ export function forceStepStatus(
 		throw new WorkflowError("this step still has a job in flight — abort it first, then set its status");
 	}
 	if (!overrideStepStatus(stepId, status)) throw new WorkflowError("step disappeared");
+	// Back to pending is a new run, which a standalone step starts in a new
+	// session. The override keeps the retry count, so without this its next run
+	// would pass for a retry of the last one and resume that one's session.
+	if (status === "pending" && step.kind === "standalone") setStepSession(stepId, null);
+	// Only a step that was not done yet: one that was has reported its output
+	// already, and confirming its status must not deliver it a second time.
+	if (status === "done" && step.status !== "done") storeStandaloneReport(stepId);
 	log(`step ${stepId} status set manually to ${status}`);
 	// A human's verdict is still a step transition. `manual: true` is what tells
 	// the dashboard this status was asserted rather than observed — the same
@@ -889,7 +926,13 @@ export function cloneScheduledInstance(armedId: string, nextRunAt: Date | string
 	const when = typeof nextRunAt === "string" ? new Date(nextRunAt) : nextRunAt;
 	if (Number.isNaN(when.getTime())) throw new WorkflowError("invalid next run time");
 	const seriesName = source.seriesName ?? source.name;
-	const clone = cloneWorkflow(armedId, { name: `${seriesName} · ${formatInZone(when, source.scheduleTimezone)}` });
+	const clone = cloneWorkflow(
+		armedId,
+		{ name: `${seriesName} · ${formatInZone(when, source.scheduleTimezone)}` },
+		// The same steps with the same privileges, which the operator accepted when
+		// they added them. Nobody is there to ask again.
+		{ acceptBypassRisk: true },
+	);
 	const instance = updateWorkflowSchedule(clone.id, {
 		seriesId: source.seriesId,
 		seriesName,
@@ -1259,7 +1302,17 @@ export function writeStatusMd(workflowId: string): void {
 		// Only the non-default choice is worth a line: every step used to run
 		// through a subagent, so "inline" is the thing that explains why this
 		// step's work shows up in the conversation itself.
-		if (!step.useSubagent) {
+		// A standalone step has no conversation to run inline IN, and says so instead.
+		if (step.kind === "standalone") {
+			const runs = standaloneRuntime(step, workflow);
+			lines.push(
+				`   - Standalone step: runs outside the conversation, in its own session${
+					runs
+						? ` (agent ${runs.runner}, model ${runs.model ?? "default"}, permissions ${runs.permissionMode}, sandbox ${runs.sandbox})`
+						: ""
+				}`,
+			);
+		} else if (!step.useSubagent) {
 			lines.push("   - Subagent: off — this step is configured to run inline in the conversation");
 		}
 		// The gate is worth stating in the file too: it explains, without the UI,
@@ -1735,8 +1788,16 @@ function copyAttachment(attachment: Attachment, workflowId: string, stepId: stri
  * be renamed, pointed at another checkout, moved into a container or given
  * different permissions on its way out. What is never overridable is the steps
  * and the context: copying those is what makes this a clone.
+ *
+ * A clone with less than its source (read-only, or in a container) may leave a
+ * standalone step asking for more than its workflow has. Like any other way of
+ * creating such a step, that takes `acceptBypassRisk`.
  */
-export function cloneWorkflow(workflowId: string, overrides: CloneOverrides = {}): Workflow {
+export function cloneWorkflow(
+	workflowId: string,
+	overrides: CloneOverrides = {},
+	consent: { acceptBypassRisk?: boolean } = {},
+): Workflow {
 	const source = getWorkflow(workflowId);
 	if (!source) throw new WorkflowError("unknown workflow");
 	const runtime = hookRuntime(source.hookUrl);
@@ -1776,6 +1837,26 @@ export function cloneWorkflow(workflowId: string, overrides: CloneOverrides = {}
 	const image = sandbox === "docker" ? pick(overrides.image, inheritedImage) : undefined;
 	const dockerMounts =
 		overrides.dockerMounts === undefined ? source.dockerMounts : overrides.dockerMounts === null ? [] : overrides.dockerMounts;
+	// A standalone step's settings in the clone. Its own model, like the workflow's
+	// above, does not follow the workflow to another agent.
+	const sameRunner = (runner ?? "claude") === (sourceRunner ?? "claude");
+	const standaloneFields = (step: Step): StandaloneFields => ({
+		standaloneRunner: step.standaloneRunner,
+		standaloneModel: step.standaloneRunner !== null || sameRunner ? step.standaloneModel : null,
+		standalonePermissionMode: step.standalonePermissionMode,
+		standaloneSandbox: step.standaloneSandbox,
+	});
+	// Before anything is created: a refusal must not leave half a clone behind.
+	const cloneRuntime: InheritedRuntime = {
+		runner: runner ?? "claude",
+		permissionMode: permissionMode ?? null,
+		sandbox: sandbox ?? "host",
+	};
+	for (const step of listSteps(workflowId)) {
+		if (step.kind === "standalone") {
+			refuseEscalation(standaloneFields(step), cloneRuntime, consent, `step ${step.orderIndex + 1}: `);
+		}
+	}
 	const clone = createWorkflow(overrides.name ?? cloneName(source.name), {
 		...(workdir ? { workdir } : {}),
 		...(runner ? { runner } : {}),
@@ -1820,12 +1901,34 @@ export function cloneWorkflow(workflowId: string, overrides: CloneOverrides = {}
 			pipelineInputs: step.pipelineInputs,
 			onSuccessTask: step.onSuccessTask,
 			onFailureTask: step.onFailureTask,
+			...standaloneFields(step),
+			...consent,
 		});
 		for (const attachment of listStepAttachments(step.id)) copyAttachment(attachment, clone.id, copy.id);
 	}
 	writeStatusMd(clone.id);
 	// Re-read: `addStep` moved `updated_at` (and nothing else) on since the insert.
 	return getWorkflow(clone.id) ?? clone;
+}
+
+/**
+ * Records the session a run of `step` reported, on whatever the next dispatch
+ * reads it from. For every step of the shared conversation that is the workflow
+ * (`chainSession`).
+ *
+ * A standalone step's session belongs to the step, and never reaches the
+ * workflow. Its runs are stored on the row by whatever settles them, so all that
+ * is left is its judge's: one that RESUMED the step's session may have been
+ * handed a new id for it, which the next retry has to follow. One that started
+ * fresh, because the run reported no session, is in a conversation of its own
+ * that the retry has no business in.
+ */
+function recordSession(step: Step, sessionId: string | undefined | null): void {
+	if (step.kind !== "standalone") {
+		chainSession(step.workflowId, sessionId);
+		return;
+	}
+	if (sessionId && step.phase === "judge" && step.sessionId !== null) setStepSession(step.id, sessionId);
 }
 
 /**
@@ -2022,6 +2125,8 @@ export function removeWorkflow(workflowId: string): void {
 	deleteAwbHook(workflow.agentName);
 	// Its Failure recovery hook, when it has one (best-effort, like the hook above).
 	deleteAwbHook(recoveryHookName(workflow.agentName));
+	// And those of its standalone steps.
+	deleteStandaloneHooks(workflow.agentName);
 	fs.rmSync(workflow.mdPath, { force: true });
 	// The agent-facing copies of its results live under ~/.target/steps/<agent
 	// name>/ — the hub's own directory, so removing the workflow removes them too.
@@ -2119,22 +2224,190 @@ function refuseBranchTasks(options: { onSuccessTask?: string | null; onFailureTa
 	}
 }
 
+const STANDALONE_FIELDS = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"] as const;
+
+/** A standalone step is an agent step without a subagent; a setting of another kind is refused rather than silently dropped. */
+function refuseNonStandaloneSettings(options: {
+	useSubagent?: boolean;
+	pipelineId?: string | null;
+	pipelineInputs?: Record<string, string> | null;
+	onSuccessTask?: string | null;
+	onFailureTask?: string | null;
+}): void {
+	if (options.useSubagent === true) {
+		throw new WorkflowError("a standalone step runs without a subagent: useSubagent must be false");
+	}
+	if (options.pipelineId != null || options.pipelineInputs != null) {
+		throw new WorkflowError("only a command step has a pipeline");
+	}
+	refuseBranchTasks(options);
+}
+
+/** And the other way round: only a standalone step has its own agent, model, permission mode and sandbox. */
+function refuseStandaloneFields(options: Partial<StandaloneFields>): void {
+	for (const field of STANDALONE_FIELDS) {
+		if (options[field] != null) throw new WorkflowError(`only a standalone step has ${field}`);
+	}
+}
+
+/** A standalone step's four settings after `options`: omitted = `current`'s value, null or blank = inherited. */
+function nextStandaloneFields(options: Partial<StandaloneFields>, current?: StandaloneFields): StandaloneFields {
+	const pick = (field: (typeof STANDALONE_FIELDS)[number]): string | null => {
+		const value = options[field];
+		return value === undefined ? (current?.[field] ?? null) : value?.trim() || null;
+	};
+	return {
+		standaloneRunner: pick("standaloneRunner"),
+		standaloneModel: pick("standaloneModel"),
+		standalonePermissionMode: pick("standalonePermissionMode"),
+		standaloneSandbox: pick("standaloneSandbox"),
+	};
+}
+
+/** Who is creating or editing a step, and whether they accepted what it asks for. */
+interface StepConsent {
+	actor?: StepActor;
+	acceptBypassRisk?: boolean;
+}
+
 /**
- * Checks a template's command steps before anything is created from it, so a
- * template with a missing pipeline fails the seed as a whole, with the step
- * named, instead of leaving a half-seeded workflow behind.
+ * Whether this caller can never be given what only the operator of this machine
+ * may allow. A Failure recovery works unattended, so its yes would be nobody's;
+ * target-server's would be somebody's who is not here.
  */
-export function assertTemplateCommandSteps(steps: TemplateStep[], sandboxed: boolean): void {
+function cannotConsent(consent: StepConsent): boolean {
+	return consent.actor === "recovery" || consent.actor === "server";
+}
+
+/**
+ * Refuses a standalone step that asks for more than its workflow has, unless
+ * the operator said yes to it.
+ */
+function refuseEscalation(fields: StandaloneFields, from: InheritedRuntime, consent: StepConsent, prefix = ""): void {
+	const asks = standaloneEscalation(fields, from);
+	if (!asks) return;
+	if (cannotConsent(consent)) {
+		throw new WorkflowEscalationError(`${prefix}${asks}. Only the operator may create or edit a step like that.`);
+	}
+	if (consent.acceptBypassRisk !== true) {
+		throw new WorkflowEscalationError(`${prefix}${asks}. Send acceptBypassRisk: true to confirm you want that.`);
+	}
+}
+
+/** The rules every standalone step passes, however it is created or edited. What has to ask the machine is `checkStandaloneSettings`. */
+function checkStandaloneStep(workflow: Workflow, fields: StandaloneFields, consent: StepConsent): void {
+	const invalid = standaloneValueProblem(fields);
+	if (invalid) throw new WorkflowError(invalid);
+	const from = inheritedRuntime(workflow);
+	if (!from) throw new WorkflowError(NOT_ON_THIS_MACHINE);
+	refuseEscalation(fields, from, consent);
+}
+
+/**
+ * Refuses a standalone step that could not run on this machine: an agent that
+ * is not installed, a model that is not enabled, no docker. `addStep` and
+ * `editStep` cannot ask (they are synchronous, and it takes a probe), so
+ * whatever takes the settings of a step from outside awaits this first, with
+ * the options it is about to call them with. A no-op for any other kind, and
+ * for an edit that leaves the kind and the settings as they are.
+ */
+export async function checkStandaloneSettings(
+	workflowId: string,
+	options: { kind?: StepKind } & Partial<StandaloneFields>,
+	stepId?: string,
+): Promise<void> {
+	const step = stepId ? getStep(stepId) : null;
+	const workflow = getWorkflow(workflowId);
+	// An id that leads nowhere is for addStep and editStep to refuse.
+	if (!workflow || (stepId && step?.workflowId !== workflowId)) return;
+	if ((options.kind ?? step?.kind) !== "standalone") return;
+	const fields = nextStandaloneFields(options, step ?? undefined);
+	if (step?.kind === "standalone" && STANDALONE_FIELDS.every((field) => fields[field] === step[field])) return;
+	const from = inheritedRuntime(workflow);
+	const problem = from ? await standaloneSettingsProblem(fields, from) : NOT_ON_THIS_MACHINE;
+	if (problem) throw new WorkflowError(problem);
+}
+
+/** Removes a standalone step's own hook, when the step goes away or stops being one. Best-effort. */
+function removeStandaloneHook(workflowId: string, stepId: string): void {
+	const workflow = getWorkflow(workflowId);
+	if (workflow) deleteAwbHook(standaloneHookName(workflow.agentName, stepId));
+}
+
+/** What has to be known about a step list before it is added to a workflow, to tell whether it can be. */
+type StepToAdd = Pick<TemplateStep, "description"> &
+	Partial<Pick<TemplateStep, "kind" | "pipelineId" | "pipelineInputs"> & StandaloneFields>;
+
+/**
+ * Checks a list of steps before the first one is added, so one that cannot be
+ * fails the whole list, with the step named, instead of leaving a half-seeded
+ * workflow behind. `from` is what the workflow they are going into has, which
+ * may not exist yet; null = its hook is not on this machine. `label` is what
+ * the messages call a step.
+ */
+export async function assertStepsCanBeAdded(
+	steps: StepToAdd[],
+	from: InheritedRuntime | null,
+	consent: StepConsent,
+	label = "template step",
+): Promise<void> {
+	for (const step of steps) {
+		if (step.kind !== undefined && !isStepKind(step.kind)) {
+			throw new WorkflowError(`${label} "${step.description}": ${unknownStepKind(step.kind)}`);
+		}
+	}
+	assertCommandSteps(steps, from?.sandbox === "docker", label);
+	await assertStandaloneSteps(steps, from, consent, label);
+}
+
+/** The command steps: their pipeline has to be here and take their inputs. */
+function assertCommandSteps(steps: StepToAdd[], sandboxed: boolean, label: string): void {
 	for (const step of steps) {
 		if (step.kind !== "command") continue;
 		try {
-			checkCommandStep(sandboxed, step.pipelineId, step.pipelineInputs ?? {});
+			checkCommandStep(sandboxed, step.pipelineId ?? null, step.pipelineInputs ?? {});
 		} catch (err) {
 			if (!(err instanceof WorkflowError)) throw err;
-			const label = step.description.trim() || "command step";
-			throw new WorkflowError(`template step "${label}": ${err.message}`);
+			throw new WorkflowError(`${label} "${step.description.trim() || "command step"}": ${err.message}`);
 		}
 	}
+}
+
+/** The standalone steps: they have to be able to run on this machine, and not ask for more than was agreed to. */
+async function assertStandaloneSteps(
+	steps: StepToAdd[],
+	from: InheritedRuntime | null,
+	consent: StepConsent,
+	label: string,
+): Promise<void> {
+	for (const step of steps) {
+		if (step.kind !== "standalone") continue;
+		const prefix = `${label} "${step.description}": `;
+		const fields = nextStandaloneFields(step);
+		const problem = from ? await standaloneSettingsProblem(fields, from) : NOT_ON_THIS_MACHINE;
+		if (!from || problem) throw new WorkflowError(`${prefix}${problem}`);
+		refuseEscalation(fields, from, consent, prefix);
+	}
+}
+
+/** What `addStep` takes to seed a step from a template's. */
+export function templateStepOptions(step: TemplateStep): NonNullable<Parameters<typeof addStep>[2]> {
+	return {
+		acceptanceCriteria: step.acceptanceCriteria,
+		manualReview: step.manualReview,
+		useSubagent: step.useSubagent,
+		maxRetries: step.maxRetries,
+		retryIntervalSeconds: step.retryIntervalSeconds,
+		recoverOnFailure: step.recoverOnFailure,
+		maxRecoveries: step.maxRecoveries,
+		templateNotes: step.notes,
+		kind: step.kind,
+		pipelineId: step.pipelineId,
+		pipelineInputs: step.pipelineInputs,
+		onSuccessTask: step.onSuccessTask ?? null,
+		onFailureTask: step.onFailureTask ?? null,
+		...(step.kind === "standalone" ? nextStandaloneFields(step) : {}),
+	};
 }
 
 /** `maxRecoveries` must be an integer ≥ 0 when given. */
@@ -2159,7 +2432,7 @@ export function addStep(
 		afterStepId?: string | null;
 		/** Sticky notes copied from a template step when seeding. */
 		templateNotes?: TemplateStepNote[];
-		/** `command` makes a command step (see `StepKind`); omitted = an agent step. */
+		/** `command` or `standalone` (see `StepKind`); omitted = an agent step. */
 		kind?: StepKind;
 		/** Required for a command step: the pipeline it runs. */
 		pipelineId?: string | null;
@@ -2175,7 +2448,10 @@ export function addStep(
 		maxRecoveries?: number;
 		/** Who adds it: while a recovery runs, only the recovery may. */
 		actor?: StepActor;
-	} = {},
+		/** The operator's yes to a standalone step that asks for more than its workflow has. */
+		acceptBypassRisk?: boolean;
+		// Plus a standalone step's own settings: omitted or null = inherited.
+	} & Partial<StandaloneFields> = {},
 ): Step {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
@@ -2183,6 +2459,7 @@ export function addStep(
 	assertMaxRecoveries(options.maxRecoveries);
 	const kind: StepKind = options.kind ?? "task";
 	if (kind === "context") throw new WorkflowError("the context step is hub-owned");
+	if (!isStepKind(kind)) throw new WorkflowError(unknownStepKind(kind));
 	let trimmed = description.trim();
 	if (kind === "command") {
 		refuseAgentOnlySettings(options);
@@ -2194,9 +2471,14 @@ export function addStep(
 		if (!trimmed) trimmed = commandStepDescription(pipeline);
 	} else if (!trimmed) {
 		throw new WorkflowError("description is required");
+	} else if (kind === "standalone") {
+		refuseNonStandaloneSettings(options);
 	} else {
 		refuseBranchTasks(options);
 	}
+	const standalone = kind === "standalone" ? nextStandaloneFields(options) : null;
+	if (standalone) checkStandaloneStep(workflow, standalone, options);
+	else refuseStandaloneFields(options);
 	// The anchor is resolved (and checked to belong to THIS workflow) here rather
 	// than in db.ts, which doesn't validate ownership — otherwise a step id from
 	// another workflow would silently renumber this one's steps.
@@ -2229,6 +2511,7 @@ export function addStep(
 		pipelineInputs: kind === "command" ? (options.pipelineInputs ?? {}) : null,
 		onSuccessTask: kind === "command" ? (options.onSuccessTask ?? null) : null,
 		onFailureTask: kind === "command" ? (options.onFailureTask ?? null) : null,
+		...(standalone ? { standalone } : {}),
 		recoverOnFailure: options.recoverOnFailure === true,
 		maxRecoveries: options.maxRecoveries ?? 1,
 	});
@@ -2273,7 +2556,7 @@ export function editStep(
 		useSubagent?: boolean;
 		maxRetries?: number;
 		retryIntervalSeconds?: number;
-		/** Switch the step between agent and command. Allowed only while the step is pending. */
+		/** Switch the step's kind. Allowed only while the step is pending. */
 		kind?: StepKind;
 		pipelineId?: string | null;
 		pipelineInputs?: Record<string, string> | null;
@@ -2287,7 +2570,10 @@ export function editStep(
 		maxRecoveries?: number;
 		/** Who edits it: while a recovery runs, only the recovery may. */
 		actor?: StepActor;
-	} = {},
+		/** The operator's yes to a standalone step that, once edited, asks for more than its workflow has. */
+		acceptBypassRisk?: boolean;
+		// Plus a standalone step's own settings: omitted = unchanged, null = inherited.
+	} & Partial<StandaloneFields> = {},
 ): Step {
 	const step = getStep(stepId);
 	if (!step || step.workflowId !== workflowId) throw new WorkflowError("unknown step");
@@ -2304,11 +2590,13 @@ export function editStep(
 
 	const nextKind: StepKind = options.kind ?? step.kind;
 	if (nextKind === "context") throw new WorkflowError("the context step is hub-owned");
+	if (!isStepKind(nextKind)) throw new WorkflowError(unknownStepKind(nextKind));
 	const kindChanges = nextKind !== step.kind;
 	if (kindChanges && step.status !== "pending") {
-		throw new WorkflowError("a step can change between agent and command only while it is pending");
+		throw new WorkflowError("a step can change its kind only while it is pending");
 	}
 	const command = nextKind === "command";
+	const standalone = nextKind === "standalone";
 	const pipelineId = command ? (options.pipelineId !== undefined ? options.pipelineId : step.pipelineId) : null;
 	const inputs = command ? (options.pipelineInputs !== undefined ? (options.pipelineInputs ?? {}) : (step.pipelineInputs ?? {})) : null;
 
@@ -2319,9 +2607,19 @@ export function editStep(
 		if (!trimmed) trimmed = commandStepDescription(pipeline);
 	} else if (!trimmed) {
 		throw new WorkflowError("description is required");
+	} else if (standalone) {
+		refuseNonStandaloneSettings(options);
 	} else {
 		refuseBranchTasks(options);
 	}
+	if (!standalone) refuseStandaloneFields(options);
+	const standaloneFields = standalone ? nextStandaloneFields(options, step) : null;
+	// What a recovery or target-server may not create they may not touch either:
+	// new text alone would run with privileges the operator gave to another one.
+	if (step.kind === "standalone" && cannotConsent(options)) checkStandaloneStep(workflow, step, options);
+	if (standaloneFields) checkStandaloneStep(workflow, standaloneFields, options);
+	const standaloneChanges =
+		standaloneFields !== null && STANDALONE_FIELDS.some((field) => standaloneFields[field] !== step[field]);
 
 	updateStepDescription(stepId, trimmed);
 	if (kindChanges || command) updateStepKind(stepId, nextKind, pipelineId, inputs);
@@ -2331,12 +2629,20 @@ export function editStep(
 			onFailureTask: options.onFailureTask !== undefined ? options.onFailureTask : step.onFailureTask,
 		});
 	}
+	if (standaloneFields && standaloneChanges) updateStepStandalone(stepId, standaloneFields);
+	// A session belongs to the agent and the setup it was started with: one that
+	// changes starts over, instead of having its next judge or retry resume a
+	// conversation another CLI wrote.
+	if (standaloneChanges || (kindChanges && (standalone || step.kind === "standalone"))) setStepSession(stepId, null);
+	if (step.kind === "standalone" && !standalone) removeStandaloneHook(workflowId, stepId);
 
 	// Only touch the verification config when the caller actually sent fields — a
 	// plain description edit shouldn't silently wipe an existing criterion (or
 	// clear the manual-review gate). A step switched back to an agent gets the
 	// agent defaults unless the caller said otherwise: a subagent, and no criterion.
+	// A criterion is only missing when it was a command step, which has none.
 	const switchedToAgent = kindChanges && !command;
+	const wasCommand = kindChanges && step.kind === "command";
 	if (
 		kindChanges ||
 		options.acceptanceCriteria !== undefined ||
@@ -2346,9 +2652,9 @@ export function editStep(
 		options.retryIntervalSeconds !== undefined
 	) {
 		updateStepConfig(stepId, {
-			acceptanceCriteria: command ? null : (options.acceptanceCriteria ?? (switchedToAgent ? null : step.acceptanceCriteria)),
+			acceptanceCriteria: command ? null : (options.acceptanceCriteria ?? (wasCommand ? null : step.acceptanceCriteria)),
 			manualReview: options.manualReview ?? step.manualReview,
-			useSubagent: command ? false : (options.useSubagent ?? (switchedToAgent ? true : step.useSubagent)),
+			useSubagent: command || standalone ? false : (options.useSubagent ?? (switchedToAgent ? true : step.useSubagent)),
 			maxRetries: options.maxRetries ?? step.maxRetries,
 			retryIntervalSeconds: options.retryIntervalSeconds ?? step.retryIntervalSeconds,
 		});
@@ -2374,6 +2680,7 @@ export function removeStep(workflowId: string, stepId: string, options: { actor?
 	if (step.status !== "pending") throw new WorkflowError("only a pending step can be removed");
 	// The step's own attached images go with it (the workflow's context ones stay).
 	removeStepAttachments(stepId);
+	if (step.kind === "standalone") removeStandaloneHook(workflowId, stepId);
 	deleteStep(stepId);
 	reconcileStatus(workflowId);
 	writeStatusMd(workflowId);
@@ -3617,6 +3924,8 @@ function planStep(step: Step): Record<string, unknown> {
 						(/^on-(success|failure) agent failed/.test(step.error ?? "") || step.error === "aborted" || /^timeout/.test(step.error ?? "")),
 				}
 			: {}),
+		// A standalone step's own settings, as set: null = inherited from the workflow.
+		...standaloneWireFields(step),
 	};
 }
 
@@ -3729,9 +4038,17 @@ function reportStepEvent(step: Step, kind: string, data: Record<string, unknown>
 			...(step.kind === "command"
 				? { kind: "command", pipeline_id: step.pipelineId, pipeline_name: pipelineNameOf(step.pipelineId) }
 				: {}),
+			...(kind === "step.started" && step.kind === "standalone" ? standaloneStart(step) : {}),
 			...data,
 		},
 	});
+}
+
+/** What the `step.started` of a standalone step says it runs with. Read from its settings, not its hook: the hook is refreshed only by the dispatch that follows. */
+function standaloneStart(step: Step): Record<string, unknown> {
+	const workflow = getWorkflow(step.workflowId);
+	const runs = workflow ? standaloneRuntime(step, workflow) : null;
+	return { standalone: true, runner: runs?.runner ?? step.standaloneRunner, model: runs?.model ?? step.standaloneModel };
 }
 
 /**
@@ -3742,15 +4059,20 @@ function reportStepEvent(step: Step, kind: string, data: Record<string, unknown>
  * The payload's shape — and in particular WHICH number `input_tokens` is — is
  * `usageSnapshot` in transcript.ts, so the figures the server tiles show are
  * the same ones the operator's own client shows for that session.
+ *
+ * A standalone step reports its OWN session, marked as such (`step_id`,
+ * `standalone`), so the server never takes it for the workflow's conversation.
  */
 function reportUsageSnapshot(workflow: Workflow, step: Step): void {
 	const rc = loadEffectiveReportConfig();
 	if (!rc.enabled) return;
-	const sessionId = step.sessionId ?? workflow.lastSessionId;
+	const sessionId = stepSession(step, workflow);
 	if (!sessionId) return;
-	const runtime = hookRuntime(workflow.hookUrl);
+	const { runtime } = stepTarget(step, workflow);
 	const workdir = runtime.workdir;
 	if (!workdir) return;
+	const standalone = step.kind === "standalone";
+	const marks = standalone ? { step_id: step.id, standalone: true } : {};
 	try {
 		const u = readTokenUsage(workdir, sessionId, runtime.harness);
 		reportEmit(
@@ -3758,14 +4080,25 @@ function reportUsageSnapshot(workflow: Workflow, step: Step): void {
 			{
 				workflowId: workflow.id,
 				sessionId,
-				data: usageSnapshot(u, runtime.harness),
+				data: { ...usageSnapshot(u, runtime.harness), ...marks },
 			},
 			rc,
 		);
 		// A linked `full` consent sends every prose turn. The parser excludes
 		// tool calls, hidden thinking and transport records.
 		if (rc.includeConversations !== "off") {
-			const data = conversationSnapshotPayload(workdir, sessionId, rc.includeConversations, u.turns);
+			const data = {
+				...conversationSnapshotPayload(
+					workdir,
+					sessionId,
+					rc.includeConversations,
+					u.turns,
+					// The transcript's place depends on the agent, and a standalone step's
+					// need not be its workflow's.
+					standalone ? sessionTranscriptFile(workdir, sessionId, runtime.harness) : undefined,
+				),
+				...marks,
+			};
 			reportEmit(
 				"conversation.snapshot",
 				{ workflowId: workflow.id, sessionId, data },
@@ -3777,18 +4110,23 @@ function reportUsageSnapshot(workflow: Workflow, step: Step): void {
 	}
 }
 
-/** Build the report-safe prose payload from the same transcript a workflow resumes. */
+/**
+ * Build the report-safe prose payload from the same transcript a workflow
+ * resumes. `file` is that transcript when the caller knows where it is (null =
+ * there is none); omitted, it is looked up as a Claude or free-code session.
+ */
 export function conversationSnapshotPayload(
 	workdir: string,
 	sessionId: string,
 	mode: "digest" | "full",
 	turns: number,
+	file?: string | null,
 ): Record<string, unknown> {
 	const data: Record<string, unknown> = { turns, mode };
-	if (mode !== "full") return data;
-	const transcript = sessionId.endsWith(".jsonl") && path.isAbsolute(sessionId)
+	if (mode !== "full" || file === null) return data;
+	const transcript = file ?? (sessionId.endsWith(".jsonl") && path.isAbsolute(sessionId)
 		? sessionId
-		: transcriptPath(workdir, sessionId);
+		: transcriptPath(workdir, sessionId));
 	const preview = readConversationPreview({
 		runner: "claude",
 		sessionId,
@@ -3860,7 +4198,7 @@ export async function onStepResult(
 		// `workflow.lastSessionId` (runner.ts) while the UI's "Open conversation"
 		// reads `latestStepSession()` (server.ts), so after a failure the operator
 		// was shown one conversation and the retry resumed a different, older one.
-		chainSession(step.workflowId, outcome.sessionId);
+		recordSession(step, outcome.sessionId);
 		completeStep(stepId, outcome);
 		setWorkflowStatus(step.workflowId, "failed");
 		writeStatusMd(step.workflowId);
@@ -3878,7 +4216,7 @@ export async function onStepResult(
 		return;
 	}
 	// Chain the session now — the judge (and any retry) resumes this same one.
-	chainSession(step.workflowId, outcome.sessionId);
+	recordSession(step, outcome.sessionId);
 
 	// No acceptance criteria → no judge; accept the result as before.
 	if (!step.acceptanceCriteria) {
@@ -3888,6 +4226,7 @@ export async function onStepResult(
 			return;
 		}
 		completeStep(stepId, outcome);
+		storeStandaloneReport(stepId);
 		writeStatusMd(step.workflowId);
 		const done = getStep(stepId) ?? step;
 		const wf = getWorkflow(step.workflowId);
@@ -3973,7 +4312,7 @@ async function onManualRun(
 	}
 	// Chain the shared session now — the judge (and any retry) resumes this same
 	// one, and a later step or ▶ run continues the same conversation.
-	chainSession(step.workflowId, outcome.sessionId);
+	recordSession(step, outcome.sessionId);
 	// No acceptance criteria → no judge; record the result as-is (unchanged)…
 	if (!step.acceptanceCriteria) {
 		// …unless the step is gated, in which case it holds here for its human
@@ -3982,6 +4321,7 @@ async function onManualRun(
 			return;
 		}
 		completeStep(step.id, outcome);
+		storeStandaloneReport(step.id);
 		{
 			const done = getStep(step.id) ?? step;
 			const wf = getWorkflow(step.workflowId);
@@ -4032,7 +4372,7 @@ async function onManualJudgeVerdict(
 	cfg: HubConfig,
 	log: Logger,
 ): Promise<void> {
-	chainSession(step.workflowId, outcome.sessionId);
+	recordSession(step, outcome.sessionId);
 
 	// Every settle below reports, for the same reason the engine's do: a ▶ run
 	// moves a real step to a real terminal state, and until now it did so
@@ -4080,6 +4420,7 @@ async function onManualJudgeVerdict(
 		// Judged good, but a gated step still needs a human on top of that.
 		if (step.manualReview && (await holdForManualReview(step, {}, log))) return;
 		finishStepDone(step.id);
+		storeStandaloneReport(step.id);
 		reportStepEvent(getStep(step.id) ?? step, "step.judged", {
 			ok: true,
 			manual_run: true,
@@ -4168,7 +4509,7 @@ async function onJudgeVerdict(
 	cfg: HubConfig,
 	log: Logger,
 ): Promise<void> {
-	chainSession(step.workflowId, outcome.sessionId);
+	recordSession(step, outcome.sessionId);
 
 	// The judge job itself couldn't run — we can't evaluate, so stop.
 	if (!outcome.ok) {
@@ -4188,6 +4529,7 @@ async function onJudgeVerdict(
 		// so the hold has nothing new to carry.
 		if (step.manualReview && (await holdForManualReview(step, {}, log))) return;
 		finishStepDone(step.id);
+		storeStandaloneReport(step.id);
 		writeStatusMd(step.workflowId);
 		const done = getStep(step.id) ?? step;
 		const wfDone = getWorkflow(step.workflowId);
@@ -4318,7 +4660,9 @@ export async function runStep(workflowId: string, stepId: string, cfg: HubConfig
 		max_retries: step.maxRetries,
 	});
 	writeStatusMd(workflowId);
-	await dispatchStep(step, workflow, cfg, log, { manual: true });
+	// Re-read: `startManualRun` reset the retry count and the session, which is how
+	// the dispatch of a standalone step knows this is a first attempt.
+	await dispatchStep(getStep(stepId) ?? step, workflow, cfg, log, { manual: true });
 	writeStatusMd(workflowId);
 }
 
@@ -4406,7 +4750,8 @@ export async function abortStep(workflowId: string, stepId: string, log?: Logger
 	abortingSteps.add(stepId);
 	let outcome: AbortOutcome;
 	try {
-		outcome = await abortAwbRun(workflow.hookUrl, workflow.secret, stepId, log ?? (() => {}));
+		const target = stepTarget(step, workflow);
+		outcome = await abortAwbRun(target.hookUrl, target.secret, stepId, log ?? (() => {}));
 	} finally {
 		abortingSteps.delete(stepId);
 	}
@@ -4492,8 +4837,8 @@ export class WorkflowRecoveringError extends WorkflowError {
 	}
 }
 
-/** Who is calling a step mutator: the operator (UI, MCP, sync) or the recovery API. */
-export type StepActor = "operator" | "recovery";
+/** Who is calling a step mutator: the operator (UI, MCP), target-server (the sync commands) or the recovery API. */
+export type StepActor = "operator" | "server" | "recovery";
 
 /** While a recovery runs, only the recovery itself may change the workflow's steps. */
 function refuseRecovering(workflow: Workflow | null, actor: StepActor | undefined): void {
@@ -4572,10 +4917,12 @@ async function beginRecovery(
 	const sandboxed = hookRuntime(workflow.hookUrl).sandbox != null;
 	const baseUrl = `http://${hubHostForStep(cfg, sandboxed)}:${cfg.port}`;
 	const brokerOrigin = `http://127.0.0.1:${cfg.port}`;
+	const runtime = inheritedRuntime(workflow);
 	const input = buildRecoveryPrompt({
 		workflowId: workflow.id,
 		workflowName: workflow.name,
 		step: started,
+		escalates: started.kind === "standalone" && runtime ? standaloneEscalation(started, runtime) : null,
 		failureKind: kind,
 		failureLabel: failureKindLabel(kind),
 		reason,

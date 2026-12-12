@@ -11,6 +11,23 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Standalone steps.** A third kind of step (`kind: "standalone"`) that runs
+  outside the workflow's conversation: in its own session, with its own agent,
+  model, permissions and sandbox (`standaloneRunner`, `standaloneModel`,
+  `standalonePermissionMode`, `standaloneSandbox`; `null` = the workflow's). It
+  gets the conversation context but not the chat history, and its judge and
+  retries stay in its session. When it is done, its output (up to 16 KiB; the
+  rest is on disk) goes once into the next agent step's prompt, and
+  `outputDelivered` says whether it got there. A step that asks for more
+  privileges than its workflow has needs the operator's `acceptBypassRisk`;
+  Failure recovery and target-server can never create or edit one. Available in
+  the UI (add-step form, step editor, step card, canvas, template editor), the
+  HTTP API and the MCP, and kept by templates, bundles, clones and scheduled
+  runs. target-server gets it in the plan snapshot, in `step.add` / `step.edit`
+  and as `capabilities.step_kinds`. New route
+  `GET /api/workflows/:id/steps/:stepId/conversation`. The bundled skills
+  (version 11) explain it. See `docs/standalone-steps.md`.
+
 - **Branch agents in command steps.** A command step can now hold an
   on-success agent and an on-failure agent, each one only a task (no acceptance
   criteria, no judge). When the pipeline passes, the on-success agent runs and
@@ -24,6 +41,16 @@ The current version is reported by every instance to the central server (see
   them too. See `docs/pipelines.md`, "Branch agents".
 
 ### Fixed
+
+- **A template step of an unknown kind became an agent step.** Saving or
+  importing one is now refused with `400 unknown_step_kind`, which names the
+  step. The catalog sync skips that template, says so in the log, and syncs the
+  rest.
+
+- **Workflows the server created from a list of steps or a template lost their
+  step kinds.** `workflow.create_with_steps` and `workflow.apply_template` made
+  an agent step of every step, command steps included. They now keep the kind,
+  and create no workflow at all when one of the steps cannot be added.
 
 - **`step.add` from the server created an agent step for a command step.** The
   hub's handler ignored `kind`, `pipeline_id` and `pipeline_inputs`. It now

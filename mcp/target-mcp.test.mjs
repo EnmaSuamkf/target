@@ -172,7 +172,7 @@ test("add_step and edit_step accept kind, pipelineId and pipelineInputs", async 
 	const tools = await listTools();
 	for (const name of ["add_step", "edit_step"]) {
 		const props = tools.find((t) => t.name === name).inputSchema.properties;
-		assert.deepEqual(props.kind.enum, ["task", "command"], `${name}.kind is task|command`);
+		assert.deepEqual(props.kind.enum, ["task", "command", "standalone"], `${name}.kind is task|command|standalone`);
 		assert.equal(props.pipelineId.type, "string", `${name}.pipelineId is a string`);
 		assert.equal(props.pipelineInputs.type, "object", `${name}.pipelineInputs is an object`);
 		assert.deepEqual(props.pipelineInputs.additionalProperties, { type: "string" }, `${name}.pipelineInputs values are strings`);
@@ -456,4 +456,133 @@ test("set_recovery_model patches the recovery-model route; null clears it", asyn
 
 	const blank = await callTool("set_recovery_model", { workflowId: "wf", model: "  " });
 	assert.deepEqual(blank.captured[0].body, { recoveryModel: null }, "a blank model is the CLI default too");
+});
+
+// ---------------------------------------------------------------------------
+// Standalone steps: the kind, its four settings, and the operator's yes to one
+// that asks for more privileges than its workflow has (acceptBypassRisk).
+// ---------------------------------------------------------------------------
+
+const STANDALONE = {
+	kind: "standalone",
+	standaloneRunner: "cursor",
+	standaloneModel: "gpt-5",
+	standalonePermissionMode: "readOnly",
+	standaloneSandbox: "docker",
+};
+/** Where a tool takes a step's fields: on itself, or in each step of a template. */
+const STEP_TOOLS = ["add_step", "edit_step"];
+const TEMPLATE_TOOLS = ["create_template", "update_template"];
+
+function stepProperties(tool) {
+	const { properties } = tool.inputSchema;
+	return TEMPLATE_TOOLS.includes(tool.name) ? properties.steps.items.properties : properties;
+}
+
+test("add_step, edit_step, create_template and update_template take a standalone step and its four settings", async () => {
+	const tools = await listTools();
+	for (const name of [...STEP_TOOLS, ...TEMPLATE_TOOLS]) {
+		const tool = tools.find((t) => t.name === name);
+		const props = stepProperties(tool);
+		assert.deepEqual(props.kind.enum, ["task", "command", "standalone"], `${name}: kind`);
+		assert.deepEqual(props.standaloneRunner.enum, ["claude", "free-code", "cursor", "copilot", null], `${name}: standaloneRunner`);
+		assert.deepEqual(
+			props.standalonePermissionMode.enum,
+			["readOnly", "acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions", null],
+			`${name}: standalonePermissionMode`,
+		);
+		assert.deepEqual(props.standaloneSandbox.enum, ["host", "docker", null], `${name}: standaloneSandbox`);
+		for (const field of ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"]) {
+			assert.deepEqual(props[field].type, ["string", "null"], `${name}: ${field} may be null`);
+			assert.match(props[field].description, /null = /, `${name}: ${field} says what null means`);
+		}
+	}
+});
+
+test("the tools explain what a standalone step is", async () => {
+	const tools = await listTools();
+	for (const name of ["add_step", "create_template", "update_template"]) {
+		const { description } = tools.find((t) => t.name === name);
+		assert.match(description, /runs outside the workflow's conversation: in a session of its own/, name);
+		assert.match(description, /its final answer is handed to the next agent step/, name);
+	}
+	for (const name of [...STEP_TOOLS, ...TEMPLATE_TOOLS]) {
+		const { kind } = stepProperties(tools.find((t) => t.name === name));
+		assert.match(kind.description, /runs outside the workflow's conversation/, `${name}: kind`);
+	}
+});
+
+test("every tool that can end in a step with more privileges takes acceptBypassRisk, only after the operator explicitly agreed", async () => {
+	const tools = await listTools();
+	for (const name of [...STEP_TOOLS, ...TEMPLATE_TOOLS, "add_steps_from_template", "create_workflow", "clone_workflow"]) {
+		const tool = tools.find((t) => t.name === name);
+		const { acceptBypassRisk } = tool.inputSchema.properties;
+		assert.equal(acceptBypassRisk.type, "boolean", name);
+		assert.match(acceptBypassRisk.description, /ONLY after the operator explicitly agreed/, name);
+		assert.match(acceptBypassRisk.description, /Never send it on your own initiative/, name);
+		assert.ok(!(tool.inputSchema.required ?? []).includes("acceptBypassRisk"), `${name}: optional`);
+	}
+	for (const name of [...STEP_TOOLS, ...TEMPLATE_TOOLS, "add_steps_from_template"]) {
+		const { description } = tools.find((t) => t.name === name);
+		assert.match(description, /acceptBypassRisk.*you may send only after the operator explicitly agreed/, `${name}: its own description too`);
+	}
+});
+
+test("add_step and edit_step send a standalone step's fields to the hub as given", async () => {
+	const add = await callTool("add_step", { workflowId: "wf", description: "check it", ...STANDALONE });
+	assert.equal(add.captured[0].url, "/api/workflows/wf/steps");
+	assert.deepEqual(add.captured[0].body, { description: "check it", ...STANDALONE }, "and nothing else: no acceptBypassRisk of its own");
+
+	const edit = await callTool("edit_step", { workflowId: "wf", stepId: "s", description: "x", standaloneModel: null });
+	assert.equal(edit.captured[0].method, "PATCH");
+	assert.deepEqual(edit.captured[0].body, { description: "x", standaloneModel: null }, "null clears one, an omitted one is not sent");
+});
+
+test("add_step, edit_step and add_steps_from_template send acceptBypassRisk only when it is exactly true", async () => {
+	const calls = [
+		["add_step", { workflowId: "wf", description: "x", ...STANDALONE }],
+		["edit_step", { workflowId: "wf", stepId: "s", description: "x" }],
+		["add_steps_from_template", { workflowId: "wf", templateId: "t" }],
+		["create_workflow", { name: "wf", templateId: "t" }],
+		["clone_workflow", { workflowId: "wf", name: "copy", runner: "claude", sandbox: "host" }],
+	];
+	for (const [name, args] of calls) {
+		const yes = await callTool(name, { ...args, acceptBypassRisk: true });
+		assert.equal(yes.captured[0].body.acceptBypassRisk, true, name);
+		for (const acceptBypassRisk of [undefined, false, "true", 1]) {
+			const no = await callTool(name, { ...args, acceptBypassRisk });
+			assert.ok(!("acceptBypassRisk" in no.captured[0].body), `${name} with ${JSON.stringify(acceptBypassRisk)}`);
+		}
+	}
+	// A plain copy has no form to carry it in, and still does.
+	const plain = await callTool("clone_workflow", { workflowId: "wf", acceptBypassRisk: true });
+	assert.deepEqual(plain.captured[0].body, { acceptBypassRisk: true });
+	const without = await callTool("clone_workflow", { workflowId: "wf" });
+	assert.equal(without.captured[0].body, undefined);
+});
+
+test("create_template and update_template send their standalone steps to the hub", async () => {
+	const steps = [{ description: "an agent step" }, { description: "a standalone one", ...STANDALONE }];
+	const created = await callTool("create_template", { name: "t", tags: [], steps });
+	assert.equal(created.captured[0].url, "/api/templates");
+	assert.deepEqual(created.captured[0].body, { name: "t", tags: [], steps });
+	const updated = await callTool("update_template", { templateId: "t 1", steps });
+	assert.equal(updated.captured[0].method, "PATCH");
+	assert.equal(updated.captured[0].url, "/api/templates/t%201");
+	assert.deepEqual(updated.captured[0].body, { steps });
+});
+
+test("the hub's refusal of a step that asks for more reaches the agent, with the setting it names", async () => {
+	const error =
+		'standalonePermissionMode "bypassPermissions" may let this step do more than its workflow, which runs with "acceptEdits". Send acceptBypassRisk: true to confirm you want that.';
+	for (const [name, args] of [
+		["add_step", { workflowId: "wf", description: "x", kind: "standalone", standalonePermissionMode: "bypassPermissions" }],
+		["edit_step", { workflowId: "wf", stepId: "s", description: "x" }],
+		["add_steps_from_template", { workflowId: "wf", templateId: "t" }],
+	]) {
+		const { reply, captured } = await callTool(name, args, () => ({ status: 400, payload: { error, code: "accept_bypass_risk_required" } }));
+		assert.equal(reply.result.isError, true, name);
+		assert.ok(JSON.parse(JSON.parse(reply.result.content[0].text).message).error === error, name);
+		assert.equal(captured.length, 1, `${name} does not try again by itself`);
+	}
 });

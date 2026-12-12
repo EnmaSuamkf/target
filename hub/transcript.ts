@@ -69,6 +69,18 @@ export function transcriptPath(workdir: string, sessionId: string): string {
 	return path.join(claudeProjectDir(workdir), `${sessionId}.jsonl`);
 }
 
+/**
+ * The file a session's conversation is written to, for the harness that ran it,
+ * or null when that harness keeps none for it. It may not exist yet.
+ */
+export function sessionTranscriptFile(workdir: string | null, sessionId: string, harness: string | null): string | null {
+	// A free-code session IS its transcript's absolute path.
+	if (sessionId.endsWith(".jsonl") && path.isAbsolute(sessionId)) return sessionId;
+	if (harness === "copilot") return copilotEventsPath(sessionId);
+	if (harness === "cursor") return cursorTranscriptPath(sessionId);
+	return workdir ? transcriptPath(workdir, sessionId) : null;
+}
+
 /** Cursor agent-transcript JSONL for a chat id, when one exists on this machine. */
 export function cursorTranscriptPath(sessionId: string): string | null {
 	const projectsRoot = path.join(os.homedir(), ".cursor", "projects");

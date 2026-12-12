@@ -95,6 +95,22 @@ export const PERMISSION_MODES = ["acceptEdits", "auto", "dontAsk", "plan", "bypa
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 /**
+ * Permission modes a standalone step may name (server-validated). One list
+ * longer than the workflow's own: `manual` is a mode the form above does not
+ * offer, and `readOnly` is what it writes as "no mode at all".
+ */
+export const STANDALONE_PERMISSION_MODES = [
+	"readOnly",
+	"acceptEdits",
+	"auto",
+	"manual",
+	"dontAsk",
+	"plan",
+	"bypassPermissions",
+] as const;
+export type StandalonePermissionMode = (typeof STANDALONE_PERMISSION_MODES)[number];
+
+/**
  * Runtimes a workflow's hook can spawn (server-validated). Both share the
  * same step protocol; only the spawned CLI and the session-id shape differ
  * (a claude uuid vs. a free-code `.jsonl` path vs. a cursor chat uuid vs. a bare copilot uuid).
@@ -449,9 +465,35 @@ export interface WorkflowScheduleDetail {
  * ever shown. `context` is the hub-owned step that delivers the workflow's
  * conversation context as its own turn before every other step: it's pinned
  * above the list, kept out of the run selection and the progress count, and
- * every mutating action on it is refused by the server.
+ * every mutating action on it is refused by the server. `command` runs a
+ * pipeline and no agent. `standalone` runs an agent OUTSIDE the workflow's
+ * conversation: in a session of its own, with its own agent, model, permissions
+ * and sandbox, and its output is handed to the next agent step.
  */
-export type StepKind = "task" | "context" | "command";
+export type StepKind = "task" | "context" | "command" | "standalone";
+
+/**
+ * What a standalone step sets for itself. Null = inherited from its workflow.
+ * Null on every other kind of step, and absent from a hub that predates it.
+ */
+export interface StandaloneSettings {
+	standaloneRunner: string | null;
+	/** A model id enabled for the agent the step runs on. */
+	standaloneModel: string | null;
+	/** One of `STANDALONE_PERMISSION_MODES`. */
+	standalonePermissionMode: string | null;
+	/** One of `SANDBOXES`. */
+	standaloneSandbox: string | null;
+}
+
+/** What a standalone step runs with once everything it inherits is filled in. */
+export interface StandaloneEffective {
+	runner: string;
+	/** Null = the CLI's default. */
+	model: string | null;
+	permissionMode: string;
+	sandbox: string;
+}
 
 /** Theme colours for sticky notes on steps. */
 export const STEP_NOTE_THEMES = ["warning", "success", "neutral"] as const;
@@ -476,7 +518,7 @@ export interface TemplateStepNote {
 	theme: StepNoteTheme;
 }
 
-export interface Step {
+export interface Step extends Partial<StandaloneSettings> {
 	id: string;
 	workflowId: string;
 	/** See `StepKind`. Absent on a server that predates it, hence the default at every read site. */
@@ -507,6 +549,16 @@ export interface Step {
 	onSuccessTask?: string | null;
 	onFailureTask?: string | null;
 	pipeline?: { id: string; name: string | null; trusted: boolean } | null;
+	/**
+	 * A standalone step's four settings with the inherited ones filled in. Null for
+	 * every other kind, and when the workflow's hook is not on this machine.
+	 */
+	standaloneEffective?: StandaloneEffective | null;
+	/**
+	 * Whether the main conversation has a standalone step's output yet. Null for
+	 * every other kind, and until the step is done with one.
+	 */
+	outputDelivered?: boolean | null;
 	maxRetries: number;
 	retryIntervalSeconds: number;
 	retryCount: number;
@@ -565,7 +617,7 @@ export interface StepActivity {
 	elapsedSeconds: number;
 }
 
-export interface TemplateStep {
+export interface TemplateStep extends Partial<StandaloneSettings> {
 	description: string;
 	acceptanceCriteria: string | null;
 	/** Seeds the same flag on the real steps this template creates. */
@@ -579,7 +631,7 @@ export interface TemplateStep {
 	maxRecoveries?: number;
 	/** Sticky notes copied onto workflow steps when this template is used. */
 	notes?: TemplateStepNote[];
-	/** A template step is an agent step unless this says `command` (see `StepKind`). */
+	/** A template step is an agent step unless this says `command` or `standalone` (see `StepKind`). */
 	kind?: StepKind;
 	/** Required for a command step: the pipeline it runs. */
 	pipelineId?: string | null;
@@ -1154,6 +1206,27 @@ export interface SessionInfo {
 	compactionPending: boolean;
 }
 
+/**
+ * One step's own conversation, from GET .../steps/:stepId/conversation: what
+ * "Open conversation" would open, without opening it. `SessionInfo` above is
+ * always the workflow's MAIN conversation, so for a standalone step, which runs
+ * in a session of its own, this is the only place to look.
+ */
+export interface StepConversation {
+	/** Null until the step has reported a session. */
+	sessionId: string | null;
+	harness: string | null;
+	model: string | null;
+	workdir: string | null;
+	sandbox: Sandbox;
+	image: string | null;
+	usage: TokenUsage | null;
+	/** Null when there is no transcript to read on this machine. */
+	preview: ConversationPreview | null;
+	/** The command that resumes it in a terminal; null when there is none. */
+	resumeCommand: string | null;
+}
+
 /** One level of the server-side directory listing (GET /api/fs/dirs). */
 export interface DirListing {
 	/** Absolute, resolved path of the listed directory. */
@@ -1201,7 +1274,10 @@ export interface CreateWorkflowInput {
 	 * free-text context (that's PATCH /api/workflows/:id/context).
 	 */
 	conversationNote?: string;
-	/** Required confirmation when permissionMode is "bypassPermissions". */
+	/**
+	 * Required confirmation when permissionMode is "bypassPermissions", or when
+	 * the template has a standalone step that asks for more than this workflow.
+	 */
 	acceptBypassRisk?: boolean;
 }
 
@@ -1232,7 +1308,10 @@ export interface CloneWorkflowInput {
 	dockerMounts?: string[];
 	/** Empty means read-only — awb's own default — not "whatever the source had". */
 	permissionMode: "" | PermissionMode;
-	/** Required confirmation when permissionMode is "bypassPermissions". */
+	/**
+	 * Required confirmation when permissionMode is "bypassPermissions", or when
+	 * the clone leaves a copied standalone step asking for more than it has.
+	 */
 	acceptBypassRisk?: boolean;
 }
 
@@ -1249,9 +1328,13 @@ export interface StagedStepImages {
 }
 
 /** The verification config shared by step create and step edit. */
-export interface StepConfigInput {
-	/** Absent means an agent step, as before. A command step is `"command"` with a pipeline. */
-	kind?: "task" | "command";
+export interface StepConfigInput extends Partial<StandaloneSettings> {
+	/**
+	 * Absent means an agent step, as before (and, on an edit, the kind the step
+	 * already has). A command step is `"command"` with a pipeline; a standalone
+	 * step is `"standalone"`, with the `standalone*` settings it doesn't inherit.
+	 */
+	kind?: "task" | "command" | "standalone";
 	pipelineId?: string;
 	pipelineInputs?: Record<string, string>;
 	/** A command step's branch-agent tasks. Null clears one. */
@@ -1269,6 +1352,8 @@ export interface StepConfigInput {
 	recoverOnFailure?: boolean;
 	/** Integer ≥ 0; omitted leaves it as stored. */
 	maxRecoveries?: number;
+	/** Required confirmation when a standalone step asks for more than its workflow has. */
+	acceptBypassRisk?: boolean;
 }
 
 export interface TemplateInput {

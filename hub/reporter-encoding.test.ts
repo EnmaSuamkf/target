@@ -74,7 +74,8 @@ beforeEach(() => {
 
 test("sends encoded batches when the server advertises gzip+base64", async () => {
 	recordServerCapabilities({ server_capabilities: { events: [], ingest_encodings: [INGEST_ENCODING] } });
-	seed(["confirm with `curl -s http://localhost:3000/`", "plain words"]);
+	const texts = ["confirm with `curl -s http://localhost:3000/`", "plain words"];
+	seed(texts);
 	const sent: Sent[] = [];
 	const summary = await flush({
 		config: ENABLED,
@@ -87,8 +88,8 @@ test("sends encoded batches when the server advertises gzip+base64", async () =>
 	assert.equal(sent.length, 1);
 	assert.equal(sent[0].encoded, true);
 	assert.doesNotMatch(sent[0].raw, WAF, "the command is not visible in the encoded body");
-	assert.equal(sent[0].events.length, 2);
-	assert.match(String(sent[0].events[0].data.text), /curl -s/);
+	// Both events, whole, in whichever order: events emitted in the same millisecond are ordered by id.
+	assert.deepEqual(sent[0].events.map((e) => e.data.text).sort(), [...texts].sort());
 	assert.equal(summary.delivered, 2);
 	assert.equal(db.pendingReportCount(), 0);
 });

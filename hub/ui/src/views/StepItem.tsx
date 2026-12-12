@@ -4,6 +4,7 @@ import type {
 	AttachmentField,
 	OverridableStepStatus,
 	StagedStepImages,
+	StandaloneSettings,
 	Step,
 	StepConfigInput,
 	StepNoteTheme,
@@ -16,6 +17,8 @@ import { CommandRunPanel } from "./CommandRunPanel.tsx";
 import { BranchAgentFields, CommandStepFields } from "./CommandStepFields.tsx";
 import { ExpandableTextarea } from "../components/ExpandableTextarea.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { StandaloneMark } from "../components/StandaloneMark.tsx";
+import { StepKindToggle, type StepFormKind } from "../components/StepKindToggle.tsx";
 import { StepNotes } from "../components/StepNotes.tsx";
 import { Switch } from "../components/Switch.tsx";
 import {
@@ -27,7 +30,16 @@ import {
 	retryListLabel,
 } from "../lib/format.ts";
 import { SCHEDULED_ARMED_TITLE } from "../lib/scheduleView.ts";
+import {
+	standaloneConfirmed,
+	standaloneInput,
+	standaloneSettings,
+	STANDALONE_TITLE,
+	type StandaloneWorkflow,
+} from "../lib/standalone.ts";
 import { AddStepModal } from "./AddStepModal.tsx";
+import { StandalonePanel } from "./StandalonePanel.tsx";
+import { StandaloneStepFields } from "./StandaloneStepFields.tsx";
 import styles from "./StepItem.module.css";
 
 /**
@@ -87,6 +99,11 @@ import styles from "./StepItem.module.css";
  * deleting and retyping it. They sit next to the number rather than in the
  * action row below because the number is the thing they change — press ↑ and the
  * "3" becomes a "2".
+ *
+ * A **standalone** step (kind `standalone`) wears its own mark and a panel of
+ * its own (`StandalonePanel`): what it runs with, whether the main conversation
+ * has its output yet, and its own conversation. It is neither "subagent" nor
+ * "inline", since both describe a turn of the conversation it isn't part of.
  */
 /** Length past which a resolution pane offers "Show more" — see below. */
 const RESULT_CLAMP = 220;
@@ -101,6 +118,7 @@ const QUEUED_RECOVERY_TOOLTIP =
 
 export function StepItem({
 	step,
+	workflow,
 	selected,
 	onToggleSelected,
 	onSave,
@@ -127,9 +145,12 @@ export function StepItem({
 	busy,
 }: {
 	step: Step;
+	/** What a standalone step inherits from (see lib/standalone.ts). */
+	workflow: StandaloneWorkflow;
 	selected: boolean;
 	onToggleSelected: (id: string, selected: boolean) => void;
-	onSave: (id: string, input: StepConfigInput) => Promise<void>;
+	/** Resolves true only when the hub stored it, so a refused edit keeps the editor open on what was typed. */
+	onSave: (id: string, input: StepConfigInput) => Promise<boolean>;
 	onRemove: (id: string) => void;
 	onAbort: (id: string) => void;
 	/** This step's Abort request is in flight (the broker may take ~15s to confirm the kill). */
@@ -194,6 +215,7 @@ export function StepItem({
 	// to be recoverable like any other. It also has no checkbox: it is always part
 	// of the run, and it isn't counted in "N steps".
 	const isContext = step.kind === "context";
+	const isStandalone = step.kind === "standalone";
 	const running = step.status === "running";
 	const queued = step.status === "queued";
 	const waiting = step.status === "waiting";
@@ -245,10 +267,10 @@ export function StepItem({
 			<li className={`${styles.step} ${styles.editing}`} data-step-id={step.id}>
 				<StepEditor
 					step={step}
+					workflow={workflow}
 					onCancel={() => setEditing(false)}
 					onSave={async (input) => {
-						await onSave(step.id, input);
-						setEditing(false);
+						if (await onSave(step.id, input)) setEditing(false);
 					}}
 					onAttachImages={onAttachImages}
 					onRemoveAttachment={onRemoveAttachment}
@@ -353,6 +375,12 @@ export function StepItem({
 						⌘ Command
 					</span>
 				)}
+				{isStandalone && (
+					<span className={styles.standaloneBadge} title={STANDALONE_TITLE} data-standalone-badge>
+						<StandaloneMark />
+						Standalone
+					</span>
+				)}
 				<p className={styles.description}>{step.description}</p>
 				{!isContext && (
 					<RecoveryMarker
@@ -408,6 +436,8 @@ export function StepItem({
 				</ul>
 			)}
 
+			{isStandalone && <StandalonePanel step={step} onOpenTerminal={onOpenConversation} busy={busy} />}
+
 			{isContext && (
 				<p className="hint">
 					Automatic — the workflow's conversation context, delivered to the agent as its own turn before every
@@ -422,7 +452,7 @@ export function StepItem({
 				step.manualRun ||
 				step.manualReview ||
 				delegated ||
-				step.useSubagent === false ||
+				(step.useSubagent === false && !isStandalone) ||
 				activity ||
 				(queued && step.queuedReason)) && (
 				<div className={styles.meta}>
@@ -510,6 +540,8 @@ export function StepItem({
 						</span>
 					)}
 					{step.useSubagent === false && (
+						// A standalone step isn't inline either: it isn't in that conversation.
+						!isStandalone && (
 						<span
 							className={styles.metaItem}
 							title="This step runs inline in the conversation instead of being delegated to a subagent."
@@ -519,6 +551,7 @@ export function StepItem({
 							</svg>
 							inline
 						</span>
+						)
 					)}
 					{/* While queued, dispatch and wait time live in the actions label below. */}
 					{step.manualRun && !queued && <span className={styles.metaItem}>manual run</span>}
@@ -829,6 +862,7 @@ export function StepItem({
 			{waiting && (
 				<AddStepModal
 					open={adding}
+					workflow={workflow}
 					afterIndex={step.orderIndex + 1}
 					onClose={() => setAdding(false)}
 					onAdd={async (input, staged) => {
@@ -843,12 +877,14 @@ export function StepItem({
 /** Inline editor for a step's description and verification configuration. */
 function StepEditor({
 	step,
+	workflow,
 	onCancel,
 	onSave,
 	onAttachImages,
 	onRemoveAttachment,
 }: {
 	step: Step;
+	workflow: StandaloneWorkflow;
 	onCancel: () => void;
 	onSave: (input: StepConfigInput) => Promise<void>;
 	onAttachImages: (field: AttachmentField, stepId: string | null, files: File[]) => Promise<boolean>;
@@ -857,8 +893,15 @@ function StepEditor({
 	const [description, setDescription] = useState(step.description);
 	const [criteria, setCriteria] = useState(step.acceptanceCriteria ?? "");
 	const [manualReview, setManualReview] = useState(step.manualReview);
-	// The stored value, defaulting to on for a step from before the toggle.
-	const [useSubagent, setUseSubagent] = useState(step.useSubagent !== false);
+	// What the step is now, and what saving makes it. Only a pending step can
+	// change kind, so only its editor shows the toggle.
+	const storedKind: StepFormKind =
+		step.kind === "command" ? "command" : step.kind === "standalone" ? "standalone" : "agent";
+	const [kind, setKind] = useState<StepFormKind>(storedKind);
+	// The stored value, defaulting to on for a step from before the toggle. The
+	// other kinds store it off because they can't use one, which says nothing
+	// about what to do once they are made an agent step.
+	const [useSubagent, setUseSubagent] = useState(step.useSubagent !== false || storedKind !== "agent");
 	const [maxRetries, setMaxRetries] = useState(String(step.maxRetries ?? 0));
 	const [interval, setInterval] = useState(String(step.retryIntervalSeconds ?? 0));
 	// Failure recovery, loaded from the step (off / 1 for a step from an older hub).
@@ -870,7 +913,15 @@ function StepEditor({
 	// one — the pipeline and its inputs — and without the agent-only ones (the
 	// acceptance criteria and the subagent toggle), which the hub refuses for a
 	// command step anyway: its verdict is the pipeline run's conclusion.
-	const isCommand = step.kind === "command";
+	const isCommand = kind === "command";
+	// A standalone step is written like an agent step, minus the subagent toggle
+	// and plus the settings it may override.
+	const isStandalone = kind === "standalone";
+	const [standalone, setStandalone] = useState<StandaloneSettings>(() => standaloneSettings(step));
+	// Always asked again: the hub wants a yes for every save of a step that asks
+	// for more than its workflow has, even one that only fixes its text.
+	const [acceptRisk, setAcceptRisk] = useState(false);
+	const confirmed = !isStandalone || standaloneConfirmed(standalone, workflow, acceptRisk);
 	const [pipelineId, setPipelineId] = useState(step.pipelineId ?? "");
 	const [pipelineInputs, setPipelineInputs] = useState<Record<string, string>>(step.pipelineInputs ?? {});
 	const [commandReady, setCommandReady] = useState(false);
@@ -909,7 +960,7 @@ function StepEditor({
 		const trimmed = description.trim();
 		if (saving) return;
 		if (isCommand) {
-			if (!commandReady) return;
+			if (!pipelineId || !commandReady) return;
 			setSaving(true);
 			try {
 				// An empty name is fine: the hub names the step after its pipeline.
@@ -933,10 +984,11 @@ function StepEditor({
 			}
 			return;
 		}
-		if (!trimmed) return;
+		if (!trimmed || !confirmed) return;
 		setSaving(true);
 		try {
 			await onSave({
+				...(kind !== storedKind ? { kind: "task" as const } : {}),
 				description: trimmed,
 				acceptanceCriteria: criteria.trim(),
 				// Always sent: the server only touches the stored gate when the field
@@ -949,6 +1001,8 @@ function StepEditor({
 				// Always sent, so turning the toggle off really turns it off.
 				recoverOnFailure,
 				maxRecoveries: parseMaxRecoveries(maxRecoveries),
+				// Last, because a standalone step's kind and subagent flag win.
+				...(isStandalone ? standaloneInput(standalone, workflow, acceptRisk) : {}),
 			});
 		} finally {
 			setSaving(false);
@@ -961,6 +1015,30 @@ function StepEditor({
 				<span className={styles.index}>{step.orderIndex + 1}</span>
 				<span className={styles.editorTitle}>Editing step</span>
 			</div>
+
+			{step.status === "pending" && (
+				<StepKindToggle
+					value={kind}
+					onChange={setKind}
+					commandBlocked={
+						workflow.sandbox === "docker" && storedKind !== "command"
+							? "Command steps run on the host only. This workflow runs in a docker sandbox."
+							: undefined
+					}
+					disabled={saving}
+				/>
+			)}
+
+			{isStandalone && (
+				<StandaloneStepFields
+					value={standalone}
+					onChange={setStandalone}
+					workflow={workflow}
+					accepted={acceptRisk}
+					onAccepted={setAcceptRisk}
+					disabled={saving}
+				/>
+			)}
 
 			{isCommand && (
 				<CommandStepFields
@@ -1047,7 +1125,7 @@ function StepEditor({
 				/>
 			</div>
 
-			{!isCommand && (
+			{kind === "agent" && (
 			<div className={styles.gateRow}>
 				<div className={styles.gateText}>
 					<span className="label">Use subagent</span>
@@ -1116,8 +1194,16 @@ function StepEditor({
 				<button
 					type="submit"
 					className="btn btn--primary btn--sm"
-					disabled={(isCommand ? !commandReady : description.trim() === "") || saving || !canEdit}
-					title={canEdit ? undefined : requires("client.workflows.steps.edit")}
+					disabled={
+						(isCommand ? !pipelineId || !commandReady : description.trim() === "") || saving || !canEdit || !confirmed
+					}
+					title={
+						!canEdit
+							? requires("client.workflows.steps.edit")
+							: !confirmed
+								? "Confirm the warning about this step's settings first."
+								: undefined
+					}
 				>
 					{saving ? "Saving…" : "Save"}
 				</button>

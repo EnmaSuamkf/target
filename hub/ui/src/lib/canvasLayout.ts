@@ -31,6 +31,11 @@
  *                  │   pipeline   │ ✗     ├──────────┤   one runs when the pipeline passes,
  *                  │              │──────▶│ agent ✗  │   the other when it fails, before
  *                  └──────────────┘ ◀ ─ ─ └──────────┘   the retry (dashed) re-runs it
+ *                  ┌ ─ ─ ─ ▼ ─ ─ ─ ┐
+ *                   ┌──────────────┐      a standalone step: framed, because it runs
+ *                  ││  4  step     ││     outside the conversation the others share, and
+ *                   └──────────────┘      with no box on the left, because it has none
+ *                  └ ─ ─ ─ ─ ─ ─ ─ ┘
  *
  * The two side branches are the two questions the list answers in words and the
  * canvas answers in shape: WHO does the work (the box on the left — a subagent,
@@ -50,7 +55,7 @@
 /** All the canvas needs of a step. Structurally satisfied by `Step` from api/types.ts. */
 export interface CanvasStep {
 	id: string;
-	/** "context" for the hub-owned context step, "task" for everything else. */
+	/** "context" for the hub-owned context step; "command" and "standalone" for those kinds; "task" for the rest. */
 	kind?: string;
 	orderIndex: number;
 	description: string;
@@ -149,6 +154,8 @@ export interface CanvasNode {
 	retries: { count: number; max: number } | null;
 	/** A card for a command step (it runs a pipeline, not an agent). */
 	command?: boolean;
+	/** A card for a standalone step (it runs outside the workflow's conversation). */
+	standalone?: boolean;
 }
 
 export interface CanvasEdge {
@@ -285,10 +292,11 @@ function hasJudge(step: CanvasStep): boolean {
 /**
  * Whether this step's work is handed to a subagent. Undefined counts as yes:
  * delegating is what a step does unless someone turned it off, and a step
- * stored before the toggle existed was delegated too.
+ * stored before the toggle existed was delegated too. Never for a standalone
+ * step, which has no subagent whatever its row says.
  */
 function usesSubagent(step: CanvasStep): boolean {
-	return step.kind !== "context" && step.useSubagent !== false;
+	return step.kind !== "context" && step.kind !== "standalone" && step.useSubagent !== false;
 }
 
 /**
@@ -355,11 +363,13 @@ export function layoutWorkflow(steps: readonly CanvasStep[], selectedIds?: Reado
 			height: CARD_HEIGHT,
 			selected: selectedIds !== undefined ? selectedIds.has(step.id) : step.selected === true,
 			manualReview: step.manualReview === true,
-			// A command step runs no agent at all, so "inline" would say the wrong thing.
-			inline: step.useSubagent === false && step.kind !== "command",
+			// A command step runs no agent at all, and a standalone one is not in this
+			// conversation, so for either of them "inline" would say the wrong thing.
+			inline: step.useSubagent === false && step.kind !== "command" && step.kind !== "standalone",
 			subagent: usesSubagent(step),
 			retries: max > 0 ? { count: step.retryCount ?? 0, max } : null,
 			command: step.kind === "command",
+			standalone: step.kind === "standalone",
 		});
 
 		// A command step's branch agents, on the right. Each gets its own arrow out

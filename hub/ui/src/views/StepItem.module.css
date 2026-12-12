@@ -494,6 +494,22 @@
 	white-space: nowrap;
 }
 
+/* A standalone step's mark: the same pill as a command step's, in its own hue. */
+.standaloneBadge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	align-self: center;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-full, 999px);
+	border: 1px solid var(--standalone-200);
+	background: var(--standalone-50);
+	color: var(--standalone-700);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
 /* A command step's branch agents, drawn inside its card (docs/pipelines.md, "Branch agents"). */
 .branchList {
 	list-style: none;

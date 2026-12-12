@@ -33,9 +33,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { awbDir, hookRuntime } from "./awb.ts";
+import { awbDir } from "./awb.ts";
 import type { HubConfig } from "./config.ts";
 import type { Step, Workflow } from "./db.ts";
+import { stepSession, stepTarget } from "./standalone.ts";
 import { claudeProjectDir, copilotEventsPath } from "./transcript.ts";
 
 /** Which artifact a progress signal came from — persisted and shown, so a timeout can be diagnosed after the fact. */
@@ -154,11 +155,11 @@ function claudeTranscripts(workdir: string): string[] {
 	return files;
 }
 
-/** free-code keeps a hook's sessions under `<awbDir>/sessions/<agent>/`; a session id is one of those files' absolute path. */
-function freeCodeSessions(agentName: string, sessionId: string | null): string[] {
+/** free-code keeps a hook's sessions under `<awbDir>/sessions/<hook>/`; a session id is one of those files' absolute path. */
+function freeCodeSessions(hookName: string, sessionId: string | null): string[] {
 	const files: string[] = [];
 	if (sessionId && sessionId.endsWith(".jsonl") && path.isAbsolute(sessionId)) files.push(sessionId);
-	const dir = path.join(awbDir(), "sessions", agentName);
+	const dir = path.join(awbDir(), "sessions", hookName);
 	for (const entry of listDir(dir)) {
 		if (entry.isFile() && entry.name.endsWith(".jsonl")) files.push(path.join(dir, entry.name));
 	}
@@ -196,13 +197,18 @@ function copilotSessionFiles(sessionId: string | null): string[] {
 	return file ? [file] : [];
 }
 
-/** awb's per-run logs for this agent (`<agent>-<epoch>.log`) — the harness-agnostic fallback. */
-function runLogs(agentName: string): string[] {
+/**
+ * awb's per-run logs for this hook (`<hook>-<epoch>.log`) — the harness-agnostic
+ * fallback. Only an epoch may follow the name: a workflow's other hooks
+ * (`<agent>-standalone-<id>`, `<agent>-recovery`) start with it too, and their
+ * logs are not this run's.
+ */
+function runLogs(hookName: string): string[] {
 	const dir = path.join(awbDir(), "logs");
-	const prefix = `${agentName}-`;
+	const prefix = `${hookName}-`;
 	const files: string[] = [];
 	for (const entry of listDir(dir)) {
-		if (entry.isFile() && entry.name.startsWith(prefix) && entry.name.endsWith(".log")) {
+		if (entry.isFile() && entry.name.startsWith(prefix) && /^\d+\.log$/.test(entry.name.slice(prefix.length))) {
 			files.push(path.join(dir, entry.name));
 		}
 	}
@@ -234,8 +240,10 @@ export function probeStepProgress(
 	}
 	lastProbeAt.set(step.id, now);
 
-	const runtime = hookRuntime(workflow.hookUrl);
-	const sessionId = step.sessionId ?? workflow.lastSessionId;
+	// The hook this step runs on, which for a standalone step is its own: its run
+	// logs and its free-code sessions are filed under that name.
+	const { runtime, hookName } = stepTarget(step, workflow);
+	const sessionId = stepSession(step, workflow);
 	// free-code is detected by its session-id shape too, so a workflow whose hook
 	// is gone (harness unknown) still resolves the right artifacts.
 	const looksFreeCode =
@@ -248,7 +256,7 @@ export function probeStepProgress(
 		const best = freshest(copilotSessionFiles(sessionId));
 		if (best) return signal(best, "session-file");
 	} else if (looksFreeCode) {
-		const best = freshest(freeCodeSessions(workflow.agentName, sessionId));
+		const best = freshest(freeCodeSessions(hookName, sessionId));
 		if (best) return signal(best, "session-file");
 	} else if (looksCursor) {
 		const best = freshest(cursorSessionFiles(sessionId));
@@ -258,7 +266,7 @@ export function probeStepProgress(
 		if (best) return signal(best, "transcript");
 	}
 
-	const log = freshest(runLogs(workflow.agentName));
+	const log = freshest(runLogs(hookName));
 	return log ? signal(log, "run-log") : null;
 }
 

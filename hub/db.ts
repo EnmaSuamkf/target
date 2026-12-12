@@ -61,6 +61,9 @@ export function isBranchPhase(phase: StepPhase): phase is "on_success" | "on_fai
 /**
  * What a step row IS.
  *
+ *  - `standalone` — a step the operator wrote that runs OUTSIDE the workflow's
+ *    shared conversation: its own awb hook, its own session, and optionally its
+ *    own agent, model, permission mode and sandbox (see standalone.ts).
  *  - `task` — a step the operator wrote. Everything that existed before this
  *    column did, which is why it is the DEFAULT: an upgraded DB reads every
  *    pre-existing row as a task, and a workflow that never uses a conversation
@@ -75,7 +78,31 @@ export function isBranchPhase(phase: StepPhase): phase is "on_success" | "on_fai
  * (`stepProgress`, the completion notification, the on-disk `<NN>-<slug>.md`
  * files): a context step is plumbing, not work, and must not show up as either.
  */
-export type StepKind = "task" | "context" | "command";
+export type StepKind = "task" | "context" | "command" | "standalone";
+
+/**
+ * The kinds a step somebody writes can have: every `StepKind` but the hub's own
+ * `context`. It is also what this hub tells target-server it understands
+ * (`capabilities.step_kinds`, sync.ts), in this order.
+ */
+export const STEP_KINDS = ["task", "command", "standalone"] as const;
+
+export function isStepKind(value: unknown): value is (typeof STEP_KINDS)[number] {
+	return (STEP_KINDS as readonly unknown[]).includes(value);
+}
+
+/** What to answer a kind that is none of those, wherever it came from. */
+export function unknownStepKind(value: unknown): string {
+	return `unknown step kind ${JSON.stringify(value) ?? String(value)} (this hub has: ${STEP_KINDS.join(", ")})`;
+}
+
+/** The four settings a standalone step may override; null = inherited from the workflow (see standalone.ts). */
+export interface StandaloneFields {
+	standaloneRunner: string | null;
+	standaloneModel: string | null;
+	standalonePermissionMode: string | null;
+	standaloneSandbox: string | null;
+}
 
 /**
  * Where the hub-owned context step sits: BEFORE the first operator step, at a
@@ -295,8 +322,21 @@ export interface Step {
 	 */
 	onFailureTask: string | null;
 	/**
-	 * The summary of the last command-step run, waiting to be prepended to the
-	 * NEXT agent step's prompt. Cleared (set to null) only once an agent dispatch
+	 * A standalone step's own agent CLI (`claude`, `free-code`, `cursor`,
+	 * `copilot`). Null = inherited from the workflow, which is also the value for
+	 * every other kind. Same for the three fields below.
+	 */
+	standaloneRunner: string | null;
+	/** A standalone step's own model id, for its effective agent. Null = inherited. */
+	standaloneModel: string | null;
+	/** A standalone step's own permission mode (`readOnly` = a hook with none). Null = inherited. */
+	standalonePermissionMode: string | null;
+	/** Where a standalone step runs: `host` or `docker`. Null = inherited. */
+	standaloneSandbox: string | null;
+	/**
+	 * What this step has for the main conversation, waiting to be prepended to the
+	 * NEXT agent step's prompt: the summary of a command step's last run, or a
+	 * standalone step's output. Cleared (set to null) only once an agent dispatch
 	 * has carried it — a failed dispatch leaves it pending, so a retry carries it
 	 * again (docs/pipelines.md, "What the agent receives").
 	 */
@@ -457,9 +497,10 @@ export interface TemplateStepNote {
  * template is used to create real steps later. Templates never execute, so
  * unlike `Step` there's no status/retry/session tracking here.
  */
-export interface TemplateStep {
+// A standalone step's settings are there only for one (null = inherited).
+export interface TemplateStep extends Partial<StandaloneFields> {
 	description: string;
-	/** `command` seeds a command step (see `StepKind`); absent or `task` reads as an agent step, as every template before this existed. */
+	/** `command` and `standalone` seed a step of that kind (see `StepKind`); absent or `task` reads as an agent step, as every template before this existed. */
 	kind: StepKind;
 	/** Seeds `Step.pipelineId` for a command step. Null for every other kind. */
 	pipelineId: string | null;
@@ -549,6 +590,19 @@ export class TemplateStoreError extends Error {
 		super(code);
 		this.name = "TemplateStoreError";
 		this.code = code;
+	}
+}
+
+/**
+ * A template has a step this hub cannot store as written: one of a kind it does
+ * not know, from a newer hub or a typo. Storing it as an agent step, the kind a
+ * step has when it names none, would run something else under its name.
+ */
+export class TemplateStepError extends Error {
+	readonly code = "unknown_step_kind";
+	constructor(message: string) {
+		super(message);
+		this.name = "TemplateStepError";
 	}
 }
 
@@ -818,6 +872,12 @@ export function open(): DatabaseSync {
 	// no agent, which is what every command step was before these existed.
 	addColumn("on_success_task", "on_success_task TEXT");
 	addColumn("on_failure_task", "on_failure_task TEXT");
+	// Standalone steps (standalone.ts). NULL = inherited from the workflow; every
+	// row from before the kind existed is another kind, where they mean nothing.
+	addColumn("standalone_runner", "standalone_runner TEXT");
+	addColumn("standalone_model", "standalone_model TEXT");
+	addColumn("standalone_permission_mode", "standalone_permission_mode TEXT");
+	addColumn("standalone_sandbox", "standalone_sandbox TEXT");
 	// Failure recovery (recovery.ts). DEFAULT 0 / 1 / 0: an upgraded row is a step
 	// with the toggle off — it fails exactly as before — and an unused budget.
 	addColumn("recover_on_failure", "recover_on_failure INTEGER NOT NULL DEFAULT 0");
@@ -1828,6 +1888,10 @@ function rowToStep(row: Record<string, unknown>): Step {
 		pipelineInputs: parseStoredInputs(row.pipeline_inputs),
 		onSuccessTask: row.on_success_task == null ? null : String(row.on_success_task),
 		onFailureTask: row.on_failure_task == null ? null : String(row.on_failure_task),
+		standaloneRunner: nullableString(row.standalone_runner),
+		standaloneModel: nullableString(row.standalone_model),
+		standalonePermissionMode: nullableString(row.standalone_permission_mode),
+		standaloneSandbox: nullableString(row.standalone_sandbox),
 		pendingReport: row.pending_report == null ? null : String(row.pending_report),
 		pendingReportDelivered: Number(row.pending_report_delivered ?? 0) === 1,
 		orderIndex: Number(row.order_index),
@@ -1891,6 +1955,8 @@ export function insertStep(
 		onSuccessTask?: string | null;
 		/** The command step's on-failure agent task. Ignored for other kinds. */
 		onFailureTask?: string | null;
+		/** The standalone step's own settings (null = inherited). Ignored for other kinds. */
+		standalone?: Partial<StandaloneFields>;
 		/**
 		 * Writes this exact `order_index` instead of computing one. The escape
 		 * hatch for the hub-owned context step, which has to land at
@@ -1943,13 +2009,17 @@ export function insertStep(
 	// The gate is opt-in: a step nobody configured never holds the workflow.
 	const manualReview = options.manualReview === true;
 	// The subagent is opt-OUT: only an explicit `false` runs the step inline.
-	const useSubagent = isCommand ? false : options.useSubagent !== false;
+	// A command step has no agent, and a standalone step already runs outside the
+	// shared conversation, so neither ever delegates.
+	const isStandalone = kind === "standalone";
+	const useSubagent = isCommand || isStandalone ? false : options.useSubagent !== false;
 	const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? 0));
 	const retryIntervalSeconds = Math.max(0, Math.floor(options.retryIntervalSeconds ?? 0));
 	const pipelineId = isCommand ? (options.pipelineId ?? null) : null;
 	const pipelineInputs = isCommand ? (options.pipelineInputs ?? {}) : null;
 	const onSuccessTask = isCommand ? options.onSuccessTask?.trim() || null : null;
 	const onFailureTask = isCommand ? options.onFailureTask?.trim() || null : null;
+	const standalone = isStandalone ? (options.standalone ?? {}) : {};
 	const step: Step = {
 		id: crypto.randomUUID(),
 		workflowId,
@@ -1958,6 +2028,10 @@ export function insertStep(
 		pipelineInputs,
 		onSuccessTask,
 		onFailureTask,
+		standaloneRunner: standalone.standaloneRunner ?? null,
+		standaloneModel: standalone.standaloneModel ?? null,
+		standalonePermissionMode: standalone.standalonePermissionMode ?? null,
+		standaloneSandbox: standalone.standaloneSandbox ?? null,
 		pendingReport: null,
 		pendingReportDelivered: false,
 		orderIndex,
@@ -1992,8 +2066,8 @@ export function insertStep(
 	};
 	database
 		.prepare(
-			`INSERT INTO steps (id, workflow_id, kind, order_index, description, status, callback_token, created_at, acceptance_criteria, manual_review, use_subagent, max_retries, retry_interval_seconds, selected, pipeline_id, pipeline_inputs, on_success_task, on_failure_task, recover_on_failure, max_recoveries)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO steps (id, workflow_id, kind, order_index, description, status, callback_token, created_at, acceptance_criteria, manual_review, use_subagent, max_retries, retry_interval_seconds, selected, pipeline_id, pipeline_inputs, on_success_task, on_failure_task, recover_on_failure, max_recoveries, standalone_runner, standalone_model, standalone_permission_mode, standalone_sandbox)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.run(
 			step.id,
@@ -2016,6 +2090,10 @@ export function insertStep(
 			step.onFailureTask,
 			step.recoverOnFailure ? 1 : 0,
 			step.maxRecoveries,
+			step.standaloneRunner,
+			step.standaloneModel,
+			step.standalonePermissionMode,
+			step.standaloneSandbox,
 		);
 	registerSecret(step.callbackToken);
 	return step;
@@ -2058,27 +2136,37 @@ export function listRunningSteps(): Step[] {
 }
 
 /**
- * Stores a command step's report for the agent and marks it undelivered. A new
- * attempt's report replaces the previous one: the agent is told about the
- * latest run, and the step-results file is rewritten to match.
+ * Stores a command or standalone step's report for the agent and marks it
+ * undelivered. A new attempt's report replaces the previous one: the agent is
+ * told about the latest run, and the step-results file is rewritten to match.
+ * Null leaves the step with no report.
  */
-export function setPendingReport(stepId: string, report: string): void {
+export function setPendingReport(stepId: string, report: string | null): void {
 	open().prepare("UPDATE steps SET pending_report = ?, pending_report_delivered = 0 WHERE id = ?").run(report, stepId);
 }
 
 /**
- * Reports no agent turn has carried yet, in workflow order. Several command
- * steps can settle in a row, and the agent gets all of them in one prompt.
+ * Reports no agent turn has carried yet, in workflow order. Several steps can
+ * settle in a row, and the agent gets all of them in one prompt.
+ *
+ * A standalone step's report is its output as a DONE step. One that is not done
+ * any more (run again, set back by hand, failed on its re-run) has none, until
+ * it is done again and its new report replaces the old one.
  */
-export function listUndeliveredReports(workflowId: string): { stepId: string; report: string }[] {
+export function listUndeliveredReports(workflowId: string): { stepId: string; kind: StepKind; report: string }[] {
 	const rows = open()
 		.prepare(
-			`SELECT id, pending_report FROM steps
+			`SELECT id, kind, pending_report FROM steps
 			 WHERE workflow_id = ? AND pending_report IS NOT NULL AND pending_report_delivered = 0
+			 AND (kind <> 'standalone' OR status = 'done')
 			 ORDER BY order_index`,
 		)
 		.all(workflowId) as Record<string, unknown>[];
-	return rows.map((row) => ({ stepId: String(row.id), report: String(row.pending_report) }));
+	return rows.map((row) => ({
+		stepId: String(row.id),
+		kind: String(row.kind) as StepKind,
+		report: String(row.pending_report),
+	}));
 }
 
 /** Called only after the hook accepted the prompt that carried these reports. */
@@ -2100,12 +2188,15 @@ export function nextPendingStep(workflowId: string): Step | null {
  * step, sequential or on-demand, now shares the one session, so this equals
  * `workflow.lastSessionId`; it stays a step-level lookup so a session surfaces
  * the instant a step reports one. Null if no step has produced a session yet.
+ *
+ * Standalone steps are the exception and are left out: their session is theirs,
+ * not the workflow's conversation.
  */
 export function latestStepSession(workflowId: string): string | null {
 	const row = open()
 		.prepare(
 			`SELECT session_id FROM steps
-			 WHERE workflow_id = ? AND session_id IS NOT NULL
+			 WHERE workflow_id = ? AND session_id IS NOT NULL AND kind <> 'standalone'
 			 ORDER BY started_at DESC LIMIT 1`,
 		)
 		.get(workflowId) as Record<string, unknown> | undefined;
@@ -2118,7 +2209,9 @@ export function updateStepDescription(id: string, description: string): void {
 
 /**
  * Writes a step's kind and its command fields together. A task clears them
- * (both null), so a row can never be a task that still names a pipeline.
+ * (both null), so a row can never be a task that still names a pipeline. The
+ * same goes for the standalone fields on any kind but `standalone`, and for the
+ * output of an earlier run as a standalone step, which no longer is one.
  */
 export function updateStepKind(
 	id: string,
@@ -2130,7 +2223,12 @@ export function updateStepKind(
 		.prepare(
 			`UPDATE steps SET kind = ?, pipeline_id = ?, pipeline_inputs = ?,
 			 on_success_task = CASE WHEN ? = 'command' THEN on_success_task ELSE NULL END,
-			 on_failure_task = CASE WHEN ? = 'command' THEN on_failure_task ELSE NULL END
+			 on_failure_task = CASE WHEN ? = 'command' THEN on_failure_task ELSE NULL END,
+			 standalone_runner = CASE WHEN ? = 'standalone' THEN standalone_runner ELSE NULL END,
+			 standalone_model = CASE WHEN ? = 'standalone' THEN standalone_model ELSE NULL END,
+			 standalone_permission_mode = CASE WHEN ? = 'standalone' THEN standalone_permission_mode ELSE NULL END,
+			 standalone_sandbox = CASE WHEN ? = 'standalone' THEN standalone_sandbox ELSE NULL END,
+			 pending_report = CASE WHEN kind = 'standalone' AND ? <> 'standalone' THEN NULL ELSE pending_report END
 			 WHERE id = ?`,
 		)
 		.run(
@@ -2139,8 +2237,38 @@ export function updateStepKind(
 			kind === "command" && pipelineInputs != null ? JSON.stringify(pipelineInputs) : null,
 			kind,
 			kind,
+			kind,
+			kind,
+			kind,
+			kind,
+			kind,
 			id,
 		);
+}
+
+/** Writes a standalone step's four settings. A no-op on any other kind. */
+export function updateStepStandalone(id: string, fields: StandaloneFields): void {
+	open()
+		.prepare(
+			`UPDATE steps SET standalone_runner = ?, standalone_model = ?, standalone_permission_mode = ?, standalone_sandbox = ?
+			 WHERE id = ? AND kind = 'standalone'`,
+		)
+		.run(
+			fields.standaloneRunner,
+			fields.standaloneModel,
+			fields.standalonePermissionMode,
+			fields.standaloneSandbox,
+			id,
+		);
+}
+
+/**
+ * Sets (null clears) the session a step's next judge or retry resumes. Only a
+ * standalone step resumes its own session, so this is written for that kind
+ * alone; every other step follows `workflow.lastSessionId`.
+ */
+export function setStepSession(id: string, sessionId: string | null): void {
+	open().prepare("UPDATE steps SET session_id = ? WHERE id = ?").run(sessionId, id);
 }
 
 /** Writes a command step's two branch-agent tasks. Blank = no agent for that branch. */
@@ -2797,6 +2925,8 @@ export function finishStepDone(id: string): void {
  * Puts a judge-rejected step back to `pending` for another exec attempt and
  * bumps its retry counter, clearing the prior result/error. The next dispatch
  * re-runs it (with the judge's feedback) exactly like a first run.
+ * A standalone step keeps its session id: its retry resumes that session, and
+ * no other row knows it (any other step's retry resumes the workflow's).
  * With an interval, `retry_at` records when the wait ends (see Step.retryAt).
  */
 export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now()): void {
@@ -2807,7 +2937,8 @@ export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now()):
 	open()
 		.prepare(
 			`UPDATE steps SET status = 'pending', phase = 'exec', retry_count = retry_count + 1,
-			 result = NULL, error = NULL, session_id = NULL, started_at = NULL, finished_at = NULL,
+			 result = NULL, error = NULL, session_id = CASE WHEN kind = 'standalone' THEN session_id ELSE NULL END,
+			 started_at = NULL, finished_at = NULL,
 			 last_progress_at = NULL, last_progress_kind = NULL, last_progress_token = NULL,
 			 status_manual = 0, status_manual_at = NULL, retry_at = ?
 			 WHERE id = ?`,
@@ -3153,14 +3284,17 @@ export function resetSteps(workflowId: string): void {
 }
 
 /**
- * A restart runs every command step again, so the reports of the previous run
- * no longer describe anything that will happen. Cleared for the whole workflow,
- * not only the selected steps: an unselected command step that still carries an
- * old report would otherwise hand the agent a result from before the restart.
+ * A restart runs every command and standalone step again, so the reports of the
+ * previous run no longer describe anything that will happen. Cleared for the
+ * whole workflow, not only the selected steps: an unselected step that still
+ * carries an old report would otherwise hand the agent a result from before the
+ * restart.
  */
 export function clearCommandReports(workflowId: string): void {
 	open()
-		.prepare("UPDATE steps SET pending_report = NULL, pending_report_delivered = 0 WHERE workflow_id = ? AND kind = 'command'")
+		.prepare(
+			"UPDATE steps SET pending_report = NULL, pending_report_delivered = 0 WHERE workflow_id = ? AND kind IN ('command', 'standalone')",
+		)
 		.run(workflowId);
 }
 
@@ -3223,6 +3357,20 @@ export function normalizeMaxRecoveries(value: unknown): number {
 	return Number.isFinite(n) ? Math.max(0, n) : 1;
 }
 
+/**
+ * Refuses a step list with a step of an unknown kind. Every way IN to the
+ * templates table calls it; the way out (`rowToTemplate`) does not, because one
+ * bad row must not take the whole list down with it.
+ */
+function assertTemplateStepKinds(steps: unknown, template?: string): void {
+	if (!Array.isArray(steps)) return;
+	steps.forEach((step, index) => {
+		const kind = (step as { kind?: unknown } | null | undefined)?.kind;
+		if (kind === undefined || kind === null || isStepKind(kind)) return;
+		throw new TemplateStepError(`${template ? `template "${template}", ` : ""}step ${index + 1}: ${unknownStepKind(kind)}`);
+	});
+}
+
 function normalizeTemplateSteps(steps: unknown): TemplateStep[] {
 	if (!Array.isArray(steps)) return [];
 	return steps
@@ -3246,10 +3394,13 @@ function normalizeTemplateSteps(steps: unknown): TemplateStep[] {
 			const recoverOnFailure = obj.recoverOnFailure === true;
 			const maxRecoveries = normalizeMaxRecoveries(obj.maxRecoveries);
 			const notes = normalizeTemplateStepNotes(obj.notes);
-			// A template step is an agent step unless it says `command`. Only a
-			// command step keeps a pipeline and inputs; for any other kind they are
-			// dropped so a stale field can never seed a step that does not use it.
-			const kind: StepKind = obj.kind === "command" ? "command" : "task";
+			// A template step is an agent step unless it says otherwise. Only a
+			// command step keeps a pipeline and inputs, and only a standalone step its
+			// own settings; for any other kind they are dropped so a stale field can
+			// never seed a step that does not use it. A kind this hub does not know is
+			// only ever read back (`assertTemplateStepKinds` refuses to store one), and
+			// is kept as it is, so that using the template fails and says why.
+			const kind: StepKind = typeof obj.kind === "string" ? (obj.kind as StepKind) : "task";
 			// A command step has no agent, so it never carries the agent defaults
 			// (see insertStep): the template stores the shape the step will have.
 			const pipelineId =
@@ -3262,6 +3413,7 @@ function normalizeTemplateSteps(steps: unknown): TemplateStep[] {
 				kind === "command" && typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 			const onSuccessTask = branchTask(obj.onSuccessTask);
 			const onFailureTask = branchTask(obj.onFailureTask);
+			const setting = (value: unknown): string | null => (typeof value === "string" ? value.trim() || null : null);
 			return {
 				description,
 				kind,
@@ -3270,9 +3422,17 @@ function normalizeTemplateSteps(steps: unknown): TemplateStep[] {
 				// Only present when set, so a template without branch agents keeps its exact old shape.
 				...(onSuccessTask ? { onSuccessTask } : {}),
 				...(onFailureTask ? { onFailureTask } : {}),
+				...(kind === "standalone"
+					? {
+							standaloneRunner: setting(obj.standaloneRunner),
+							standaloneModel: setting(obj.standaloneModel),
+							standalonePermissionMode: setting(obj.standalonePermissionMode),
+							standaloneSandbox: setting(obj.standaloneSandbox),
+						}
+					: {}),
 				acceptanceCriteria: kind === "command" ? null : acceptanceCriteria,
 				manualReview,
-				useSubagent: kind === "command" ? false : useSubagent,
+				useSubagent: kind === "task" ? useSubagent : false,
 				maxRetries,
 				retryIntervalSeconds,
 				recoverOnFailure,
@@ -3356,6 +3516,7 @@ export function insertTemplate(input: {
 	tcpSelections?: unknown;
 	resourceSelections?: unknown;
 }): Template {
+	assertTemplateStepKinds(input.steps);
 	const now = new Date().toISOString();
 	const tcpSelections =
 		input.tcpSelections !== undefined
@@ -3414,6 +3575,7 @@ export function upsertServerTemplate(
 	},
 	source: CatalogSyncSource = "catalog",
 ): Template {
+	assertTemplateStepKinds(input.steps);
 	const existing = getTemplate(id);
 	const now = new Date().toISOString();
 	const tcpSelections =
@@ -3499,6 +3661,7 @@ export function updateTemplate(
 	if (existing.origin === "server" && !options.allowServerManaged) {
 		throw new TemplateStoreError("server_managed");
 	}
+	assertTemplateStepKinds(input.steps);
 	const name = input.name !== undefined ? input.name : existing.name;
 	const tags = input.tags !== undefined ? normalizeTemplateTags(input.tags) : existing.tags;
 	const steps = input.steps !== undefined ? normalizeTemplateSteps(input.steps) : existing.steps;
@@ -3682,7 +3845,9 @@ export function templateBundle(templates: Template[]): TemplateBundle {
  * already runs on API input: they coerce types, clamp the retry numbers, drop
  * empty-description steps and default the newer flags when a step from an older
  * hub omits them. A second validation layer here would only be a second place
- * for the two to disagree.
+ * for the two to disagree. The same goes for the one thing they refuse, a step
+ * of a kind this hub does not know (`TemplateStepError`), which refuses the
+ * whole bundle.
  */
 export function parseTemplateBundle(input: unknown): TemplateBundleEntry[] {
 	if (input === null || typeof input !== "object") throw new TemplateBundleError("invalid_bundle");
@@ -3720,6 +3885,7 @@ export function parseTemplateBundle(input: unknown): TemplateBundleEntry[] {
 		// row nobody can identify — and it's the clearest sign the file isn't one
 		// of ours, so it fails the whole import rather than being skipped quietly.
 		if (name === "") throw new TemplateBundleError("invalid_bundle");
+		assertTemplateStepKinds(obj.steps, name);
 		entries.push({
 			name,
 			tags: normalizeTemplateTags(obj.tags),

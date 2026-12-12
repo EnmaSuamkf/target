@@ -1262,6 +1262,107 @@ export function upsertRecoveryHook(hookUrl: string, model: string | null): { hoo
 	}
 }
 
+/** How the name of every standalone step's hook starts, for the workflow whose agent is `agentName`. */
+function standaloneHookPrefix(agentName: string): string {
+	return `${agentName}-standalone-`;
+}
+
+/** The name of a standalone step's own hook. */
+export function standaloneHookName(agentName: string, stepId: string): string {
+	return `${standaloneHookPrefix(agentName)}${stepId.slice(0, 8)}`;
+}
+
+export interface StandaloneHookOptions {
+	/** The CLI the step runs (its effective runner). */
+	runner: string;
+	/** The step's effective model; null = the CLI's default. */
+	model: string | null;
+	/** Absent = the workflow hook's own mode; null = none (read-only). */
+	permissionMode?: PublishablePermissionMode | null;
+	/** The container the step runs in; null = the host. */
+	sandbox: { image: string; mounts: string[] } | null;
+}
+
+/**
+ * Creates or refreshes a standalone step's hook, `name` (see
+ * `standaloneHookName`): a COPY of its workflow's hook (`hookUrl`) — same workdir, secret and prompt template — with the step's own
+ * runner, model, permission mode and sandbox. Like `upsertRecoveryHook` it is
+ * copied afresh every time, so a change to the workflow's hook reaches the
+ * step's next run.
+ *
+ * Returns the hook's URL and secret, or null when the workflow's hook is not on
+ * this machine's broker or hooks.json could not be written. Never throws.
+ */
+export function upsertStandaloneHook(
+	hookUrl: string,
+	name: string,
+	options: StandaloneHookOptions,
+): { hookUrl: string; secret: string; name: string } | null {
+	try {
+		const info = inspectLocalHook(hookUrl);
+		if (!info.local || !info.found || !info.name) return null;
+		const cfg = loadAwbConfig();
+		const source = cfg.hooks[info.name];
+		if (!source) return null;
+		const copy = JSON.parse(JSON.stringify(source)) as Record<string, unknown>;
+		copy.consumers = [`spawn:${options.runner}`];
+		if (options.model) copy.model = options.model;
+		else delete copy.model;
+		if (options.permissionMode) copy.permissionMode = options.permissionMode;
+		else if (options.permissionMode === null) delete copy.permissionMode;
+		if (options.sandbox) {
+			// The workflow's own block, when it has one, keeps its resource limits and
+			// anything else the operator set by hand; the parts that belong to one
+			// runner (image, token variables) are the step's.
+			const base = (copy.sandbox ?? {}) as { mounts?: unknown; env?: unknown };
+			const strings = (value: unknown): string[] =>
+				Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+			const tokenNames = new Set(Object.values(SANDBOX_TOKEN_ENV).flat());
+			const mounts = [...new Set([...strings(base.mounts), ...options.sandbox.mounts])];
+			const env = [
+				...strings(base.env).filter((entry) => !tokenNames.has(entry.split("=")[0]!)),
+				...sandboxEnvEntries(options.runner),
+			];
+			const { mounts: _mounts, env: _env, ...rest } = base;
+			copy.sandbox = {
+				...rest,
+				kind: "docker",
+				image: options.sandbox.image,
+				...(mounts.length > 0 ? { mounts } : {}),
+				...(env.length > 0 ? { env } : {}),
+			};
+		} else {
+			delete copy.sandbox;
+		}
+		const current = cfg.hooks[name];
+		if (!current || JSON.stringify(current) !== JSON.stringify(copy)) {
+			cfg.hooks[name] = copy;
+			writeAwbConfig(cfg);
+		}
+		const secret = typeof copy.secret === "string" ? copy.secret : "";
+		return { hookUrl: `http://${cfg.host}:${cfg.port}/hook/${encodeURIComponent(name)}`, secret, name };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Removes the hooks of all a workflow's standalone steps, when the workflow is
+ * deleted. Best-effort like `deleteAwbHook`; returns how many it removed.
+ */
+export function deleteStandaloneHooks(agentName: string): number {
+	try {
+		const cfg = loadAwbConfig();
+		const names = Object.keys(cfg.hooks).filter((name) => name.startsWith(standaloneHookPrefix(agentName)));
+		if (names.length === 0) return 0;
+		for (const name of names) delete cfg.hooks[name];
+		writeAwbConfig(cfg);
+		return names.length;
+	} catch {
+		return 0;
+	}
+}
+
 /**
  * Makes sure a GitHub-authenticated Docker hook carries the token the hub
  * resolves RIGHT NOW (see `ensureHookTokenEnv`). Called before every dispatch

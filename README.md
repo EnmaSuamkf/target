@@ -31,7 +31,7 @@ the session-id shape differ (a claude, cursor or copilot uuid vs. a free-code
 | agentmesh | The Target Project |
 |---|---|
 | Agent = reusable row in a registry | Agent = 1 per workflow, created automatically when the workflow is created |
-| Job = loose task, optional session | Step = task of a workflow, always chained to the previous session |
+| Job = loose task, optional session | Step = task of a workflow, chained to the previous session (a [standalone step](#standalone-steps) is the exception) |
 | Parallel jobs, no order | Strictly sequential steps (the next one doesn't fire until the previous one finishes) |
 | — | Progress in % (done/total), pause/resume, edit a step + restart the workflow |
 | — | Every job carries an appended instruction about *where* it runs: by default resolve itself with a subagent (Task tool), because the main thread is reused for the whole workflow — or, with the step's **Use subagent** toggle off, solve it inline in the conversation |
@@ -540,6 +540,22 @@ injected, the context is **locked** (the field becomes read-only and Save is
 disabled) — to change it, restart the workflow first. You add it to an existing
 workflow with `target set-context` (or the **Conversation context** block in the
 detail panel).
+
+### Standalone steps
+
+A **standalone step** runs *outside* that one conversation: in a session of its
+own, with its own agent, model, permissions and sandbox where you set them
+(anything left unset is the workflow's). When it is done, its final answer is
+handed to the next agent step, at the top of its prompt. The typical use is an
+independent review: another model reviews the change without having seen how it
+was made, and the next agent step fixes what it found.
+
+It gets the workflow's conversation context and its own text, but **not the chat
+history**, so write everything it needs in its description. It is the third kind
+in the add-step form (**Standalone**), and `kind: "standalone"` in the API and
+the MCP. A step that asks for more privileges than its workflow has needs the
+operator's explicit agreement (`acceptBypassRisk`). Full description:
+[`docs/standalone-steps.md`](docs/standalone-steps.md).
 
 ### Creating a workflow from a conversation
 

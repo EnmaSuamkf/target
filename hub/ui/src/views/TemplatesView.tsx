@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	ResourceSelection,
 	ResourceSet,
+	StandaloneSettings,
 	Tcp,
 	TcpSelection,
 	Template,
@@ -24,6 +25,8 @@ import { usePermissions, requires } from "../hooks/usePermissions.ts";
 import { type CatalogOriginFilter, isServerCopy, matchesOriginFilter } from "../lib/catalogCopy.ts";
 import { relativeTime } from "../lib/format.ts";
 import { parseMaxRecoveries } from "../lib/recovery.ts";
+import { standaloneSettings, templateKindPatch } from "../lib/standalone.ts";
+import { StandaloneStepFields } from "./StandaloneStepFields.tsx";
 import styles from "./TemplatesView.module.css";
 
 /**
@@ -347,6 +350,32 @@ export function TemplatesView({
 	);
 }
 
+/**
+ * A template step's standalone pickers. Memoised on the four values rather than
+ * on the step, which is a new object on every keystroke anywhere in its row —
+ * see `StandaloneStepFields` for what a needless re-render costs.
+ */
+const TemplateStandaloneFields = memo(function TemplateStandaloneFields({
+	index,
+	standaloneRunner,
+	standaloneModel,
+	standalonePermissionMode,
+	standaloneSandbox,
+	onPatch,
+	disabled,
+}: StandaloneSettings & {
+	index: number;
+	onPatch: (index: number, patch: Partial<TemplateStep>) => void;
+	disabled: boolean;
+}): React.JSX.Element {
+	const value = useMemo<StandaloneSettings>(
+		() => ({ standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox }),
+		[standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox],
+	);
+	const onChange = useCallback((next: StandaloneSettings) => onPatch(index, next), [index, onPatch]);
+	return <StandaloneStepFields value={value} onChange={onChange} workflow={null} disabled={disabled} />;
+});
+
 /** Create/edit form for a template and its ordered steps. */
 function TemplateForm({
 	template,
@@ -391,9 +420,9 @@ function TemplateForm({
 	// A command step cannot be saved until it names the pipeline it runs.
 	const commandIncomplete = steps.some((step) => step.kind === "command" && !step.pipelineId);
 
-	const updateStep = (index: number, patch: Partial<TemplateStep>): void => {
+	const updateStep = useCallback((index: number, patch: Partial<TemplateStep>): void => {
 		setSteps((current) => current.map((step, i) => (i === index ? { ...step, ...patch } : step)));
-	};
+	}, []);
 
 	const move = (index: number, delta: number): void => {
 		setSteps((current) => {
@@ -576,14 +605,12 @@ function TemplateForm({
 								<span className="hint">Kind</span>
 								<select
 									className="input"
-									value={step.kind === "command" ? "command" : "task"}
+									value={step.kind === "command" || step.kind === "standalone" ? step.kind : "task"}
+									// Whatever only the kind it leaves has is cleared with it.
 									onChange={(ev) =>
 										updateStep(
 											index,
-											ev.target.value === "command"
-												// A command step has no agent, so the agent-only settings are cleared with it.
-												? { kind: "command", acceptanceCriteria: null, useSubagent: false }
-												: { kind: "task", pipelineId: null, pipelineInputs: null, onSuccessTask: null, onFailureTask: null },
+											templateKindPatch(ev.target.value as "task" | "command" | "standalone", step.kind),
 										)
 									}
 									disabled={readOnly}
@@ -591,8 +618,17 @@ function TemplateForm({
 								>
 									<option value="task">Agent step</option>
 									<option value="command">Command step</option>
+									<option value="standalone">Standalone step</option>
 								</select>
 							</label>
+							{step.kind === "standalone" && (
+								<TemplateStandaloneFields
+									{...standaloneSettings(step)}
+									index={index}
+									onPatch={updateStep}
+									disabled={readOnly}
+								/>
+							)}
 							{step.kind === "command" && (
 								<CommandStepFields
 									pipelineId={step.pipelineId ?? ""}
@@ -615,7 +651,11 @@ function TemplateForm({
 							)}
 							<ExpandableTextarea
 								value={step.description}
-								placeholder="What the agent should do in this step…"
+								placeholder={
+									step.kind === "standalone"
+										? "What the agent should do. It can't see the chat, so say everything it needs…"
+										: "What the agent should do in this step…"
+								}
 								onChange={(value) => updateStep(index, { description: value })}
 								disabled={readOnly}
 								aria-label={`Step ${index + 1} description`}
@@ -688,7 +728,7 @@ function TemplateForm({
 								disabled={readOnly}
 							/>
 
-							{step.kind !== "command" && (
+							{step.kind !== "command" && step.kind !== "standalone" && (
 							<>
 							{/* Carried onto every step this template creates too: whether the
 							    step is delegated to a subagent (the default) or run inline. */}
