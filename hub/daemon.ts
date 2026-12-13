@@ -12,6 +12,7 @@ import { isInsecureReportUrl, loadConfig } from "./config.ts";
 import { redactSecrets, registerSecret } from "./redact.ts";
 import { rememberStoredTcpTokens } from "./tcp-store.ts";
 import { listWorkflows } from "./db.ts";
+import { ensureMemory } from "./memory.ts";
 import { loadEffectiveReportConfig, loadEffectiveSyncConfig } from "./remote-config.ts";
 import { emitHeartbeat, flush } from "./reporter.ts";
 import { startScheduler } from "./scheduler.ts";
@@ -55,6 +56,14 @@ export function startHub(): void {
 		log(`bundled catalog: TCP '${tcp.name}', resource set '${resourceSet.name}'`);
 	} catch (err) {
 		log(`bundled catalog import failed: ${String(err)}`, "warning");
+	}
+	// The operator's workflow memory (docs/memory.md): the folder and each file
+	// missing from it come from the repo seed. An existing file is never touched.
+	try {
+		const { dir, created } = ensureMemory();
+		if (created.length > 0) log(`memory: created ${created.map((name) => `${name}.md`).join(", ")} in ${dir} from the seed`);
+	} catch (err) {
+		log(`memory setup failed: ${String(err)}`, "warning");
 	}
 	try {
 		rememberStoredTcpTokens();

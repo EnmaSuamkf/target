@@ -1,0 +1,457 @@
+/*
+ * Catalog → Memory. Two columns on a wide screen (the memory, then its history),
+ * one on a phone (the memory, then the history under it). Everything wraps or
+ * scrolls inside its own box, so the page never scrolls sideways at 390 px.
+ */
+.layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--sidebar-width, 340px);
+	gap: var(--space-5);
+	align-items: start;
+	min-width: 0;
+}
+
+@media (max-width: 900px) {
+	.layout {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-4);
+	}
+}
+
+.mainPanel,
+.historyPanel {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow-xs);
+	min-width: 0;
+}
+
+.mainPanel {
+	display: grid;
+	gap: var(--space-3);
+	align-content: start;
+	padding: var(--space-4);
+}
+
+.titleRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2) var(--space-3);
+	min-width: 0;
+}
+
+.titleActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin: 0;
+	font-size: var(--text-md, 1rem);
+	font-weight: 600;
+}
+
+.fileName {
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	font-weight: 400;
+	color: var(--text-muted);
+}
+
+.count {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	font-weight: 400;
+}
+
+.lead {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: var(--space-3);
+	margin: 0;
+	padding: var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--surface-sunken);
+	min-width: 0;
+}
+
+.fact {
+	display: grid;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.fact dt {
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.fact dd {
+	margin: 0;
+	font-size: var(--text-sm);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.sizeFact {
+	grid-column: 1 / -1;
+}
+
+.version {
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
+}
+
+.lastChange {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+}
+
+.reason {
+	overflow-wrap: anywhere;
+}
+
+.sourceBadge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--border);
+	background: var(--surface);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+	color: var(--text-muted);
+}
+
+.sizeBar {
+	position: relative;
+	height: 8px;
+	border-radius: var(--radius-full);
+	background: var(--gray-200, #e5e7eb);
+	overflow: hidden;
+}
+
+.sizeFill {
+	display: block;
+	height: 100%;
+	border-radius: var(--radius-full);
+	background: var(--accent-600, #4f46e5);
+	transition: width var(--transition, 0.15s);
+}
+
+.sizeWarn .sizeFill {
+	background: var(--warning-500, #f59e0b);
+}
+
+.sizeOver .sizeFill {
+	background: var(--danger-500, #ef4444);
+}
+
+.sizeLabel {
+	display: block;
+	margin-top: var(--space-1);
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.sections {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.preamble {
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.section {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	min-width: 0;
+}
+
+.sectionHeading {
+	margin: 0;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.sectionBody {
+	font-size: var(--text-sm);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.editorArea {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.textarea {
+	width: 100%;
+	box-sizing: border-box;
+	min-height: 320px;
+	padding: var(--space-3);
+	border: 1px solid var(--border-strong, var(--border));
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--text);
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	line-height: 1.5;
+	resize: vertical;
+	/* Long lines wrap: a phone never scrolls the page sideways to read one. */
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+}
+
+.dirty {
+	font-size: var(--text-xs);
+	color: var(--warning-700, #b45309);
+}
+
+.conflict {
+	display: grid;
+	gap: var(--space-2);
+	justify-items: start;
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--warning-200, #fde68a);
+	background: var(--warning-50, #fffbeb);
+	border-radius: var(--radius-sm);
+	min-width: 0;
+}
+
+.conflictTitle {
+	margin: 0;
+	font-weight: 600;
+	color: var(--warning-700, #92400e);
+}
+
+.conflictText {
+	margin: 0;
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.kept {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px dashed var(--border-strong, var(--border));
+	border-radius: var(--radius-sm);
+	min-width: 0;
+}
+
+.kept summary {
+	cursor: pointer;
+	font-size: var(--text-sm);
+	font-weight: 600;
+}
+
+.keptActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.pre {
+	margin: 0;
+	max-height: 320px;
+	overflow: auto;
+	padding: var(--space-3);
+	border-radius: var(--radius-sm);
+	background: var(--surface-sunken);
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.historyPanel {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	max-height: calc(100vh - var(--header-height, 56px) - var(--space-12, 48px));
+}
+
+@media (max-width: 900px) {
+	.historyPanel {
+		max-height: none;
+	}
+}
+
+.historyHead {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-4);
+	border-bottom: 1px solid var(--border);
+}
+
+.historyHead p {
+	margin: 0;
+}
+
+.historyList {
+	overflow-y: auto;
+	padding: var(--space-2);
+	display: grid;
+	gap: var(--space-1);
+}
+
+.historyItem {
+	display: grid;
+	gap: var(--space-1);
+	text-align: left;
+	padding: var(--space-3);
+	border: 1px solid transparent;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--text);
+	cursor: pointer;
+	min-width: 0;
+	font: inherit;
+}
+
+.historyItem:hover {
+	background: var(--surface-sunken);
+}
+
+.historyRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.historyDate {
+	font-weight: 600;
+	font-size: var(--text-sm);
+}
+
+.historyReason {
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.historyMeta {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.entryBody {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.entryBody p {
+	margin: 0;
+}
+
+.entryHeading {
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
+.diff {
+	max-height: 360px;
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	line-height: 1.5;
+	min-width: 0;
+}
+
+.diffLine {
+	display: grid;
+	grid-template-columns: 1.5em minmax(0, 1fr);
+	padding: 0 var(--space-2);
+}
+
+.diffAdd {
+	background: var(--success-50, #f0fdf4);
+	color: var(--success-700, #15803d);
+}
+
+.diffRemove {
+	background: var(--danger-50, #fef2f2);
+	color: var(--danger-700, #b91c1c);
+}
+
+.diffMark {
+	user-select: none;
+}
+
+.diffText {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.entryText summary {
+	cursor: pointer;
+	font-size: var(--text-sm);
+}
+
+.muted {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+
+.ok {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--success-700, #15803d);
+}
+
+.warning {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--warning-700, #b45309);
+}
+
+.error {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--danger-700, #b91c1c);
+	overflow-wrap: anywhere;
+}

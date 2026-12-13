@@ -81,6 +81,7 @@ import { SettingsView } from "./views/SettingsView.tsx";
 import { SetupView } from "./views/SetupView.tsx";
 import { ResourceSetsView } from "./views/ResourceSetsView.tsx";
 import { PipelinesView } from "./views/PipelinesView.tsx";
+import { MemoryView } from "./views/MemoryView.tsx";
 import { TcpsView } from "./views/TcpsView.tsx";
 import { TemplatesView } from "./views/TemplatesView.tsx";
 import { WorkflowDetail } from "./views/WorkflowDetail.tsx";
@@ -1848,6 +1849,8 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 					/>
 				) : displayView === "pipelines" ? (
 					<PipelinesView />
+				) : displayView === "memory" ? (
+					<MemoryView />
 				) : displayView === "rci" ? (
 					<ResourceSetsView
 						resourceSets={resourceSets}

@@ -163,6 +163,20 @@
 	color: var(--accent-700);
 }
 
+/* Up to seven tabs share a 390 px bar, so a label never pushes its neighbours:
+   it scales with the screen and ends in an ellipsis before it would overflow. */
+.navItem {
+	min-width: 0;
+}
+
+.navLabel {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: clamp(0.625rem, 2.7vw, var(--text-xs));
+}
+
 .navIcon {
 	width: 21px;
 	height: 21px;

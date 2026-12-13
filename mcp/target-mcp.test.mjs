@@ -7,12 +7,15 @@
  */
 import * as assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const mcpPath = fileURLToPath(new URL("./target-mcp.mjs", import.meta.url));
-const { buildStepNoteRequest } = await import("./target-mcp.mjs");
+const { buildStepNoteRequest, buildUpdateMemoryRequest, MEMORY_SKILL_SOURCES } = await import("./target-mcp.mjs");
 
 test("buildStepNoteRequest posts the note with source agent", () => {
 	const req = buildStepNoteRequest({ workflowId: "wf 1", stepId: "s/2", content: "checked the logs", theme: "warning" });
@@ -584,5 +587,226 @@ test("the hub's refusal of a step that asks for more reaches the agent, with the
 		assert.equal(reply.result.isError, true, name);
 		assert.ok(JSON.parse(JSON.parse(reply.result.content[0].text).message).error === error, name);
 		assert.equal(captured.length, 1, `${name} does not try again by itself`);
+	}
+});
+
+// ---------------------------------------------------------------------------
+// The Target memory: read_memory and update_memory (docs/memory.md).
+// ---------------------------------------------------------------------------
+
+const MEMORY_BODY = {
+	name: "workflows",
+	version: "0123456789abcdef",
+	bytes: 120,
+	content: "# Memory\n\n## Hard rules\n\n- Never use `run-command`.\n",
+	sections: [{ heading: "Hard rules", level: 2, text: "- Never use `run-command`." }],
+};
+
+/** One tool call; returns the parsed JSON of the reply's text and whether it is an error. */
+function parseReply(reply) {
+	return { isError: reply.result.isError === true, json: JSON.parse(reply.result.content[0].text) };
+}
+
+test("read_memory and update_memory are listed with the inputs and the rules of their descriptions", async () => {
+	const tools = await listTools();
+	const read = tools.find((t) => t.name === "read_memory");
+	assert.ok(read, "read_memory is listed");
+	assert.deepEqual(Object.keys(read.inputSchema.properties).sort(), ["name", "section"]);
+	assert.equal(read.inputSchema.required, undefined, "both inputs are optional");
+	assert.match(read.description, /operator's standing rules for Target workflows/);
+	assert.match(read.description, /agent settings, which template or pipeline fills each role, lessons, per-project notes/);
+	assert.match(read.description, /before creating or changing workflows and whenever a step asks how something is done here/);
+	assert.match(read.description, /overrides a skill's defaults/);
+	assert.match(read.inputSchema.properties.name.description, /workflows/);
+
+	const update = tools.find((t) => t.name === "update_memory");
+	assert.ok(update, "update_memory is listed");
+	assert.deepEqual(Object.keys(update.inputSchema.properties).sort(), ["baseVersion", "name", "operatorApproved", "ops", "reason", "source"]);
+	assert.deepEqual([...update.inputSchema.required].sort(), ["baseVersion", "operatorApproved", "ops", "reason", "source"]);
+	assert.deepEqual(update.inputSchema.properties.source.enum, ["build-workflow", "create-workflow"]);
+	assert.equal(update.inputSchema.properties.operatorApproved.type, "boolean");
+	assert.deepEqual(update.inputSchema.properties.ops.items.properties.action.enum, ["append", "replace", "remove"]);
+	assert.deepEqual(update.inputSchema.properties.ops.items.required, ["action", "section"]);
+	assert.match(update.description, /Only the build-workflow and create-workflow skills write here/);
+	assert.match(update.description, /only after the operator approved the exact line in the chat/);
+	assert.match(update.description, /check it against what is already written/);
+	assert.match(update.description, /Never write workflow, task or step IDs, secrets or personal data/);
+	assert.deepEqual(MEMORY_SKILL_SOURCES, ["build-workflow", "create-workflow"]);
+});
+
+test("buildUpdateMemoryRequest patches the memory and sends operatorApproved true only when it is exactly true", () => {
+	const ops = [{ action: "append", section: "Lessons", text: "- QA" }];
+	const req = buildUpdateMemoryRequest({ baseVersion: "v1", reason: "r", source: "create-workflow", operatorApproved: true, ops });
+	assert.equal(req.method, "PATCH");
+	assert.equal(req.path, "/api/memory/workflows", "the name defaults to workflows");
+	assert.deepEqual(req.body, { baseVersion: "v1", reason: "r", source: "create-workflow", operatorApproved: true, ops });
+	for (const approval of [undefined, "true", 1, false]) {
+		const body = buildUpdateMemoryRequest({ baseVersion: "v1", reason: "r", source: "build-workflow", operatorApproved: approval, ops }).body;
+		assert.equal(body.operatorApproved, false, `operatorApproved ${String(approval)} is not an approval`);
+	}
+	assert.equal(buildUpdateMemoryRequest({ name: "other/../x", ops }).path, "/api/memory/other%2F..%2Fx", "the name is one encoded path segment");
+});
+
+test("read_memory reads the whole file: content, version, bytes, the section headings and the size warning", async () => {
+	const { captured, reply } = await callTool("read_memory", {}, () => ({
+		payload: { ...MEMORY_BODY, warning: "The memory is 21000 bytes, above 20 KiB of its 24 KiB limit." },
+	}));
+	assert.equal(captured.length, 1);
+	assert.equal(captured[0].method, "GET");
+	assert.equal(captured[0].url, "/api/memory/workflows");
+	assert.equal(captured[0].auth, "Bearer test-admin-token");
+	const { isError, json } = parseReply(reply);
+	assert.equal(isError, false);
+	assert.equal(json.content, MEMORY_BODY.content);
+	assert.equal(json.version, MEMORY_BODY.version);
+	assert.equal(json.bytes, MEMORY_BODY.bytes);
+	assert.deepEqual(json.sections, [{ heading: "Hard rules", level: 2 }], "headings only: the text is already in content");
+	assert.match(json.warning, /20 KiB/);
+});
+
+test("read_memory asks the hub for one section and reports an unknown one as a tool error", async () => {
+	const one = await callTool("read_memory", { section: "Projects / Shop (web)" }, () => ({ payload: { ...MEMORY_BODY, section: "Projects / Shop (web)" } }));
+	assert.equal(one.captured[0].url, `/api/memory/workflows?section=${encodeURIComponent("Projects / Shop (web)")}`);
+	assert.equal(parseReply(one.reply).json.section, "Projects / Shop (web)");
+	assert.equal(parseReply(one.reply).json.warning, undefined, "no warning below 20 KiB");
+
+	const missing = await callTool("read_memory", { section: "Nope" }, () => ({
+		status: 404,
+		payload: { error: "unknown_section", message: "There is no section `Nope`.", sections: ["Hard rules"] },
+	}));
+	const { isError, json } = parseReply(missing.reply);
+	assert.equal(isError, true);
+	assert.equal(json.status, 404);
+	assert.equal(json.error, "unknown_section");
+	assert.deepEqual(json.sections, ["Hard rules"]);
+});
+
+test("update_memory sends the operations, source and operatorApproved to the hub and returns the new version", async () => {
+	const ops = [{ action: "append", section: "Projects / QA-project", text: "- QA-mcp line (2026-12-13; why: test)" }];
+	const { captured, reply } = await callTool(
+		"update_memory",
+		{ baseVersion: "0123456789abcdef", reason: "operator approved", source: "create-workflow", operatorApproved: true, ops },
+		() => ({ payload: { ...MEMORY_BODY, version: "fedcba9876543210", historyId: "2026-12-13T10-00-00.000Z-create-workflow" } }),
+	);
+	assert.equal(captured.length, 1);
+	assert.equal(captured[0].method, "PATCH");
+	assert.equal(captured[0].url, "/api/memory/workflows");
+	assert.deepEqual(captured[0].body, { baseVersion: "0123456789abcdef", reason: "operator approved", source: "create-workflow", operatorApproved: true, ops });
+	const { isError, json } = parseReply(reply);
+	assert.equal(isError, false);
+	assert.equal(json.ok, true);
+	assert.equal(json.version, "fedcba9876543210");
+	assert.equal(json.historyId, "2026-12-13T10-00-00.000Z-create-workflow");
+});
+
+test("update_memory without operatorApproved sends false and returns the hub's refusal as a tool error", async () => {
+	const ops = [{ action: "append", section: "Lessons", text: "- QA" }];
+	const { captured, reply } = await callTool("update_memory", { baseVersion: "v", reason: "r", source: "build-workflow", ops }, ({ body }) =>
+		body.operatorApproved === true
+			? { payload: MEMORY_BODY }
+			: { status: 400, payload: { error: "operator_approval_required", message: "A write from build-workflow needs `operatorApproved: true`." } },
+	);
+	assert.equal(captured[0].body.operatorApproved, false);
+	const { isError, json } = parseReply(reply);
+	assert.equal(isError, true);
+	assert.equal(json.status, 400);
+	assert.equal(json.error, "operator_approval_required");
+	assert.match(json.hint, /Nothing was written/);
+});
+
+test("update_memory refuses a source other than the two skills without calling the hub", async () => {
+	for (const source of ["ui", "codex", undefined]) {
+		const { captured, reply } = await callTool("update_memory", { baseVersion: "v", reason: "r", source, operatorApproved: true, ops: [] });
+		assert.equal(captured.length, 0, `source ${String(source)} never reaches the hub`);
+		const { isError, json } = parseReply(reply);
+		assert.equal(isError, true);
+		assert.equal(json.error, "invalid_source");
+	}
+});
+
+test("update_memory surfaces the hub's 409, 400 and 413 as tool errors with their status and fields", async () => {
+	const args = { baseVersion: "old", reason: "r", source: "build-workflow", operatorApproved: true, ops: [{ action: "append", section: "Lessons", text: "- QA" }] };
+	const cases = [
+		[409, { error: "stale_version", message: "The memory changed since you read it.", version: "1111111111111111" }, /read_memory again/],
+		[400, { error: "invalid_op", message: "op 1 (remove in 'Lessons'): no line equal to `- QA-x` in that section.", op: 1 }, /names the failing op/],
+		[400, { error: "fixed_heading_missing", message: "Missing: ## Lessons.", missing: ["Lessons"] }, /Nothing was written/],
+		[413, { error: "memory_too_large", message: "The memory would be 25000 bytes.", bytes: 25000, limit: 24576 }, /24 KiB/],
+	];
+	for (const [status, payload, hint] of cases) {
+		const { reply } = await callTool("update_memory", args, () => ({ status, payload }));
+		const { isError, json } = parseReply(reply);
+		assert.equal(isError, true, `${status} ${payload.error} is a tool error`);
+		assert.equal(json.status, status);
+		assert.equal(json.error, payload.error);
+		assert.equal(json.message, payload.message);
+		assert.match(json.hint, hint);
+		for (const [key, value] of Object.entries(payload)) assert.deepEqual(json[key], value, `${payload.error} keeps ${key}`);
+	}
+});
+
+test("read_memory and update_memory against a real hub: refusal without approval, append, history, 409, back to the seed", async () => {
+	// A real hub server in this process, on a throwaway home: never the real ~/.target.
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "target-mcp-memory-"));
+	const savedEnv = { TARGET_HOME: process.env.TARGET_HOME, AWB_HOME: process.env.AWB_HOME };
+	process.env.TARGET_HOME = home;
+	process.env.AWB_HOME = home;
+	const { loadConfig } = await import("../hub/config.ts");
+	const { createServer } = await import("../hub/server.ts");
+	const { ensureMemory, memoryDir } = await import("../hub/memory.ts");
+	assert.ok(memoryDir().startsWith(home));
+	const cfg = loadConfig();
+	ensureMemory();
+	const hub = createServer(cfg, () => {});
+	await new Promise((resolve) => hub.listen(0, "127.0.0.1", resolve));
+	const server = startServer({ TARGET_HUB_URL: `http://127.0.0.1:${hub.address().port}`, TARGET_ADMIN_TOKEN: cfg.adminToken });
+	let id = 200;
+	const call = async (name, args) => parseReply(await server.request({ jsonrpc: "2.0", id: id++, method: "tools/call", params: { name, arguments: args } }));
+	try {
+		const seed = await call("read_memory", {});
+		assert.equal(seed.isError, false);
+		assert.match(seed.json.version, /^[0-9a-f]{16}$/);
+		assert.match(seed.json.content, /## Hard rules/);
+		assert.equal(seed.json.sections.filter((s) => s.level === 2).length, 6);
+
+		const line = "- QA-mcp line (2026-12-13; why: test)";
+		const ops = [{ action: "append", section: "Lessons", text: line }];
+		const unapproved = await call("update_memory", { baseVersion: seed.json.version, reason: "no approval", source: "create-workflow", ops });
+		assert.equal(unapproved.isError, true);
+		assert.equal(unapproved.json.status, 400);
+		assert.equal(unapproved.json.error, "operator_approval_required");
+		assert.equal((await call("read_memory", {})).json.version, seed.json.version, "nothing was written");
+
+		const saved = await call("update_memory", { baseVersion: seed.json.version, reason: "approved in the chat", source: "create-workflow", operatorApproved: true, ops });
+		assert.equal(saved.isError, false, JSON.stringify(saved.json));
+		assert.notEqual(saved.json.version, seed.json.version);
+		const lessons = await call("read_memory", { section: "Lessons" });
+		assert.match(lessons.json.content, /QA-mcp line/);
+		assert.deepEqual(lessons.json.sections, [{ heading: "Lessons", level: 2 }]);
+
+		const history = await (await fetch(`http://127.0.0.1:${hub.address().port}/api/memory/workflows/history`, { headers: { authorization: `Bearer ${cfg.adminToken}` } })).json();
+		assert.equal(history[0].source, "create-workflow");
+		assert.equal(history[0].reason, "approved in the chat");
+
+		const stale = await call("update_memory", { baseVersion: seed.json.version, reason: "stale", source: "build-workflow", operatorApproved: true, ops });
+		assert.equal(stale.isError, true);
+		assert.equal(stale.json.status, 409);
+		assert.equal(stale.json.version, saved.json.version, "the 409 carries the current version");
+
+		const removed = await call("update_memory", {
+			baseVersion: saved.json.version,
+			reason: "clean up",
+			source: "build-workflow",
+			operatorApproved: true,
+			ops: [{ action: "remove", section: "Lessons", find: line }],
+		});
+		assert.equal(removed.json.version, seed.json.version, "back to the seed");
+	} finally {
+		server.stop();
+		await new Promise((resolve) => hub.close(resolve));
+		for (const [key, value] of Object.entries(savedEnv)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		fs.rmSync(home, { recursive: true, force: true });
 	}
 });

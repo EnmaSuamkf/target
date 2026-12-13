@@ -190,6 +190,7 @@ function contextPreamble(
 	images: Attachment[] = [],
 	afterCompaction = false,
 	previousRunBlock: string | null = null,
+	memoryPointer: string | null = null,
 ): string {
 	const trimmed = (context ?? "").trim();
 	const section = attachmentSection("attached to this workflow's conversation context", images);
@@ -213,7 +214,24 @@ function contextPreamble(
 	const lead = afterCompaction
 		? "This conversation was compacted, so its earlier turns have been replaced by a summary and detail has been lost. Restating the workflow's background in full — treat this as authoritative over anything you remember, and prefer re-reading the artifacts on disk over recalling them.\n\n"
 		: "";
-	return `${lead}Conversation context — this background applies to every step of this workflow:\n\n${body}${section}\n\n---\n\n`;
+	const pointer = memoryPointer ? `\n\n${memoryPointer}` : "";
+	return `${lead}Conversation context — this background applies to every step of this workflow:\n\n${body}${section}${pointer}\n\n---\n\n`;
+}
+
+/**
+ * The line that tells an agent where the operator's standing rules for Target
+ * workflows are (the Target memory, docs/memory.md), with this hub's address as
+ * the agent can reach it.
+ *
+ * It goes into the PROMPT only, wherever the hub delivers a workflow's
+ * background: the context step, the legacy context prepend (and its
+ * re-injection after a compaction), and every standalone step, which runs in a
+ * session of its own. It is never written into `conversationContext`: that text
+ * is the operator's, and it is copied into clones and scheduled instances, where
+ * a stored copy would pile up or name the wrong hub.
+ */
+export function memoryPointerLine(hubOrigin: string): string {
+	return `The operator keeps standing rules for Target workflows in the Target memory: read it with the Target MCP tool \`read_memory\` (or \`GET ${hubOrigin}/api/memory/workflows\` with the hub's admin token) before deciding how to do something the step does not spell out.`;
 }
 
 /**
@@ -324,6 +342,14 @@ export function composeStepInput(
 		mode?: "exec" | "judge";
 		/** Prepend the conversation-context preamble (and its images). */
 		injectContext?: boolean;
+		/**
+		 * This hub's base URL as the agent can reach it. When given, the memory
+		 * pointer line (`memoryPointerLine`) ends the context step's prompt, closes
+		 * the legacy context prepend, and ends every standalone step's exec prompt.
+		 * `dispatchStep` always passes it; a caller that leaves it out (a dry run,
+		 * most tests) gets the prompt without the line.
+		 */
+		hubOrigin?: string;
 		/** Prepend attached TCP tool catalog (same timing as context injection). */
 		injectTcp?: boolean;
 		/**
@@ -386,6 +412,7 @@ export function composeStepInput(
 	// subagent that then exits, leaving the shared session — the entire point —
 	// without it. `injectContext` is not consulted either: this step IS the
 	// injection, so it always carries the preamble.
+	const memoryPointer = options.hubOrigin ? memoryPointerLine(options.hubOrigin) : null;
 	if (step.kind === "context") {
 		const preamble = contextPreamble(
 			workflow.conversationContext,
@@ -393,7 +420,9 @@ export function composeStepInput(
 			options.afterCompaction ?? false,
 			workflow.previousRunBlock,
 		);
-		return `${preamble}${CONTEXT_STEP_SUFFIX}`;
+		// The pointer is the last line: a standing instruction for the steps that
+		// follow, after the "no work here" suffix rather than inside the background.
+		return `${preamble}${CONTEXT_STEP_SUFFIX}${memoryPointer ? `\n\n${memoryPointer}` : ""}`;
 	}
 	const acceptanceImages = listFieldAttachments(workflow.id, step.id, "acceptance");
 	const standalone = step.kind === "standalone";
@@ -414,6 +443,8 @@ export function composeStepInput(
 				listFieldAttachments(workflow.id, null, "context"),
 				options.afterCompaction ?? false,
 				workflow.previousRunBlock,
+				// A standalone step gets the pointer at the end of its prompt instead.
+				standalone ? null : memoryPointer,
 			)
 		: "";
 	const tcpBlock = options.injectTcp ? tcpCatalogPreamble(workflow.id, options.tcpExecuteUrl) : "";
@@ -449,6 +480,11 @@ export function composeStepInput(
 		subagentAttachmentsInstruction(delegated, tcpBlock !== "" || resourcesBlock !== "")
 	}${options.retryReason ? retryNote(options.retryReason) : ""}${options.timedOut ? TIMEOUT_NOTE : ""}${
 		options.interrupted && !options.timedOut && !options.retryReason ? ABORT_NOTE : ""
+	}${
+		// Every standalone run is a session that never saw the context step, and a
+		// retry resumes one that may not have been given the line either: so every
+		// exec prompt of a standalone step ends with it.
+		standalone && memoryPointer ? `\n\n${memoryPointer}` : ""
 	}`;
 }
 
@@ -678,6 +714,7 @@ export async function dispatchStep(
 		tcpExecuteUrl,
 		branchTask: options.branchTask,
 		freshSession: freshConversation,
+		hubOrigin: agentHubOrigin,
 	});
 	// A contained workflow can only run if its image exists on this machine. The
 	// broker's `docker run` would otherwise try to PULL it, and the default

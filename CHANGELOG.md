@@ -11,6 +11,36 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Target memory.** The operator's standing rules for Target workflows
+  (agent settings, which template or pipeline fills each role, what to do when
+  one is missing, lessons, per-project notes) now live in the hub, in
+  `~/.target/memory/workflows.md`, and every agent reads them. Install and hub
+  boot create the file from the repo's seed (`memory/workflows.md`) when it is
+  missing and never overwrite it. New store `hub/memory.ts` and routes
+  `GET /api/memory`, `GET|PATCH|PUT /api/memory/:name`,
+  `GET /api/memory/:name/history[/:id]` and
+  `POST /api/memory/:name/history/:id/restore`: six fixed sections, section
+  operations that all apply or none, `baseVersion` on every write (`409` with the
+  current version when stale), a 24 KiB cap (`413`, warning above 20 KiB), and a
+  history of the last 100 writes with restore. Writes need the new permission
+  `client.memory.edit`. New MCP tools `read_memory` and `update_memory` (only
+  the build-workflow and create-workflow skills write, with
+  `operatorApproved: true`). The context step's prompt and every standalone
+  step's prompt end with a pointer to the memory (never stored in the
+  conversation context), and the Failure recovery prompt gets a request 0 that
+  reads it through the new `GET /api/workflows/:id/recovery/memory` (recovery
+  token only) and the rule to follow its hard rules and lessons. New UI tab
+  **Catalog → Memory**: the file by sections, version, last change, size bar,
+  whole-file editor with conflict handling, history with a line diff and
+  restore. The bundled skills are now **version 14** (installed copies of
+  version 13 are rewritten): build-workflow and create-workflow start with hard
+  rules (read the memory first; no `run-command` without the operator's
+  approval for that step; the templates/pipelines mapping is a question;
+  memory entries are proposed with a contradiction check and written only after
+  the operator's yes; no IDs or secrets in the memory; the creation summary lists
+  the memory changes), and target-workflows points to `read_memory`. See
+  `docs/memory.md`.
+
 - **Standalone steps.** A third kind of step (`kind: "standalone"`) that runs
   outside the workflow's conversation: in its own session, with its own agent,
   model, permissions and sandbox (`standaloneRunner`, `standaloneModel`,

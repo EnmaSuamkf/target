@@ -49,6 +49,7 @@
           "hub/**/*",
           "hub/node_modules/**/*",
           "scripts/**/*",
+          "memory/**/*",
           "package.json",
           "vendor/**/*",
           "!hub/ui/node_modules/**",

@@ -63,6 +63,13 @@
  *   POST   /api/workflows/:id/steps/:stepId/reopen     → put a failed step back to pending, retryCount 0, recoveryCount kept (admin token)
  *   POST   /api/recoveries/:id/started|result          → awb's callbacks for a recovery run (?token=<per-recovery callback token>)
  *   *      /api/recovery/:workflowId/...               → the Failure recovery API (Bearer <recovery token> ONLY; see recovery.ts)
+ *   GET    /api/workflows/:id/recovery/memory          → the operator's workflow memory, read-only, for that workflow's running recovery (Bearer <recovery token> ONLY; 401 without, 403 any other token)
+ *   GET    /api/memory                                 → the memory files {files:[{name,bytes,updatedAt,version}]} (docs/memory.md)
+ *   GET    /api/memory/:name                           → one memory file {name,version,bytes,content,sections,warning?}; ?section=<heading> only that section
+ *   PATCH  /api/memory/:name                           → section operations {baseVersion,reason,source,operatorApproved,ops} (client.memory.edit)
+ *   PUT    /api/memory/:name                           → whole-file save from the UI {baseVersion,content,reason} (client.memory.edit)
+ *   GET    /api/memory/:name/history[/:id]             → the history, newest first / one entry with its content
+ *   POST   /api/memory/:name/history/:id/restore       → bring an entry back {baseVersion,reason} (client.memory.edit)
  *   GET    /api/templates                              → list templates (optional ?q= filters by name/tag)
  *   POST   /api/catalog/sync                            → pull the linked server's catalog (operator + a client.*.sync permission; 409 if not linked; 502 if the server is too old)
  *   GET    /api/catalog/sync/status                     → last catalog pull time and per-domain summary
@@ -386,6 +393,16 @@ import {
 import { formatInZone, nextOccurrence, validateSchedule, type ScheduleSpec } from "./schedule.ts";
 import { dismissMissed, rescheduleMissed, runMissedNow, ScheduleNotMissedError } from "./scheduler.ts";
 import { addStepNote, editStepNote, removeStepNote, StepNoteError } from "./step-notes.ts";
+import {
+	listMemoryFiles,
+	listMemoryHistory,
+	MemoryError,
+	patchMemory,
+	putMemory,
+	readMemory,
+	readMemoryHistory,
+	restoreMemory,
+} from "./memory.ts";
 
 /**
  * The UI is a React app (hub/ui) built by Vite into hub/ui/dist. The hub only
@@ -418,6 +435,14 @@ const MAX_ATTACHMENT_BODY_BYTES = Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 64
  * each having a limit the operator has to learn separately.
  */
 const MAX_CATALOG_BODY_BYTES = MAX_RESOURCE_SET_BYTES;
+
+/**
+ * Body limit for the memory writes. The file itself is capped at 24 KiB
+ * (`MEMORY_MAX_BYTES`, refused with 413 by hub/memory.ts); this leaves room for
+ * JSON escaping, so a file a little over the cap still gets the memory's own
+ * 413 with its "condense it" message instead of the generic one.
+ */
+const MAX_MEMORY_BODY_BYTES = 256 * 1024;
 
 const CONTENT_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
@@ -1129,6 +1154,15 @@ function sendPipelineError(res: http.ServerResponse, err: unknown): void {
 		return;
 	}
 	sendJson(res, 500, { error: "internal" });
+}
+
+/** The answer to a refused memory read or write: the store's status and `{ error, message, ... }`. */
+function sendMemoryError(res: http.ServerResponse, err: unknown): void {
+	if (err instanceof MemoryError) {
+		sendJson(res, err.status, err.body());
+		return;
+	}
+	sendJson(res, 500, { error: "internal", message: String((err as Error)?.message ?? err) });
 }
 
 function publicTcp(tcp: Tcp): Record<string, unknown> {
@@ -2027,6 +2061,36 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		return;
 	}
 
+	// --- GET /api/workflows/:id/recovery/memory (the memory, for a Failure recovery) ---
+	//
+	// The operator's workflow memory (docs/memory.md), read-only, for the
+	// recovery agent of THIS workflow: its prompt's request 0. Above the operator
+	// gate for the same reason as the recovery API below: that agent holds only
+	// its recovery token, valid for this workflow while its recovery runs. No
+	// token is a 401; any other token, the admin token included, is a 403
+	// (`authenticateRecovery`). The body is the same as GET /api/memory/workflows.
+	if (
+		parts[1] === "workflows" &&
+		parts[2] &&
+		parts[3] === "recovery" &&
+		parts[4] === "memory" &&
+		!parts[5] &&
+		req.method === "GET"
+	) {
+		try {
+			authenticateRecovery(parts[2], req.headers);
+		} catch (err) {
+			sendRecoveryError(res, err);
+			return;
+		}
+		try {
+			sendJson(res, 200, readMemory("workflows", { section: url.searchParams.get("section") }));
+		} catch (err) {
+			sendMemoryError(res, err);
+		}
+		return;
+	}
+
 	// --- /api/recovery/:workflowId/... (the Failure recovery API) ---
 	//
 	// Above the operator gate because its only caller is the recovery agent,
@@ -2363,8 +2427,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 	// Everything below serves or mutates this machine's data, so it requires the
 	// operator: a valid login session OR the admin bearer token (isAdmin covers
 	// both). The only routes above this line are the auth stack, the awb
-	// per-step-token callbacks, and TCP execution — all of which authenticate on
-	// their own.
+	// per-step-token callbacks, TCP execution, and the Failure recovery API with
+	// its read-only memory route — all of which authenticate on their own.
 	if (!isAdmin(cfg, req.headers)) {
 		sendJson(res, 401, { error: "login_required" });
 		return;
@@ -2838,6 +2902,98 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			} catch (err) {
 				sendPipelineError(res, err);
 			}
+			return;
+		}
+
+		sendJson(res, 404, { error: "not_found" });
+		return;
+	}
+
+	// --- /api/memory (docs/memory.md) ---
+	//
+	// The operator's standing rules for Target workflows, one Markdown file per
+	// name under targetDir()/memory. Reads take any authenticated caller (the
+	// gate above); every write needs `client.memory.edit`, carries the version it
+	// was based on, and goes to the file's history first (hub/memory.ts).
+	if (parts[1] === "memory") {
+		const memoryName = parts[2];
+		const historyId = parts[4];
+
+		if (!memoryName && req.method === "GET") {
+			try {
+				sendJson(res, 200, { files: listMemoryFiles() });
+			} catch (err) {
+				sendMemoryError(res, err);
+			}
+			return;
+		}
+
+		if (memoryName && !parts[3] && req.method === "GET") {
+			try {
+				sendJson(res, 200, readMemory(memoryName, { section: url.searchParams.get("section") }));
+			} catch (err) {
+				sendMemoryError(res, err);
+			}
+			return;
+		}
+
+		if (memoryName && !parts[3] && req.method === "PATCH") {
+			if (!requirePermission(cfg, req, res, "client.memory.edit")) return;
+			readJsonBody(req, res, MAX_MEMORY_BODY_BYTES, (body) => {
+				try {
+					const saved = patchMemory(memoryName, body);
+					log(`memory '${memoryName}' changed by ${String(body.source)} (${saved.version}, history ${saved.historyId})`);
+					sendJson(res, 200, saved);
+				} catch (err) {
+					sendMemoryError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (memoryName && !parts[3] && req.method === "PUT") {
+			if (!requirePermission(cfg, req, res, "client.memory.edit")) return;
+			readJsonBody(req, res, MAX_MEMORY_BODY_BYTES, (body) => {
+				try {
+					const saved = putMemory(memoryName, body);
+					log(`memory '${memoryName}' saved from the UI (${saved.version}, history ${saved.historyId})`);
+					sendJson(res, 200, saved);
+				} catch (err) {
+					sendMemoryError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (memoryName && parts[3] === "history" && !historyId && req.method === "GET") {
+			try {
+				sendJson(res, 200, listMemoryHistory(memoryName));
+			} catch (err) {
+				sendMemoryError(res, err);
+			}
+			return;
+		}
+
+		if (memoryName && parts[3] === "history" && historyId && !parts[5] && req.method === "GET") {
+			try {
+				sendJson(res, 200, readMemoryHistory(memoryName, historyId));
+			} catch (err) {
+				sendMemoryError(res, err);
+			}
+			return;
+		}
+
+		if (memoryName && parts[3] === "history" && historyId && parts[5] === "restore" && !parts[6] && req.method === "POST") {
+			if (!requirePermission(cfg, req, res, "client.memory.edit")) return;
+			readJsonBody(req, res, MAX_MEMORY_BODY_BYTES, (body) => {
+				try {
+					const saved = restoreMemory(memoryName, historyId, body);
+					log(`memory '${memoryName}' restored from ${historyId} (${saved.version}, history ${saved.historyId})`);
+					sendJson(res, 200, saved);
+				} catch (err) {
+					sendMemoryError(res, err);
+				}
+			});
 			return;
 		}
 

@@ -30,8 +30,8 @@ test("filterCatalogNavViews hides RCI when showRciCatalog is false", () => {
 
 test("filterCatalogNavViews hides both catalog tabs when both flags are false", () => {
 	const tabs = filterCatalogNavViews(false, false);
-	// Pipelines is not a catalog tab, so it stays visible when both catalogs are hidden.
-	assert.deepEqual(tabs, ["workflows", "templates", "pipelines", "settings"]);
+	// Pipelines and Memory are not synced catalogs, so they stay visible when both catalogs are hidden.
+	assert.deepEqual(tabs, ["workflows", "templates", "pipelines", "memory", "settings"]);
 });
 
 test("WorkflowDetail and TemplatesView hide TCP/RCI panels when catalog flags are off", () => {

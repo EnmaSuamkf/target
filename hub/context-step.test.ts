@@ -52,7 +52,7 @@ const {
 } = await import("./db.ts");
 const { loadConfig } = await import("./config.ts");
 const { createServer } = await import("./server.ts");
-const { CONTEXT_STEP_SUFFIX, INLINE_SUFFIX, SUBAGENT_SUFFIX, composeStepInput } = await import("./runner.ts");
+const { CONTEXT_STEP_SUFFIX, INLINE_SUFFIX, SUBAGENT_SUFFIX, composeStepInput, memoryPointerLine } = await import("./runner.ts");
 const { stepResultsDir } = await import("./step-results.ts");
 const {
 	addStep,
@@ -284,6 +284,51 @@ test("the context step's payload is the background and nothing else", async () =
 	assert.equal(input.includes(INLINE_SUFFIX), false);
 	assert.doesNotMatch(input, /Prior steps' results are on disk/);
 	assert.doesNotMatch(input, /acceptance criterion/i);
+});
+
+// --- the Target memory pointer (docs/memory.md) ----------------------------
+
+/** The pointer line exactly as the conversation context of the Target memory program fixes it. */
+function expectedPointer(origin: string): string {
+	return `The operator keeps standing rules for Target workflows in the Target memory: read it with the Target MCP tool \`read_memory\` (or \`GET ${origin}/api/memory/workflows\` with the hub's admin token) before deciding how to do something the step does not spell out.`;
+}
+
+test("the context step's prompt ends with the memory pointer line and this hub's URL; the stored context never gets it", async () => {
+	const { workflow, steps } = makeWorkflow({ steps: 2 });
+	setConversationContext(workflow.id, "POINTER-BG is the background.");
+	await startWorkflow(workflow.id, cfg, silent, [steps[0].id, steps[1].id]);
+
+	const origin = `http://${cfg.host}:${cfg.port}`;
+	assert.equal(memoryPointerLine(origin), expectedPointer(origin));
+	assert.equal(inputs.length, 1);
+	assert.match(inputs[0], /POINTER-BG/);
+	assert.ok(inputs[0].endsWith(`${CONTEXT_STEP_SUFFIX}\n\n${expectedPointer(origin)}`), inputs[0]);
+	assert.equal(inputs[0].split("read_memory").length - 1, 1, "said once");
+
+	// Stored: the operator's text, as it was saved.
+	assert.equal(getWorkflow(workflow.id)!.conversationContext, "POINTER-BG is the background.");
+
+	// The task steps resume the session that already has it: no second copy.
+	await finishOk(getContextStep(workflow.id)!.id);
+	await finishOk(steps[0].id);
+	assert.equal(inputs.length, 3);
+	assert.doesNotMatch(inputs[1], /read_memory/);
+	assert.doesNotMatch(inputs[2], /read_memory/);
+	assert.doesNotMatch(getWorkflow(workflow.id)!.conversationContext ?? "", /read_memory/);
+});
+
+test("the legacy context prepend (and its re-injection after a compaction) closes with the pointer line; no hub URL, no line", () => {
+	const { workflow, steps } = makeWorkflow({ steps: 1, context: "LEGACY-POINTER-BG" });
+	const origin = "http://hub.example:8893";
+	for (const afterCompaction of [false, true]) {
+		const input = composeStepInput(steps[0], getWorkflow(workflow.id)!, { injectContext: true, afterCompaction, hubOrigin: origin });
+		assert.ok(input.includes(`LEGACY-POINTER-BG\n\n${expectedPointer(origin)}\n\n---\n\nstep 1`), input);
+	}
+	const withoutHub = composeStepInput(steps[0], getWorkflow(workflow.id)!, { injectContext: true });
+	assert.doesNotMatch(withoutHub, /read_memory/);
+	const notInjected = composeStepInput(steps[0], getWorkflow(workflow.id)!, { hubOrigin: origin });
+	assert.doesNotMatch(notInjected, /read_memory/, "an agent step that resumes the conversation is not told again");
+	assert.equal(getWorkflow(workflow.id)!.conversationContext, "LEGACY-POINTER-BG");
 });
 
 test("the operator's first step is CLEAN — the background is no longer glued to it", async () => {

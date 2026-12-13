@@ -8,11 +8,24 @@ description: >-
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form.
-TARGET_SKILL_VERSION: "13"
+TARGET_SKILL_VERSION: "14"
 managedBy: target
 ---
 
 # Create a Target workflow
+
+## Hard rules (read these first; they win over anything below)
+
+1. **Read the operator's memory first.** Before your first question, call the Target MCP tool `read_memory` (without the MCP: `GET <hub>/api/memory/workflows` with the hub's admin token). It holds the operator's standing rules for Target workflows: agent settings, which template or pipeline fills each role, what to do when one is missing, lessons and per-project notes. What it says is the operator's decision and **overrides this skill's defaults**, except the safety rules (secrets, production and customer data, `bypassPermissions` and `acceptBypassRisk` confirmations, merge gates). Check every template and pipeline it names with `list_templates` / `list_pipelines`; when one no longer exists, tell the operator and propose fixing the memory (rule 4).
+2. **`run-command` is forbidden** in every step, unless the operator explicitly approves it for that one step and the reason is written in the step. When no template or pipeline fits what a step must run, draft one with `create_pipeline` (English YAML), tell the operator it stays untrusted until they approve it in Catalog → Pipelines, and ask. Never put inline bash or any other shell command in a step's text, inputs or tasks.
+3. **The templates/pipelines mapping is a question to the operator**, not an announcement: show which template or pipeline you would use for each part of the work (the memory's choice first, then what you found) and ask them to confirm or change it (question 9).
+4. **Propose memory entries, never write them on your own.** When the operator corrects you or decides something reusable (an agent setting, the pipeline for a role, a lesson, a project rule), propose **one** entry: section + the exact line + why. The line uses the memory's format, in English: `- <rule> (YYYY-MM-DD; why: <reason>)`. Before proposing it:
+   - read the memory again (`read_memory`) and look for lines on the same subject that say something different;
+   - if there is one, show both, "Already written (<section>, <date>): … / New: …", and offer: 1) replace the old line, 2) keep both, each with its scope, 3) save nothing.
+
+   Write only after the operator's yes, with `update_memory` (`baseVersion` = the version you just read, `source: "create-workflow"`, `operatorApproved: true`, a short `reason`). One question at a time. On a 409, read the memory again and check the line once more.
+5. **Never write IDs, secrets or personal data into the memory**: no workflow, ClickUp or step IDs, no tokens or passwords, no names of people. Write names of things and rules.
+6. **The creation summary lists the memory changes of this session** (section and line, or "none"): the report of step 7 says them.
 
 Guided create. Discover live options from the hub, ask the operator, then create a **handover-ready** workflow: another agent — not you, and not this conversation — will run the steps. That agent sees only the conversation context and the step text. Nothing else carries over.
 
@@ -26,6 +39,8 @@ Call `hub_health`. If the hub is unreachable, tell the operator to run `npm star
 
 Call these in parallel:
 
+- `read_memory` — the operator's standing rules (hard rule 1); its "Agent settings" and "Roles → templates and pipelines" sections give the recommended answers below
+- `list_pipelines` — to check the pipelines the memory names, and to fill command steps
 - `list_runners` — agents and sandboxes this host can actually run; each runner also carries `models[]`, the models Settings has enabled for it (`id`, `label`, `source`)
 - `list_templates` — templates that can seed steps
 
@@ -111,7 +126,7 @@ Then ask the following (use `AskQuestion` when that tool is available; otherwise
 6. What permissions should the agent have?
 7. Should steps use **Recover on failure**? (`No` (default) / `Yes, all steps` / `Yes, only some steps` — ask which) and how many recoveries per step (**Max recoveries**, default `1`). Explain it first (see "Failure recovery, in plain words").
 8. If any step uses it: which **Recovery model**? (`CLI default` or one of the same agent's `models[]` — recommend one stronger than the workflow's model)
-9. Add steps from a template? (`None` or one of the templates)
+9. Add steps from a template? (`None` or one of the templates; recommend the one the memory names for this kind of work, if any). When the work runs commands, also ask which pipeline fills each part (hard rule 3); never `run-command` without the operator's yes for that step (hard rule 2).
 10. **Only if you propose a standalone step or they ask for one:** do they want it? Then, for **each** one, its agent, model, permissions and sandbox. The first option of every question is `Inherited from the workflow (<its current value>)`; the others are **live options only**, from step 2:
     - **Agent:** runners with `installed: true`.
     - **Model:** `models[]` of the agent that will run *this step*. With an agent that is not the workflow's there is no model to inherit: say that leaving it out means that agent's CLI default.
@@ -285,4 +300,4 @@ If the template is only a skeleton and the operator's goal needs extra work, `ad
 
 Do not start the workflow unless they ask.
 
-Reply with name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), standalone steps if any (what each one runs with, and whether it asks for more than the workflow has, with the operator's yes), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place.
+Reply with the memory changes of this session (section and exact line, or "none"; hard rule 6), name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), standalone steps if any (what each one runs with, and whether it asks for more than the workflow has, with the operator's yes), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place.
