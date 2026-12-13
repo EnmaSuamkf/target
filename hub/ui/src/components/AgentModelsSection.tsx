@@ -11,6 +11,7 @@ const RUNNER_NAMES: Record<Runner, string> = {
 	"free-code": "free-code",
 	cursor: "Cursor Agent",
 	copilot: "GitHub Copilot",
+	codex: "OpenAI Codex",
 };
 
 /** Per-agent draft: which catalog ids are ticked, plus the operator's custom ids. */

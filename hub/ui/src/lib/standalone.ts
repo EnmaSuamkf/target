@@ -46,6 +46,7 @@ const RUNNER_LABELS: Record<string, string> = {
 	"free-code": "free-code",
 	cursor: "Cursor Agent",
 	copilot: "GitHub Copilot",
+	codex: "OpenAI Codex",
 };
 
 const SANDBOX_LABELS: Record<string, string> = {

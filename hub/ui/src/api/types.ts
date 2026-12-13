@@ -115,7 +115,7 @@ export type StandalonePermissionMode = (typeof STANDALONE_PERMISSION_MODES)[numb
  * same step protocol; only the spawned CLI and the session-id shape differ
  * (a claude uuid vs. a free-code `.jsonl` path vs. a cursor chat uuid vs. a bare copilot uuid).
  */
-export const RUNNERS = ["claude", "free-code", "cursor", "copilot"] as const;
+export const RUNNERS = ["claude", "free-code", "cursor", "copilot", "codex"] as const;
 export type Runner = (typeof RUNNERS)[number];
 
 /** Whether each runner's CLI is installed on the host (from `GET /api/runners`). */

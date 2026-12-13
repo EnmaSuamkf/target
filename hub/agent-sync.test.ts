@@ -37,6 +37,7 @@ const mockBin = fs.mkdtempSync(path.join(os.tmpdir(), "target-mock-runners-"));
 for (const name of ["agent", "claude", "free-code", "copilot"]) {
 	fs.writeFileSync(path.join(mockBin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 }
+fs.writeFileSync(path.join(mockBin, "codex"), '#!/bin/sh\nif [ "$2" = list ]; then echo "[]"; fi\n', { mode: 0o755 });
 process.env.PATH = `${mockBin}${path.delimiter}${process.env.PATH ?? ""}`;
 
 const { syncSkills, syncMcp, TARGET_SKILL_VERSION } = await import("./agent-sync.ts");
@@ -51,7 +52,7 @@ test("syncSkills writes skill files for installed runners (Cursor under ~/.curso
 	assert.match(fs.readFileSync(workflowsPath, "utf8"), new RegExp(`TARGET_SKILL_VERSION: "${TARGET_SKILL_VERSION}"`));
 	assert.match(fs.readFileSync(createPath, "utf8"), /name: create-workflow/);
 	assert.ok(!fs.existsSync(path.join(tmpHome, ".cursor/skills-cursor/target-workflows/SKILL.md")), "nothing written to Cursor's managed folder");
-	for (const runner of ["cursor", "claude", "copilot", "free-code"]) {
+	for (const runner of ["cursor", "claude", "copilot", "free-code", "codex"]) {
 		assert.ok(
 			actions.some((a) => a.harness === runner && a.action === "synced" && a.path.endsWith(path.join("create-workflow", "SKILL.md"))),
 			`${runner} got create-workflow`,

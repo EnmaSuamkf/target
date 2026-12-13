@@ -7,14 +7,14 @@ a queue of loose jobs, each **workflow creates its own dedicated agent +
 hook**, and its steps run one after another **on the same harness session**
 (resume chained), like a single conversation that advances step by step.
 
-Four runtimes are supported, the ones agent-webhook-bridge's spawn adapters run:
+Five runtimes are supported, the ones agent-webhook-bridge's spawn adapters run:
 **Claude Code** (the default), **[free-code](https://github.com/EnmaSuamkf/free-code)**,
-**Cursor Agent** and **[GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli)**.
-Pick one per workflow with `--runner <claude|free-code|cursor|copilot>` (or the **Agent
+**Cursor Agent**, **OpenAI Codex** and **[GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli)**.
+Pick one per workflow with `--runner <claude|free-code|cursor|copilot|codex>` (or the **Agent
 runtime** selector in the UI form). All share the same hook protocol
 (secret, `callbackUrl`, `sessionId`), so steps, judges, retries, context
 injection and session chaining behave identically — only the spawned CLI and
-the session-id shape differ (a claude, cursor or copilot uuid vs. a free-code
+the session-id shape differ (a claude, cursor, codex or copilot uuid vs. a free-code
 `.jsonl` path).
 
 ## Pieces reused from agentmesh
@@ -146,7 +146,7 @@ working as a Bearer credential for scripts and automation, and the CLI talks
 to the database directly.
 
 ```bash
-node hub/cli.ts create "release-notes" [--workdir <dir>] [--permission-mode acceptEdits] [--runner <claude|free-code|cursor|copilot>] [--sandbox docker] [--image <name>]
+node hub/cli.ts create "release-notes" [--workdir <dir>] [--permission-mode acceptEdits] [--runner <claude|free-code|cursor|copilot|codex>] [--sandbox docker] [--image <name>]
 node hub/cli.ts set-context <workflowId> "<text>"   # set (or clear with "") the conversation context, on an existing workflow
 node hub/cli.ts add-step <workflowId> "Read the CHANGELOG and put together a summary"
 node hub/cli.ts add-step <workflowId> "Publish the summary to docs/release-notes.md"
@@ -790,6 +790,36 @@ to switch runtimes, create a new workflow. Only runners that are installed on
 this machine **and** that the awb checkout the broker runs from has an adapter
 for are offered (`GET /api/runners`); an outdated broker would otherwise store
 the step's event and leave it hanging until its timeout.
+
+#### `--runner codex`
+
+Run `codex login` on the machine that executes the workflow. Target checks
+`codex --version` and the bridge's `spawn:codex` adapter. For local development
+with both repositories side by side, use `AWB_DIR="$(realpath ../agent-webhook-bridge)" npm start`.
+For a persistent override, add `AWB_DIR=../agent-webhook-bridge` to the ignored
+`.env.local` at the project root and restart both services. An exported AWB_DIR
+takes precedence. The installer still uses `vendor/` by default.
+
+```bash
+node hub/cli.ts create "release-notes" --runner codex --permission-mode acceptEdits
+```
+
+The installer syncs the three skills to `~/.agents/skills` and registers
+the `target` stdio server with `codex mcp` if Codex CLI is installed.
+For a later CLI installation, run `node hub/cli.ts sync-skills` and
+`node hub/cli.ts sync-mcp`. Restart Codex to reload its tools. The MCP reads
+the Hub token from the Target config at startup. Existing unmanaged entries
+are preserved unless you request `--force`.
+
+Agent steps resume the workflow thread. Standalone steps start separate
+threads. The default, manual and plan modes use read-only access. The editing
+modes use workspace-write. Only explicit bypassPermissions enables full access.
+Docker runs use `target-agent-codex:latest` with the user's Codex home mounted
+for login and session persistence. Use trusted workloads on that machine.
+
+Usage is the last cumulative token snapshot in the session rollout. Cached
+input and reasoning are already included in input and output respectively.
+Window occupancy is estimated from the last request. See [QA](QA/codex/report.html).
 
 #### `--runner copilot`
 

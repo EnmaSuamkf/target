@@ -1,0 +1,26 @@
+{
+  "planned": 4,
+  "executed": 4,
+  "passed": 2,
+  "failed": 2,
+  "cases": [
+    {
+      "id": "C1",
+      "passed": true
+    },
+    {
+      "id": "C2",
+      "passed": true
+    },
+    {
+      "id": "C3",
+      "passed": false,
+      "category": "ERR_ASSERTION"
+    },
+    {
+      "id": "C4",
+      "passed": false,
+      "category": "ERR_ASSERTION"
+    }
+  ]
+}

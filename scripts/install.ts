@@ -216,6 +216,7 @@ function buildAgentImages(): void {
 	}
 	const force = process.env.TARGET_REBUILD_IMAGES === "1";
 	for (const image of BUILDABLE_SANDBOX_IMAGES) {
+		if (image.runner === "codex" && spawnSync("codex", ["--version"], { stdio: "ignore", timeout: 5000 }).status !== 0) continue;
 		if (!force && imageExists(image.tag)) {
 			log(`${image.tag} already built — skipping (TARGET_REBUILD_IMAGES=1 to rebuild).`);
 			continue;

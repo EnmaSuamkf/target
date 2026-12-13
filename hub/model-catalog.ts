@@ -59,7 +59,7 @@ export interface RunnerModelAllowlist {
 
 export type ModelAllowlist = Record<string, RunnerModelAllowlist>;
 
-export const MODEL_RUNNERS = ["claude", "free-code", "cursor", "copilot"] as const;
+export const MODEL_RUNNERS = ["claude", "free-code", "cursor", "copilot", "codex"] as const;
 
 const CLAUDE_ALIASES = ["opus", "sonnet", "haiku", "fable"];
 const MAX_MODEL_ID_LENGTH = 200;
@@ -102,6 +102,8 @@ function seedModels(runner: string): CatalogModel[] {
 		ids.push(...Object.keys(MODEL_CONTEXT_WINDOWS).filter((id) => id.startsWith("composer-") || id.endsWith("-thinking") || id.startsWith("gpt-")));
 	} else if (runner === "free-code") {
 		ids.push(...Object.keys(MODEL_CONTEXT_WINDOWS).filter((id) => id.startsWith("accounts/")));
+	} else if (runner === "codex") {
+		ids.push(...Object.keys(MODEL_CONTEXT_WINDOWS).filter((id) => id.startsWith("gpt-5")));
 	} else if (runner === "copilot") {
 		ids.push(...Object.keys(COPILOT_MODEL_CONTEXT_WINDOWS));
 	}
@@ -150,6 +152,12 @@ function freeCodeLiveModels(home: string): CatalogModel[] {
 }
 
 function liveModels(runner: string, home: string): CatalogModel[] {
+	if (runner === "codex") {
+		const cache = readJson(path.join(process.env.CODEX_HOME || path.join(home, ".codex"), "models_cache.json"));
+		if (!Array.isArray(cache?.models)) return [];
+		return cache.models.filter(m => m?.visibility === "list" && typeof m.slug === "string" && validModelId(m.slug))
+			.map(m => ({ id: m.slug, label: m.display_name || m.slug, source: "live" }));
+	}
 	if (runner === "cursor") return cursorLiveModels(home);
 	if (runner === "free-code") return freeCodeLiveModels(home);
 	return [];

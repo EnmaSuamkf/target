@@ -11,6 +11,11 @@
     }
   },
   "harnesses": {
+    "codex": {
+      "runnerId": "codex",
+      "detect": { "binary": "codex", "probe": ["--version"] },
+      "dest": { "file": "~/.codex/config.toml", "pointer": "mcp_servers" }
+    },
     "cursor": {
       "runnerId": "cursor",
       "detect": { "binary": "agent", "probe": ["--version"] },
