@@ -15,7 +15,7 @@ description: >-
   the end of the program, and a final per-workflow delivery summary. Use when the
   user asks to build a workflow/program/epic across several repos or modules,
   "una épica con un workflow por módulo", or invokes build-workflow.
-TARGET_SKILL_VERSION: "12"
+TARGET_SKILL_VERSION: "13"
 managedBy: target
 ---
 

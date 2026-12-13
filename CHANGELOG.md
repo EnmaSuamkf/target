@@ -29,7 +29,7 @@ The current version is reported by every instance to the central server (see
   (version 11) explain it. See `docs/standalone-steps.md`.
 
 - **PR review in build-workflow.** The build-workflow skill (bundled skills
-  now version 12) can review each module's PR before QA: the PR opens right
+  now version 13, so installed copies of version 12 are rewritten) can review each module's PR before QA: the PR opens right
   after the tests, a standalone step runs `/code-review medium --comment` (it
   comments on the PR and never fixes), the workflow's agent fixes what it
   found, commits and pushes the fixes and answers each review comment, lint,
