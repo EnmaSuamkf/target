@@ -22,6 +22,7 @@ process.env.AWB_HOME = tmpHome;
 
 const {
 	_impl,
+	PUBLISHABLE_RUNNERS,
 	availableRunners,
 	availableSandboxes,
 	clearDockerProbe,
@@ -63,7 +64,7 @@ test("concurrent runner refreshes share one probe per runner (single-flight)", a
 	const second = refreshAvailableRunners();
 	assert.equal(first, second, "the second caller gets the in-flight promise back");
 	await first;
-	assert.equal(calls.length, 4, "one --version per runner, not one per caller");
+	assert.equal(calls.length, PUBLISHABLE_RUNNERS.length, "one --version per runner, not one per caller");
 });
 
 test("concurrent docker refreshes share one `docker info` probe (single-flight)", async (t) => {
@@ -122,7 +123,7 @@ test("the synchronous readers return the last refresh and never spawn", async (t
 
 	assert.deepEqual(
 		runners.map((r) => r.id),
-		["claude", "free-code", "cursor", "copilot"],
+		["claude", "free-code", "cursor", "copilot", "codex"],
 	);
 	assert.equal(runners.find((r) => r.id === "cursor")?.installed, false, "the last answer, not a fresh one");
 	for (const runner of runners) assert.deepEqual(Object.keys(runner), ["id", "installed"]);

@@ -84,7 +84,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { PublishableRunner } from "./awb.ts";
-import { copilotHome } from "./transcript.ts";
+import { codexRoot, copilotHome } from "./transcript.ts";
 
 /** One conversation the operator can pick as the source for a new workflow. */
 export interface ConversationSummary {
@@ -193,6 +193,7 @@ function sessionRoots(runner: PublishableRunner): string[] {
 	const home = os.homedir();
 	if (runner === "claude") return [path.join(home, ".claude", "projects")];
 	if (runner === "cursor") return [path.join(home, ".cursor", "chats")];
+	if (runner === "codex") return [codexRoot()];
 	if (runner === "copilot") return [path.join(copilotHome(), "session-state")];
 	return [
 		path.join(home, ".free-code", "agent", "sessions"),
@@ -215,6 +216,7 @@ interface FileEntry {
  * artifact directory, neither of which is a conversation.
  */
 function transcriptFiles(root: string): string[] {
+	if (root === codexRoot()) return Array.from(fs.globSync("*/*/*/rollout-*.jsonl", { cwd: root }), file => path.join(root, file));
 	let dirs: fs.Dirent[];
 	try {
 		dirs = fs.readdirSync(root, { withFileTypes: true });
@@ -382,6 +384,7 @@ function indexFiles(runner: PublishableRunner): FileEntry[] {
 
 /** The handle the API and the resume command use for a transcript. */
 function sessionIdOf(runner: PublishableRunner, file: string): string {
+	if (runner === "codex") return path.basename(file, ".jsonl").slice(-36);
 	if (runner === "claude") return path.basename(file, ".jsonl");
 	if (runner === "cursor") {
 		if (file.endsWith("store.db")) return path.basename(path.dirname(file));
@@ -472,6 +475,17 @@ function copilotTurn(obj: Record<string, unknown>): Turn | null {
  * the role on the message.
  */
 export function turnOfLine(obj: Record<string, unknown>): Turn | null {
+	// Codex rollouts also contain developer instructions, tool calls and
+	// reasoning. Only include the public message blocks, once per turn.
+	if (obj.type === "response_item") {
+		const p = obj.payload as Record<string, unknown> | undefined;
+		if (p?.type !== "message" || (p.role !== "user" && p.role !== "assistant") || !Array.isArray(p.content)) return null;
+		const kind = p.role === "user" ? "input_text" : "output_text";
+		const text = p.content.filter(c => c?.type === kind && typeof c.text === "string")
+			.map(c => c.text.trim()).filter(t => !/^<(environment_context|permissions instructions|skills_instructions)>/.test(t))
+			.join("\n");
+		return text ? { role: p.role, text } : null;
+	}
 	if (typeof obj.type === "string" && (obj.type === "user.message" || obj.type === "assistant.message")) return copilotTurn(obj);
 	// Sidechain = a subagent's conversation, not the one the operator had. Meta =
 	// something the CLI injected into the thread on the user's behalf.
@@ -543,6 +557,10 @@ function readHead(file: string): { workdir: string | null; title: string | null 
 			// A malformed line is simply skipped — as is the final one at the ceiling,
 			// which is cut mid-record by the byte cap rather than by the writer.
 			return;
+		}
+		if (obj.type === "session_meta") {
+			const cwd = (obj.payload as Record<string, unknown> | undefined)?.cwd;
+			if (typeof cwd === "string") head.workdir = cwd;
 		}
 		if (!head.workdir && typeof obj.cwd === "string" && obj.cwd !== "") head.workdir = obj.cwd;
 		// Cursor's system init line carries the workspace path as `cwd`.

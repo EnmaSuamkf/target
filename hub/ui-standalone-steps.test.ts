@@ -89,7 +89,7 @@ test("the help says what a standalone step does: own conversation and agent, no 
 test("the pickers know every value the hub takes, and have words for it", () => {
 	assert.deepEqual([...uiTypes.STANDALONE_PERMISSION_MODES], [...STANDALONE_PERMISSION_MODES]);
 	for (const mode of STANDALONE_PERMISSION_MODES) assert.ok(permissionDescription(mode), mode);
-	assert.deepEqual(uiTypes.RUNNERS.map(runnerLabel), ["Claude Code", "free-code", "Cursor Agent", "GitHub Copilot"]);
+	assert.deepEqual(uiTypes.RUNNERS.map(runnerLabel), ["Claude Code", "free-code", "Cursor Agent", "GitHub Copilot", "OpenAI Codex"]);
 	assert.deepEqual(uiTypes.SANDBOXES.map(sandboxLabel), ["This machine", "Docker container"]);
 	// Read-only is `null` on a workflow and `readOnly` on a step: the same words for both.
 	assert.equal(permissionLabel(null), "Read-only");

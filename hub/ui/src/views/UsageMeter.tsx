@@ -47,7 +47,7 @@ export function UsageMeter({ usage }: { usage: TokenUsage }): React.JSX.Element 
 	const approx = usage.contextEstimated ? "≈" : "";
 	const windowNote = usage.model ? `window for ${usage.model}` : "no model reported yet — assuming the fallback window";
 	const title = usage.contextEstimated
-		? `Estimated: this harness only reports token usage summed over every API call of a run, not how full the window is, so the hub estimates it from the number of calls each run made. It can differ from the agent's own /context reading. (${windowNote})`
+		? `Estimated from session usage. Codex uses the last request and Cursor uses the number of calls per run. The agent may show a different value. (${windowNote})`
 		: windowNote;
 
 	return (

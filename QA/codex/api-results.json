@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-12",
+  "node": "24.21.0",
+  "codex": "0.177.3",
+  "suites": {
+    "hub": 2051,
+    "mcp": 33,
+    "bridge": 61,
+    "server": 865
+  },
+  "failed": 0,
+  "skipped": 0,
+  "clients": 2,
+  "live": [
+    "install",
+    "reinstall",
+    "MCP create_workflow",
+    "local calculator",
+    "remote docker",
+    "client isolation",
+    "context and handoff",
+    "usage reconciliation",
+    "dashboard filter"
+  ]
+}

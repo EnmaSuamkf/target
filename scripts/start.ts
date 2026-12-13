@@ -7,8 +7,8 @@
  * Runs after `npm run target:install` (scripts/bootstrap.mjs guarantees a node
  * >= 24), so it's TypeScript run directly by node like the rest of the repo.
  *
- * The awb clone lives in vendor/ unless AWB_DIR points elsewhere — the same
- * variable and default resolution scripts/install.ts uses. Ports come from the
+ * AWB_DIR can select a local bridge at runtime, including via .env.local.
+ * Installation still manages vendor/ by default. Ports come from the
  * exact config sources the daemons read (TARGET_HOME/config.json for the hub,
  * AWB_HOME/hooks.json for the broker), so overriding those to test on spare
  * ports keeps the readiness poll pointed at whatever the daemons will bind.
@@ -18,6 +18,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parseEnv } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,7 +49,9 @@ function log(message: string, type: "info" | "warning" | "error" = "info"): void
 }
 
 function awbDir(): string {
-	return process.env.AWB_DIR ?? path.join(REPO_DIR, "vendor", "agent-webhook-bridge");
+	const local = path.join(REPO_DIR, ".env.local");
+	const override = process.env.AWB_DIR || (fs.existsSync(local) && parseEnv(fs.readFileSync(local, "utf8")).AWB_DIR);
+	return path.resolve(REPO_DIR, override || "vendor/agent-webhook-bridge");
 }
 
 /** Reads the port/host a JSON config exposes, falling back to defaults. */
@@ -175,7 +178,11 @@ function openBrowser(url: string): void {
 }
 
 async function main(): Promise<void> {
-	const brokerEntry = path.join(awbDir(), "broker", "daemon.ts");
+	// Both children must use the same checkout, even with different working directories.
+	const bridge = awbDir();
+	process.env.AWB_DIR = bridge;
+	log("Bridge directory: " + bridge);
+	const brokerEntry = path.join(bridge, "broker", "daemon.ts");
 	if (!fs.existsSync(brokerEntry)) {
 		throw new StartError(`no awb broker at ${brokerEntry}. Run \`npm run target:install\` first (or set AWB_DIR to a clone).`);
 	}
@@ -207,7 +214,7 @@ async function main(): Promise<void> {
 	} else {
 		log(`starting awb broker (${urlOf(broker.endpoint)})...`);
 		// Operator starter. cwd is the awb checkout, not a workflow workdir.
-		broker.child = spawn(process.execPath, [brokerEntry], { cwd: awbDir(), stdio: "inherit" });
+		broker.child = spawn(process.execPath, [brokerEntry], { cwd: bridge, stdio: "inherit" });
 	}
 
 	if (hub.reused) {

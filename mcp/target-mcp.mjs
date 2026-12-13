@@ -8,11 +8,13 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const HUB = (process.env.TARGET_HUB_URL ?? "http://127.0.0.1:8893").replace(/\/+$/, "");
-const TOKEN = process.env.TARGET_ADMIN_TOKEN ?? "";
+const TOKEN = process.env.TARGET_MANAGED === "target" && process.env.TARGET_CONFIG_FILE
+	? JSON.parse(fs.readFileSync(process.env.TARGET_CONFIG_FILE, "utf8")).adminToken
+	: process.env.TARGET_ADMIN_TOKEN ?? "";
 const PROTOCOL = "2024-11-05";
 const SERVER_VERSION = "0.3.0";
 
-const RUNNERS = ["claude", "free-code", "cursor", "copilot"];
+const RUNNERS = ["claude", "free-code", "cursor", "copilot", "codex"];
 const SANDBOXES = ["host", "docker"];
 const PERMISSION_MODES = ["acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"];
 /** A standalone step's own settings; null = its workflow's. */
@@ -1554,7 +1556,7 @@ const TOOLS = [
 	{
 		name: "save_model_settings",
 		description:
-			"Replace the per-agent model allowlist (PUT /api/settings/models). runners is keyed by agent (claude, free-code, cursor, copilot); each entry has enabled (ids to allow) and custom (operator-added ids, always enabled; required for Copilot ids the hub does not know). An agent left out resets to the default (all known ids enabled).",
+			"Replace the per-agent model allowlist (PUT /api/settings/models). runners is keyed by agent (claude, free-code, cursor, copilot, codex); each entry has enabled (ids to allow) and custom (operator-added ids, always enabled; required for Copilot ids the hub does not know). An agent left out resets to the default (all known ids enabled).",
 		inputSchema: {
 			type: "object",
 			properties: {

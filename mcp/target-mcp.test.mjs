@@ -485,7 +485,7 @@ test("add_step, edit_step, create_template and update_template take a standalone
 		const tool = tools.find((t) => t.name === name);
 		const props = stepProperties(tool);
 		assert.deepEqual(props.kind.enum, ["task", "command", "standalone"], `${name}: kind`);
-		assert.deepEqual(props.standaloneRunner.enum, ["claude", "free-code", "cursor", "copilot", null], `${name}: standaloneRunner`);
+		assert.deepEqual(props.standaloneRunner.enum, ["claude", "free-code", "cursor", "copilot", "codex", null], `${name}: standaloneRunner`);
 		assert.deepEqual(
 			props.standalonePermissionMode.enum,
 			["readOnly", "acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions", null],

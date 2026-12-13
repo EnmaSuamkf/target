@@ -8,7 +8,7 @@ description: >-
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form.
-TARGET_SKILL_VERSION: "11"
+TARGET_SKILL_VERSION: "12"
 managedBy: target
 ---
 
@@ -41,6 +41,7 @@ Display names:
 | `free-code` | free-code |
 | `cursor` | Cursor Agent |
 | `copilot` | GitHub Copilot |
+| `codex` | OpenAI Codex |
 | `host` | This machine |
 | `docker` | Docker container |
 
@@ -131,6 +132,7 @@ If they pick `docker`, do not ask for an image unless they name one. Defaults:
 - `free-code` → `target-agent-freecode:latest`
 - `cursor` → `target-agent-cursor:latest`
 - `copilot` → `target-agent-copilot:latest`
+- `codex` → `target-agent-codex:latest`
 
 A `copilot` + `docker` workflow also needs `COPILOT_GITHUB_TOKEN` exported in the hub's environment (the host keyring login is not available in a container); the hub refuses to create it otherwise. Tell the operator to export it before `npm start` (e.g. `export COPILOT_GITHUB_TOKEN="$(gh auth token)"`) rather than asking for or printing the token.
 
