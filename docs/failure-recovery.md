@@ -182,10 +182,11 @@ per-project notes. A recovery changes the plan, so it reads them first.
   `run-command`)."
 
 The other agents learn about the memory from one line the hub adds to their
-prompt (never to the stored conversation context): at the end of the context
-step's prompt, after the background when the context is prepended to a step
-(workflows without a context step, and the re-injection after a compaction),
-and at the end of every standalone step's prompt. It names the Target MCP tool `read_memory` and
+prompt (never to the stored conversation context): after the background in the
+context step's prompt (before its "no tools" suffix), after the background when
+the context is prepended to a step (workflows without a context step, and the
+re-injection after a compaction), alone on the first turn of a workflow with no
+background at all, and at the end of every standalone step's prompt. It names the Target MCP tool `read_memory` and
 `GET <hub>/api/memory/workflows`.
 
 ## Notes, events and notifications

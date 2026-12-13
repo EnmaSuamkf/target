@@ -25,9 +25,9 @@ The current version is reported by every instance to the central server (see
   history of the last 100 writes with restore. Writes need the new permission
   `client.memory.edit`. New MCP tools `read_memory` and `update_memory` (only
   the build-workflow and create-workflow skills write, with
-  `operatorApproved: true`). The context step's prompt and every standalone
-  step's prompt end with a pointer to the memory (never stored in the
-  conversation context), and the Failure recovery prompt gets a request 0 that
+  `operatorApproved: true`). The context step's background (or, with no
+  background, the first turn) and every standalone step's prompt carry a
+  pointer to the memory (never stored in the conversation context), and the Failure recovery prompt gets a request 0 that
   reads it through the new `GET /api/workflows/:id/recovery/memory` (recovery
   token only) and the rule to follow its hard rules and lessons. New UI tab
   **Catalog → Memory**: the file by sections, version, last change, size bar,

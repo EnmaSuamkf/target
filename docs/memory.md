@@ -58,7 +58,7 @@ The seed's hard rules:
 | Reader | How |
 |---|---|
 | The `build-workflow` and `create-workflow` skills | `read_memory` before their first question. Its content is the operator's decision and overrides the skills' defaults, except the safety rules. |
-| Agent steps | The hub ends the context step's prompt with one line naming `read_memory` and `GET <hub>/api/memory/workflows`. The line is added to the prompt only, never stored in the workflow's `conversationContext`. A workflow without a context step gets it after the background when the context is prepended (and again after a compaction). |
+| Agent steps | The hub closes the background of the context step's prompt with one line naming `read_memory` and `GET <hub>/api/memory/workflows` (before the "no tools, no work" suffix of that turn). The line is added to the prompt only, never stored in the workflow's `conversationContext`. A workflow without a context step gets it after the background when the context is prepended (and again after a compaction); a workflow with no background at all gets it alone on its first turn. |
 | Standalone steps | The same line ends every standalone step's prompt, retries included. |
 | The Failure recovery agent | Request 0 of its prompt: `GET /api/workflows/:id/recovery/memory` with its recovery token, and the rule "Follow its hard rules and lessons when you change the plan (for example: never replace a pipeline step by `run-command`)." See [failure-recovery.md](failure-recovery.md#the-operators-memory). |
 | The operator | Catalog → Memory in the hub UI. |

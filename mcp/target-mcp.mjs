@@ -343,6 +343,8 @@ const MEMORY_REFUSAL_HINTS = {
 	413: "Nothing was written: the memory would pass its 24 KiB limit. Propose to the operator which entries to merge or shorten first.",
 	400: "Nothing was written: fix the request (the message names the failing op, if any) and try again.",
 	404: "Nothing was read or written: there is no memory file or section with that name.",
+	403: "Nothing was written: this hub's role does not allow memory changes (client.memory.edit). Tell the operator the approved line was NOT saved, and give them the exact line and section to add in Catalog → Memory.",
+	401: "Nothing was written: the Target MCP has no valid admin token for this hub. Tell the operator the approved line was NOT saved, and give them the exact line and section to add in Catalog → Memory.",
 };
 
 /**

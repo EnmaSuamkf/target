@@ -176,8 +176,35 @@ function memoryFile(name: string): string {
 	return path.join(memoryDir(), `${name}.md`);
 }
 
-function historyDir(name: string): string {
-	return path.join(memoryDir(), ".history", name);
+/** Refuse a symlink (or anything but a directory) where the memory keeps a folder. A missing one is fine. */
+function assertPlainDir(dir: string): void {
+	let stat: fs.Stats;
+	try {
+		stat = fs.lstatSync(dir);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw err;
+	}
+	if (stat.isSymbolicLink() || !stat.isDirectory()) {
+		throw new MemoryError(500, "unsafe_memory_dir", `${dir} is not a plain directory; the hub does not follow links in the memory folder.`);
+	}
+}
+
+/**
+ * `memory/.history/<name>/`, each level checked not to be a link before it is
+ * read or written (and created, mode 0700, when `create` is set).
+ */
+function historyDir(name: string, create = false): string {
+	const root = path.join(memoryDir(), ".history");
+	const dir = path.join(root, name);
+	assertPlainDir(memoryDir());
+	assertPlainDir(root);
+	assertPlainDir(dir);
+	if (create) {
+		mkdirPrivate(root);
+		mkdirPrivate(dir);
+	}
+	return dir;
 }
 
 function chmodQuiet(target: string, mode: number): void {
@@ -238,6 +265,8 @@ export function ensureMemory(options: { seedDir?: string } = {}): { dir: string;
 		.map((entry) => entry.name);
 	if (seeds.length === 0) throw new Error(`no memory seed in ${seedDir}`);
 	const dir = memoryDir();
+	// Checked before the mkdir: its chmod would otherwise change a linked folder's target.
+	assertPlainDir(dir);
 	mkdirPrivate(dir);
 	existingMemoryDir();
 	const created: string[] = [];
@@ -461,6 +490,12 @@ function readLine(index: number, op: Partial<MemoryOp>, field: "find" | "text"):
 			`\`${field}\` is a heading. Section operations change lines inside a section; headings are not added or removed this way, and the fixed sections (${FIXED_HEADINGS.map((h) => `## ${h}`).join(", ")}) can never be removed.`,
 			"fixed_heading",
 		);
+	}
+	// A code fence opened (or closed) by an operation would turn every heading
+	// after it into code: the project subsections below would vanish from the
+	// sections, and later appends would add duplicates nobody can see.
+	if (/^\s{0,3}(?:`{3,}|~{3,})/.test(value)) {
+		throw opError(index, op, `\`${field}\` starts a code fence (\`\`\`\` or ~~~). Section operations cannot add or remove fences; edit fenced text in Catalog → Memory.`);
 	}
 	return value.replace(/\s+$/, "");
 }
@@ -710,7 +745,9 @@ function historyIds(name: string): string[] {
 
 function readSidecar(name: string, id: string): MemoryHistoryEntry | null {
 	try {
-		const raw = JSON.parse(fs.readFileSync(path.join(historyDir(name), `${id}.json`), "utf8")) as Record<string, unknown>;
+		const file = readPlainFile(path.join(historyDir(name), `${id}.json`));
+		if (!file) return null;
+		const raw = JSON.parse(file.content) as Record<string, unknown>;
 		if (typeof raw.at !== "string" || typeof raw.source !== "string" || typeof raw.version !== "string") return null;
 		return { id, at: raw.at, source: raw.source, reason: typeof raw.reason === "string" ? raw.reason : "", version: raw.version };
 	} catch {
@@ -724,9 +761,7 @@ function readSidecar(name: string, id: string): MemoryHistoryEntry | null {
  * sort in the order the writes happened.
  */
 function snapshot(name: string, content: string, source: MemoryHistorySource, reason: string): MemoryHistoryEntry {
-	const dir = historyDir(name);
-	mkdirPrivate(path.dirname(dir));
-	mkdirPrivate(dir);
+	const dir = historyDir(name, true);
 	const ids = historyIds(name);
 	const newest = ids.length > 0 ? stampToMs(ids[ids.length - 1].slice(0, STAMP_LENGTH)) : Number.NEGATIVE_INFINITY;
 	const at = new Date(Math.max(Date.now(), Number.isFinite(newest) ? newest + 1 : Date.now()));

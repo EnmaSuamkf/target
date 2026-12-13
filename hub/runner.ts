@@ -224,9 +224,11 @@ function contextPreamble(
  * the agent can reach it.
  *
  * It goes into the PROMPT only, wherever the hub delivers a workflow's
- * background: the context step, the legacy context prepend (and its
- * re-injection after a compaction), and every standalone step, which runs in a
- * session of its own. It is never written into `conversationContext`: that text
+ * background: the context step and the legacy context prepend (and its
+ * re-injection after a compaction), closing the background before its
+ * separator; the first turn of a workflow that has no background at all, on its
+ * own; and the end of every standalone step's prompt, which runs in a session of
+ * its own. It is never written into `conversationContext`: that text
  * is the operator's, and it is copied into clones and scheduled instances, where
  * a stored copy would pile up or name the wrong hub.
  */
@@ -344,8 +346,9 @@ export function composeStepInput(
 		injectContext?: boolean;
 		/**
 		 * This hub's base URL as the agent can reach it. When given, the memory
-		 * pointer line (`memoryPointerLine`) ends the context step's prompt, closes
-		 * the legacy context prepend, and ends every standalone step's exec prompt.
+		 * pointer line (`memoryPointerLine`) closes the background of the context
+		 * step and of the legacy context prepend (alone when there is no
+		 * background), and ends every standalone step's exec prompt.
 		 * `dispatchStep` always passes it; a caller that leaves it out (a dry run,
 		 * most tests) gets the prompt without the line.
 		 */
@@ -414,15 +417,17 @@ export function composeStepInput(
 	// injection, so it always carries the preamble.
 	const memoryPointer = options.hubOrigin ? memoryPointerLine(options.hubOrigin) : null;
 	if (step.kind === "context") {
+		// The pointer closes the background, before the separator: it is a standing
+		// instruction for the steps that follow, and the "no work here, no tools"
+		// suffix after it applies to this turn only.
 		const preamble = contextPreamble(
 			workflow.conversationContext,
 			listFieldAttachments(workflow.id, null, "context"),
 			options.afterCompaction ?? false,
 			workflow.previousRunBlock,
+			memoryPointer,
 		);
-		// The pointer is the last line: a standing instruction for the steps that
-		// follow, after the "no work here" suffix rather than inside the background.
-		return `${preamble}${CONTEXT_STEP_SUFFIX}${memoryPointer ? `\n\n${memoryPointer}` : ""}`;
+		return `${preamble}${CONTEXT_STEP_SUFFIX}`;
 	}
 	const acceptanceImages = listFieldAttachments(workflow.id, step.id, "acceptance");
 	const standalone = step.kind === "standalone";
@@ -437,15 +442,20 @@ export function composeStepInput(
 		const lead = standalone && options.freshSession ? judgedStepPreamble(step, workflow, descriptionImages) : "";
 		return `${lead}${judgeInput(step.acceptanceCriteria ?? "", delegated, acceptanceImages)}`;
 	}
+	// A standalone step gets the pointer at the end of its prompt instead.
+	const preamblePointer = standalone ? null : memoryPointer;
 	const preamble = options.injectContext
 		? contextPreamble(
 				workflow.conversationContext,
 				listFieldAttachments(workflow.id, null, "context"),
 				options.afterCompaction ?? false,
 				workflow.previousRunBlock,
-				// A standalone step gets the pointer at the end of its prompt instead.
-				standalone ? null : memoryPointer,
-			)
+				preamblePointer,
+			) ||
+			// A workflow with no background at all still has to tell the first turn of
+			// its conversation (and the one after a compaction) where the operator's
+			// rules are: every agent reads the memory (docs/memory.md).
+			(preamblePointer ? `${preamblePointer}\n\n---\n\n` : "")
 		: "";
 	const tcpBlock = options.injectTcp ? tcpCatalogPreamble(workflow.id, options.tcpExecuteUrl) : "";
 	const resourcesBlock = options.injectResources ? resourcesCatalogPreamble(workflow.id) : "";

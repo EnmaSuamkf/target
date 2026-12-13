@@ -187,8 +187,11 @@ test("a workflow with no context gets no context step at all — zero behavioura
 	assert.equal(getContextStep(workflow.id), null);
 	assert.equal(listSteps(workflow.id).length, 2);
 	assert.equal(inputs.length, 2);
-	assert.match(inputs[0], /^step 1/);
+	// The only addition: the memory pointer on the first turn (docs/memory.md).
+	assert.ok(inputs[0].startsWith(`${memoryPointerLine(`http://${cfg.host}:${cfg.port}`)}\n\n---\n\nstep 1`), inputs[0]);
 	assert.doesNotMatch(inputs[0], /Conversation context/);
+	assert.match(inputs[1], /^step 2/);
+	assert.doesNotMatch(inputs[1], /read_memory/, "later turns resume the conversation that has it");
 });
 
 test("reconcileContextStep is idempotent — two calls, two identical saves, still one row", () => {
@@ -293,7 +296,7 @@ function expectedPointer(origin: string): string {
 	return `The operator keeps standing rules for Target workflows in the Target memory: read it with the Target MCP tool \`read_memory\` (or \`GET ${origin}/api/memory/workflows\` with the hub's admin token) before deciding how to do something the step does not spell out.`;
 }
 
-test("the context step's prompt ends with the memory pointer line and this hub's URL; the stored context never gets it", async () => {
+test("the context step's background closes with the memory pointer line and this hub's URL, before the no-tools suffix; the stored context never gets it", async () => {
 	const { workflow, steps } = makeWorkflow({ steps: 2 });
 	setConversationContext(workflow.id, "POINTER-BG is the background.");
 	await startWorkflow(workflow.id, cfg, silent, [steps[0].id, steps[1].id]);
@@ -302,7 +305,10 @@ test("the context step's prompt ends with the memory pointer line and this hub's
 	assert.equal(memoryPointerLine(origin), expectedPointer(origin));
 	assert.equal(inputs.length, 1);
 	assert.match(inputs[0], /POINTER-BG/);
-	assert.ok(inputs[0].endsWith(`${CONTEXT_STEP_SUFFIX}\n\n${expectedPointer(origin)}`), inputs[0]);
+	// Inside the background, before the separator: the suffix that says "no tools,
+	// no work" comes after it and applies to this turn only.
+	assert.ok(inputs[0].includes(`POINTER-BG is the background.\n\n${expectedPointer(origin)}\n\n---\n\n${CONTEXT_STEP_SUFFIX}`), inputs[0]);
+	assert.ok(inputs[0].endsWith(CONTEXT_STEP_SUFFIX));
 	assert.equal(inputs[0].split("read_memory").length - 1, 1, "said once");
 
 	// Stored: the operator's text, as it was saved.

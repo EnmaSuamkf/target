@@ -1067,7 +1067,8 @@ test("an agent step still runs on its workflow's hook and conversation, subagent
 	assert.equal(sent()[0]!.headers.sessionid, undefined);
 	assert.equal(
 		sent()[0]!.body.input,
-		`one\n\nThe result of this step MUST satisfy the following acceptance criterion, so aim explicitly to meet it: "it works".${stepResultsNote(workflow.agentName)}${SUBAGENT_SUFFIX}`,
+		// A workflow with no background: its first turn opens with the memory pointer alone.
+		`${memoryPointerLine(`http://${cfg.host}:${cfg.port}`)}\n\n---\n\none\n\nThe result of this step MUST satisfy the following acceptance criterion, so aim explicitly to meet it: "it works".${stepResultsNote(workflow.agentName)}${SUBAGENT_SUFFIX}`,
 	);
 	await finish(first, "attempt one", "main-session");
 	assert.equal(sent()[1]!.headers.sessionid, "main-session", "the judge");

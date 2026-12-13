@@ -731,6 +731,8 @@ test("update_memory surfaces the hub's 409, 400 and 413 as tool errors with thei
 		[400, { error: "invalid_op", message: "op 1 (remove in 'Lessons'): no line equal to `- QA-x` in that section.", op: 1 }, /names the failing op/],
 		[400, { error: "fixed_heading_missing", message: "Missing: ## Lessons.", missing: ["Lessons"] }, /Nothing was written/],
 		[413, { error: "memory_too_large", message: "The memory would be 25000 bytes.", bytes: 25000, limit: 24576 }, /24 KiB/],
+		// A linked hub whose role lacks client.memory.edit: the approved line must not be lost silently.
+		[403, { error: "forbidden", permission: "client.memory.edit", mode: "enforced" }, /NOT saved[\s\S]*Catalog → Memory/],
 	];
 	for (const [status, payload, hint] of cases) {
 		const { reply } = await callTool("update_memory", args, () => ({ status, payload }));
@@ -738,7 +740,7 @@ test("update_memory surfaces the hub's 409, 400 and 413 as tool errors with thei
 		assert.equal(isError, true, `${status} ${payload.error} is a tool error`);
 		assert.equal(json.status, status);
 		assert.equal(json.error, payload.error);
-		assert.equal(json.message, payload.message);
+		if (payload.message) assert.equal(json.message, payload.message);
 		assert.match(json.hint, hint);
 		for (const [key, value] of Object.entries(payload)) assert.deepEqual(json[key], value, `${payload.error} keeps ${key}`);
 	}

@@ -500,3 +500,48 @@ test("applyMemoryOps is pure: it returns the new text and leaves the file alone"
 	assert.equal(current().content, SEED);
 	assert.equal(applyMemoryOps(next, [{ action: "remove", section: "Agent settings", find: "- QA-pure" }]), SEED);
 });
+
+test("a code fence can neither be added nor removed by a section operation (it would hide the headings after it)", () => {
+	resetMemory();
+	patch([{ action: "append", section: "Projects / QA-b", text: "- QA-b rule" }]);
+	const before = current().version;
+	for (const text of ["```", "~~~", "  ```js", "````"]) {
+		const refusedAppend = refused(() => patch([{ action: "append", section: "Projects / QA-a", text }]), 400, "invalid_op");
+		assert.equal(refusedAppend.extra.op, 0);
+		assert.match(refusedAppend.message, /code fence/);
+	}
+	refused(() => patch([{ action: "replace", section: "Lessons", find: "```", text: "- x" }]), 400, "invalid_op");
+	refused(() => patch([{ action: "remove", section: "Lessons", find: "~~~" }]), 400, "invalid_op");
+	assert.equal(current().version, before, "nothing was written");
+	assert.ok(readMemory("workflows").sections.some((s) => s.heading === "Projects / QA-b"), "the subsection is still visible");
+	resetMemory();
+});
+
+test("the history folder is never followed through a link, and ensureMemory never chmods a linked folder's target", () => {
+	if (process.platform === "win32") return;
+	resetMemory();
+	const outside = fs.mkdtempSync(path.join(tmpHome, "outside-history-"));
+	fs.chmodSync(outside, 0o755);
+	fs.rmSync(path.join(memoryDir(), ".history"), { recursive: true, force: true });
+	fs.symlinkSync(outside, path.join(memoryDir(), ".history"));
+	refused(() => putMemory("workflows", { baseVersion: SEED_VERSION, content: SEED, reason: "r" }), 500, "unsafe_memory_dir");
+	refused(() => listMemoryHistory("workflows"), 500, "unsafe_memory_dir");
+	assert.deepEqual(fs.readdirSync(outside), [], "nothing was written through the link");
+	assert.equal(fs.statSync(outside).mode & 0o777, 0o755, "the link's target keeps its mode");
+	assert.equal(current().version, SEED_VERSION, "the refused write changed nothing");
+
+	// One level down: .history/workflows as a link.
+	fs.rmSync(path.join(memoryDir(), ".history"), { force: true });
+	fs.mkdirSync(path.join(memoryDir(), ".history"));
+	fs.symlinkSync(outside, path.join(memoryDir(), ".history", "workflows"));
+	refused(() => putMemory("workflows", { baseVersion: SEED_VERSION, content: SEED, reason: "r" }), 500, "unsafe_memory_dir");
+	assert.deepEqual(fs.readdirSync(outside), []);
+
+	// The memory folder itself as a link: refused before the chmod.
+	fs.rmSync(memoryDir(), { recursive: true, force: true });
+	fs.symlinkSync(outside, memoryDir());
+	assert.throws(() => ensureMemory(), /not a plain directory/);
+	assert.equal(fs.statSync(outside).mode & 0o777, 0o755, "ensureMemory did not chmod the link's target");
+	fs.rmSync(memoryDir(), { force: true });
+	resetMemory();
+});

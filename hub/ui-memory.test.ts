@@ -341,3 +341,11 @@ test("edit controls need client.memory.edit; the page is one column under 900 px
 	assert.match(css, /\.pre \{[^}]*overflow-wrap: anywhere;/);
 	assert.match(view, /aria-label="Memory file \(Markdown\)"/);
 });
+
+test("one save or restore at a time: a second Enter while a write is on its way sends nothing", () => {
+	assert.match(view, /const writing = useRef\(false\);/);
+	assert.match(view, /if \(!body \|\| writing\.current\) return;\s*writing\.current = true;/, "save() refuses to start a second PUT");
+	assert.match(view, /\|\| writing\.current\) return;\s*writing\.current = true;\s*setBusy\(true\);\s*setEntryError\(null\);/, "restore() too");
+	assert.equal((view.match(/writing\.current = false;/g) ?? []).length, 2, "both release it when they finish");
+	assert.match(view, /if \(ev\.key === "Enter"\) \{\s*ev\.preventDefault\(\);\s*if \(!busy\) void save\(\);/);
+});

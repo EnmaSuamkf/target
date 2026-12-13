@@ -71,7 +71,7 @@ const legacyDbFile = path.join(tmpHome, "target.db");
 
 const { getStep, insertStep, insertWorkflow, listSteps } = await import("./db.ts");
 const { loadConfig } = await import("./config.ts");
-const { INLINE_SUFFIX, SUBAGENT_SUFFIX, judgeInput } = await import("./runner.ts");
+const { INLINE_SUFFIX, SUBAGENT_SUFFIX, judgeInput, memoryPointerLine } = await import("./runner.ts");
 // Every exec prompt now names the on-disk copies of the prior steps' results
 // (step-results.ts). The byte-for-byte assertions below keep being byte-for-byte
 // by spelling that note out too.
@@ -83,6 +83,8 @@ const { addStep, editStep, onStepResult, startWorkflow, writeStatusMd } = await 
 const { createServer } = await import("./server.ts");
 
 const cfg = loadConfig();
+/** What opens the first turn of a workflow with no background: the memory pointer alone (docs/memory.md). */
+const firstTurn = (): string => `${memoryPointerLine(`http://${cfg.host}:${cfg.port}`)}\n\n---\n\n`;
 const silent = () => {};
 let seq = 0;
 
@@ -236,7 +238,7 @@ test("a step that never mentions the toggle is dispatched exactly as before the 
 	await startWorkflow(workflow.id, cfg, silent, [steps[0].id]);
 
 	// The whole input, byte for byte, is what the old unconditional code built.
-	assert.equal(dispatches[0].input, `step 1${priorResults(workflow.id)}${SUBAGENT_SUFFIX}`);
+	assert.equal(dispatches[0].input, `${firstTurn()}step 1${priorResults(workflow.id)}${SUBAGENT_SUFFIX}`);
 });
 
 test("the toggle doesn't disturb the criteria note or its ordering", async (t) => {
@@ -247,7 +249,7 @@ test("the toggle doesn't disturb the criteria note or its ordering", async (t) =
 
 	assert.equal(
 		dispatches[0].input,
-		`step 1\n\nThe result of this step MUST satisfy the following acceptance criterion, so aim explicitly to meet it: "must be X".${priorResults(
+		`${firstTurn()}step 1\n\nThe result of this step MUST satisfy the following acceptance criterion, so aim explicitly to meet it: "must be X".${priorResults(
 			workflow.id,
 		)}${INLINE_SUFFIX}`,
 	);
@@ -439,7 +441,7 @@ test("acceptance: a two-step workflow sends the delegation instruction for step 
 	// Spelled out, since this is the assertion the feature exists for:
 	assert.equal(
 		turnA.input,
-		`Step A: the one that must run through a subagent${priorResults(
+		`${firstTurn()}Step A: the one that must run through a subagent${priorResults(
 			workflow.id,
 		)}\n\nImportant: run this step by delegating the work to a subagent (the Task tool) instead of solving it yourself directly in this thread — this same session is reused sequentially for every step of the workflow, and delegating keeps the main thread lightweight.`,
 	);

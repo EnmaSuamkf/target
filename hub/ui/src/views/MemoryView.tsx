@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { getMemory, getMemoryHistoryEntry, listMemoryHistory, restoreMemory, saveMemory } from "../api/client.ts";
 import type { MemoryFile, MemoryHistoryDetail, MemoryHistoryEntry } from "../api/types.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
@@ -55,6 +55,12 @@ export function MemoryView(): React.JSX.Element {
 	const [askingReason, setAskingReason] = useState(false);
 	const [reason, setReason] = useState("");
 	const [busy, setBusy] = useState(false);
+	/**
+	 * Set while a save or a restore is on its way. A ref, not state: two Enter
+	 * presses in a row arrive before `busy` re-renders, and a second PUT with the
+	 * same baseVersion would come back as a false conflict.
+	 */
+	const writing = useRef(false);
 	const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 	/** The history entry being looked at, and the state of its Restore. */
 	const [entry, setEntry] = useState<MemoryHistoryDetail | null>(null);
@@ -111,7 +117,8 @@ export function MemoryView(): React.JSX.Element {
 
 	const save = async (): Promise<void> => {
 		const body = memorySaveBody(editor, reason);
-		if (!body) return;
+		if (!body || writing.current) return;
+		writing.current = true;
 		setBusy(true);
 		try {
 			const saved = await saveMemory(MEMORY_NAME, body);
@@ -125,6 +132,7 @@ export function MemoryView(): React.JSX.Element {
 			setAskingReason(false);
 			dispatch({ type: "failed", problem: memoryWriteProblem(err) });
 		} finally {
+			writing.current = false;
 			setBusy(false);
 		}
 	};
@@ -141,7 +149,8 @@ export function MemoryView(): React.JSX.Element {
 	};
 
 	const restore = async (): Promise<void> => {
-		if (!entry || !memory || !memoryReasonOk(entryReason)) return;
+		if (!entry || !memory || !memoryReasonOk(entryReason) || writing.current) return;
+		writing.current = true;
 		setBusy(true);
 		setEntryError(null);
 		try {
@@ -157,6 +166,7 @@ export function MemoryView(): React.JSX.Element {
 			if (problem.kind === "conflict") setEntryConflict(true);
 			else setEntryError(problem.message);
 		} finally {
+			writing.current = false;
 			setBusy(false);
 		}
 	};
@@ -410,7 +420,7 @@ export function MemoryView(): React.JSX.Element {
 							onKeyDown={(ev) => {
 								if (ev.key === "Enter") {
 									ev.preventDefault();
-									void save();
+									if (!busy) void save();
 								}
 							}}
 						/>
