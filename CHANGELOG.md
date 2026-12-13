@@ -84,6 +84,14 @@ The current version is reported by every instance to the central server (see
 
 ### Fixed
 
+- **Judges that cannot read the results folder.** A judge whose session runs
+  without bypassPermissions (acceptEdits, Read-only, plan…) or in a container
+  cannot read TARGET_HOME/steps, outside the workdir, yet the verdict prompt
+  tells it to check the real artifacts, so a strict model rejected correct
+  answers it could see but not find saved (found by the Target memory QA, case
+  C7). The hub now opens such a judge's prompt with the result it recorded for
+  the run; bypassPermissions judges on the host get the same prompt as before.
+
 - **A template step of an unknown kind became an agent step.** Saving or
   importing one is now refused with `400 unknown_step_kind`, which names the
   step. The catalog sync skips that template, says so in the log, and syncs the

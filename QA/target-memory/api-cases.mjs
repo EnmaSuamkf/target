@@ -876,7 +876,12 @@ async function caseC8(ctx) {
 }
 
 async function caseC13(ctx) {
-	const read = (rel) => fs.readFileSync(path.join(TARGET_DIR, rel), "utf8");
+	// C13 makes no HTTP request: its "requests" are the files it reads and the command it runs.
+	const read = (rel) => {
+		const text = fs.readFileSync(path.join(TARGET_DIR, rel), "utf8");
+		ctx.requests.push({ method: "READ", path: rel, auth: "none", status: "ok", excerpt: excerpt(text.match(/^TARGET_SKILL_VERSION.*$|^export const TARGET_SKILL_VERSION.*$/m)?.[0] ?? `${text.length} chars`, 120) });
+		return text;
+	};
 	for (const skill of ["build-workflow", "create-workflow", "target-workflows"]) {
 		const text = read(`skills/${skill}/SKILL.md`);
 		check(/^TARGET_SKILL_VERSION: "14"$/m.test(text), `skills/${skill} is not TARGET_SKILL_VERSION "14"`);
@@ -919,6 +924,13 @@ async function caseC13(ctx) {
 	});
 	const text = `${out.stdout ?? ""}\n${out.stderr ?? ""}`;
 	const paths = [...text.matchAll(/→ (\/[^\s(]+)/g)].map((m) => m[1]);
+	ctx.requests.push({
+		method: "EXEC",
+		path: "HOME=$QA_HOME/home node hub/cli.ts sync-skills --dry-run",
+		auth: "none",
+		status: `exit ${out.status}`,
+		excerpt: excerpt(`${paths.length} paths, first: ${paths[0] ?? "none"}`, 200),
+	});
 	ctx.details.syncDryRun = { status: out.status, lines: text.split("\n").filter(Boolean).slice(0, 30).map((l) => excerpt(l, 200)) };
 	check(out.status === 0, `sync-skills --dry-run exited ${out.status}: ${excerpt(out.stderr, 300)}`);
 	check(paths.length > 0, "sync-skills --dry-run named no path");
