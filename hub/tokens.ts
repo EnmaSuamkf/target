@@ -18,7 +18,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookRuntime } from "./awb.ts";
 import { getWorkflow, latestStepSession, listWorkflows } from "./db.ts";
-import { copilotEventsPath, readTokenUsage, transcriptPath, type TokenUsage } from "./transcript.ts";
+import { codexFile, copilotEventsPath, readTokenUsage, transcriptPath, type TokenUsage } from "./transcript.ts";
 
 /** Finds the workdir whose Claude project folder holds `<sessionId>.jsonl`, by scanning ~/.claude/projects. */
 function findWorkdirForSession(sessionId: string): string | null {
@@ -61,6 +61,7 @@ function resolve(arg: string): { sessionId: string; workdir: string; label: stri
 	// Otherwise treat the argument as a bare claude session id and locate its transcript.
 	const workdir = findWorkdirForSession(arg);
 	// A Copilot session is a directory name under session-state; no workdir applies.
+	if (!workdir && codexFile(arg)) return { sessionId: arg, workdir: "", label: `session ${arg}`, harness: "codex" };
 	if (!workdir && copilotEventsPath(arg)) return { sessionId: arg, workdir: "", label: `session ${arg}`, harness: "copilot" };
 	if (!workdir) return { error: `no transcript found for session '${arg}' (unknown session or workflow)` };
 	return { sessionId: arg, workdir, label: `session ${arg}`, harness: null };
@@ -77,7 +78,7 @@ function print(label: string, usage: TokenUsage): void {
 		"".padEnd(52, "="),
 		"",
 		`Context window (main thread, last turn):`,
-		`  ${usage.contextEstimated ? "≈" : ""}${fmt(usage.contextTokens)} / ${fmt(usage.contextWindow)} tokens  (${pct}%)${usage.contextEstimated ? "  — estimated, see estimateCursorOccupancy" : ""}`,
+		`  ${usage.contextEstimated ? "≈" : ""}${fmt(usage.contextTokens)} / ${fmt(usage.contextWindow)} tokens  (${pct}%)${usage.contextEstimated ? "  — estimated from session usage" : ""}`,
 		"",
 		`Billed totals${usage.includesSubagents ? " (incl. subagents)" : ""} over ${fmt(usage.turns)} turn(s):`,
 		`  input (new):     ${fmt(usage.inputTokens)}`,
@@ -105,6 +106,7 @@ function main(): void {
 	}
 	const usage = readTokenUsage(resolved.workdir, resolved.sessionId, resolved.harness);
 	const transcriptFile =
+		resolved.harness === "codex" ? (codexFile(resolved.sessionId) ?? "") :
 		resolved.harness === "copilot"
 			? (copilotEventsPath(resolved.sessionId) ?? "")
 			: resolved.sessionId.endsWith(".jsonl") && path.isAbsolute(resolved.sessionId)

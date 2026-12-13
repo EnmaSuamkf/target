@@ -228,6 +228,7 @@ const HARNESS_RESUME_COMMANDS: Record<string, (sessionId: string, workdir: strin
 		workdir
 			? `agent --resume ${shellQuote(sessionId)} --trust --approve-mcps --workspace ${shellQuote(workdir)}`
 			: null,
+	codex: (sessionId) => `codex resume ${shellQuote(sessionId)}`,
 	// A copilot session is looked up by its bare uuid under `~/.copilot` and
 	// keeps the cwd it was created in, so — unlike cursor — the workdir is not
 	// needed on the command line. `--resume=<id>` (with `=`) is the form the
@@ -320,6 +321,7 @@ function harnessStateMounts(): string[] {
  * the command by `harnessResumeCommand`).
  */
 const HARNESS_RESUME_ENV: Record<string, Record<string, string>> = {
+	codex: process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {},
 	// free-code's profile-manager extension reads this at startup and applies
 	// the named profile instead of opening its blocking "Select session
 	// profile" picker — without it the reopened terminal would stop on that
@@ -511,6 +513,10 @@ export function harnessResumeCommand(
 	// variable is always forwarded by name (the terminal gets its value through
 	// `harnessResumeSecretEnv`, or prints a hint); any other one only when set
 	// here, so it doesn't yield a bare `-e`.
+	if (harness === "codex") {
+		const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+		sandbox = { ...sandbox, mounts: [...(sandbox.mounts ?? []), home] };
+	}
 	const tokenNames = sandboxTokenEnv(harness);
 	const forward = [...new Set([...(sandbox.env ?? []), ...tokenNames])].filter(
 		(name) => tokenNames.includes(name) || process.env[name],
@@ -536,7 +542,7 @@ export type PublishablePermissionMode = (typeof PUBLISHABLE_PERMISSION_MODES)[nu
  * the spawned binary and the session-id shape differ (a claude uuid vs. a
  * free-code `.jsonl` path, a cursor chat uuid, a bare uuid for copilot).
  */
-export const PUBLISHABLE_RUNNERS = ["claude", "free-code", "cursor", "copilot"] as const;
+export const PUBLISHABLE_RUNNERS = ["claude", "free-code", "cursor", "copilot", "codex"] as const;
 export type PublishableRunner = (typeof PUBLISHABLE_RUNNERS)[number];
 
 /**
@@ -549,6 +555,7 @@ export const RUNNER_BINARIES: Record<PublishableRunner, string> = {
 	"free-code": "free-code",
 	cursor: "agent",
 	copilot: "copilot",
+	codex: "codex",
 };
 
 export function runnerBinary(runner: PublishableRunner): string {
@@ -747,6 +754,7 @@ export const DEFAULT_SANDBOX_IMAGES: Record<PublishableRunner, string> = {
 	"free-code": "target-agent-freecode:latest",
 	cursor: "target-agent-cursor:latest",
 	copilot: "target-agent-copilot:latest",
+	codex: "target-agent-codex:latest",
 };
 
 /** Back-compat alias for the claude default; prefer `defaultSandboxImage(runner)`. */
@@ -885,6 +893,12 @@ export const BUILDABLE_SANDBOX_IMAGES: BuildableImage[] = [
 		tag: DEFAULT_SANDBOX_IMAGES.cursor,
 		dockerfile: "Dockerfile.cursor",
 		runner: "cursor",
+		base: DEFAULT_SANDBOX_IMAGES.claude,
+	},
+	{
+		tag: DEFAULT_SANDBOX_IMAGES.codex,
+		dockerfile: "Dockerfile.codex",
+		runner: "codex",
 		base: DEFAULT_SANDBOX_IMAGES.claude,
 	},
 	{

@@ -11,11 +11,12 @@ import {
 	RUNNER_BINARIES,
 	type PublishableRunner,
 } from "./awb.ts";
+import { syncCodex } from "./codex-mcp.ts";
 import { loadConfig, targetDir, type HubConfig } from "./config.ts";
 import { expandUserPath, readJsonFile, repoRoot, writeJsonFile } from "./repo-paths.ts";
 import { TARGET_VERSION } from "./version.ts";
 
-export const TARGET_SKILL_VERSION = "11";
+export const TARGET_SKILL_VERSION = "12";
 export const TARGET_MCP_MANAGED_STAMP = "managedBy";
 export const TARGET_MCP_MANAGED_VALUE = "target";
 
@@ -76,6 +77,7 @@ function skillsRoot(repoDir: string): string {
 // `removeLegacyCursorCopies`).
 const SKILL_DEST_DIR: Record<PublishableRunner, string> = {
 	cursor: ".cursor/skills",
+	codex: ".agents/skills",
 	claude: ".claude/skills",
 	"free-code": ".free-code/skills",
 	copilot: ".copilot/skills",
@@ -174,9 +176,23 @@ export function syncSkills(options: SyncOptions = {}): SyncAction[] {
 		}
 		for (const skill of skills) {
 			const dest = path.join(destDir, skill.name, "SKILL.md");
+			if (runner === "codex" && fs.existsSync(dest) && !options.force) {
+				try {
+					if (!readSkillVersion(fs.readFileSync(dest, "utf8"))) {
+						actions.push({ harness, action: "skipped", path: dest, detail: "unmanaged_skill" });
+						continue;
+					}
+				} catch {
+					actions.push({ harness, action: "failed", path: dest, detail: "unreadable_skill" });
+					continue;
+				}
+			}
 			if (options.remove) {
 				if (fs.existsSync(dest)) {
-					if (!options.dryRun) fs.rmSync(path.dirname(dest), { recursive: true, force: true });
+					if (!options.dryRun) {
+						if (runner === "codex") fs.unlinkSync(dest);
+						else fs.rmSync(path.dirname(dest), { recursive: true, force: true });
+					}
 					actions.push({ harness, action: "removed", path: dest });
 				} else {
 					actions.push({ harness, action: "unchanged", path: dest });
@@ -345,6 +361,10 @@ export function syncMcp(options: SyncOptions = {}): SyncAction[] {
 			continue;
 		}
 
+		if (key === "codex") {
+			actions.push(syncCodex(home, serverBlock.args[0], serverBlock.env.TARGET_HUB_URL, options));
+			continue;
+		}
 		if (options.remove) {
 			const legacy = key === "claude-code" ? removeLegacyClaudeSettings(home, harness.dest.pointer, serverKey, !!options.dryRun) : null;
 			if (legacy) actions.push(legacy);

@@ -16,13 +16,13 @@ function usage(): void {
 
 Commands:
   start                                 Run the hub (foreground)
-  create <name> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot>] [--sandbox <host|docker>] [--image <name>] [--force]
+  create <name> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot|codex>] [--sandbox <host|docker>] [--image <name>] [--force]
                                          Create a workflow (creates its agent + awb hook too)
   set-context <workflowId> "<text>"   Set (or clear with "") a workflow's conversation context
   add-step <workflowId> <description...>
                                          Append a step to a workflow
   templates                             List available workflow templates
-  create-from-template <templateId> <workflowName> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot>] [--sandbox <host|docker>] [--image <name>] [--force]
+  create-from-template <templateId> <workflowName> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot|codex>] [--sandbox <host|docker>] [--image <name>] [--force]
                                          Create a workflow seeded with a template's steps
   list                                  List workflows with progress
   show <workflowId>                     Show a workflow's steps (and their ids)
@@ -217,7 +217,7 @@ async function main(): Promise<void> {
 		const force = rest.includes("--force");
 		if (!name) {
 			console.error(
-				"Usage: target create <name> [--workdir <dir>] [--permission-mode <mode>] [--runner <claude|free-code|cursor|copilot>]\n" +
+				"Usage: target create <name> [--workdir <dir>] [--permission-mode <mode>] [--runner <claude|free-code|cursor|copilot|codex>]\n" +
 					"                        [--model <id>] [--sandbox <host|docker>] [--image <name>] [--yes-bypass-risk] [--force]\n" +
 					"  --model must be enabled for the runner in Settings > Agent models (omit for the CLI default)\n" +
 					"  modes: acceptEdits, auto, manual, dontAsk, plan, bypassPermissions (needs --yes-bypass-risk)\n" +
@@ -306,7 +306,7 @@ async function main(): Promise<void> {
 		if (!templateId || !name) {
 			console.error(
 				"Usage: target create-from-template <templateId> <workflowName> [--workdir <dir>] [--permission-mode <mode>]\n" +
-					"                                     [--runner <claude|free-code|cursor|copilot>] [--model <id>] [--sandbox <host|docker>] [--image <name>] [--force]",
+					"                                     [--runner <claude|free-code|cursor|copilot|codex>] [--model <id>] [--sandbox <host|docker>] [--image <name>] [--force]",
 			);
 			process.exitCode = 1;
 			return;

@@ -1,0 +1,22 @@
+{
+  "usage": {
+    "input_tokens": 43688,
+    "cached_input_tokens": 38016,
+    "output_tokens": 47,
+    "reasoning_output_tokens": 0,
+    "model": "gpt-6.3-astra",
+    "context_estimated": true,
+    "context_tokens": 14896,
+    "context_window": 258400
+  },
+  "standalone": {
+    "input_tokens": 14301,
+    "cached_input_tokens": 9344,
+    "output_tokens": 8,
+    "reasoning_output_tokens": 0,
+    "model": "gpt-6.3-astra",
+    "context_estimated": true,
+    "context_tokens": 14309,
+    "context_window": 258400
+  }
+}

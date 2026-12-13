@@ -217,7 +217,7 @@ test("POST /api/workflows rejects an unknown runner and creates nothing", async 
 	const res = await fetch(`${baseUrl}/api/workflows`, {
 		method: "POST",
 		headers: adminHeaders(),
-		body: JSON.stringify({ name: "bad runner workflow", runner: "codex" }),
+		body: JSON.stringify({ name: "bad runner workflow", runner: "unknown-qa" }),
 	});
 	assert.equal(res.status, 400);
 	const body = (await res.json()) as { error: string };

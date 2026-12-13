@@ -16,12 +16,13 @@
  *   conversation for all its steps, so that boundary is the point at which the
  *   agent stops remembering the steps before it, and the hub has to know.
  *
- * Four harnesses, four layouts. Callers pass the workflow's harness
+ * Five harnesses, five layouts. Callers pass the workflow's harness
  * (`hookRuntime(...).harness`) to `readTokenUsage`, which then dispatches on it.
  * Shape-sniffing the session id is only the fallback for an unknown harness,
  * and it is unsafe on its own: Claude, Cursor and Copilot session ids are all
  * bare uuids, so nothing in the id says which tree to look in.
  *
+ * - **Codex** — dated rollout JSONL under CODEX_HOME/sessions. The last token_count is cumulative.
  * - **Claude Code** — `~/.claude/projects/<slug>/<sessionId>.jsonl`, where the
  *   slug is the absolute workdir with every character that isn't
  *   a-z/A-Z/0-9/- replaced by '-' (verified against real sessions:
@@ -76,6 +77,7 @@ export function transcriptPath(workdir: string, sessionId: string): string {
 export function sessionTranscriptFile(workdir: string | null, sessionId: string, harness: string | null): string | null {
 	// A free-code session IS its transcript's absolute path.
 	if (sessionId.endsWith(".jsonl") && path.isAbsolute(sessionId)) return sessionId;
+	if (harness === "codex") return codexFile(sessionId);
 	if (harness === "copilot") return copilotEventsPath(sessionId);
 	if (harness === "cursor") return cursorTranscriptPath(sessionId);
 	return workdir ? transcriptPath(workdir, sessionId) : null;
@@ -142,7 +144,7 @@ export interface CompactionBoundary {
 	/** ISO timestamp the harness stamped on the boundary record. */
 	at: string;
 	/** Which harness's record this came from — worth surfacing, they mean the same thing but look nothing alike. */
-	format: "claude" | "free-code" | "copilot";
+	format: "claude" | "free-code" | "copilot" | "codex";
 	/**
 	 * claude's `compactMetadata.trigger` ("manual" | "auto"); Copilot's
 	 * `session.compaction_complete.data.trigger` ("manual" | "threshold", the same
@@ -155,6 +157,7 @@ export interface CompactionBoundary {
 }
 
 export interface TokenUsage {
+	reasoningTokens?: number;
 	/**
 	 * Context occupancy at the main thread's last turn — input + cache creation +
 	 * cache read of the latest assistant message. This is what the `/context`
@@ -163,7 +166,7 @@ export interface TokenUsage {
 	contextTokens: number;
 	/**
 	 * True when `contextTokens` is an estimate rather than a reading the harness
-	 * wrote down. Only Cursor sets it: its headless runs report usage summed over
+	 * wrote down. Cursor and Codex set it: its headless runs report usage summed over
 	 * every API round, never the occupancy of the last one (see
 	 * `estimateCursorOccupancy`). The UI says so instead of presenting the number
 	 * as exact, because it can and does differ from Cursor's own `/context` bar.
@@ -1095,6 +1098,8 @@ export function canReadTokenUsage(workdir: string | null, sessionId: string, har
 	switch (harness) {
 		case "free-code":
 			return true;
+		case "codex":
+			return true;
 		case "copilot":
 			// Looked up by session id under the Copilot state dir; no workdir slug.
 			return true;
@@ -1439,6 +1444,8 @@ export function readTokenUsage(workdir: string, sessionId: string, harness?: str
 	switch (harness) {
 		case "free-code":
 			return readFreeCodeUsage(sessionId);
+		case "codex":
+			return readCodexUsage(sessionId);
 		case "copilot":
 			return readCopilotUsage(sessionId);
 		case "claude":
@@ -1511,6 +1518,7 @@ export function contextPercent(usage: TokenUsage): number {
  */
 export function usageSnapshot(usage: TokenUsage, agent?: string | null): {
 	agent?: string;
+	reasoning_tokens?: number;
 	input_tokens: number;
 	output_tokens: number;
 	input_tokens_uncached: number;
@@ -1531,6 +1539,7 @@ export function usageSnapshot(usage: TokenUsage, agent?: string | null): {
 		// The headline the dashboard tiles show — the same total the client's
 		// "in 16.0M" is.
 		input_tokens: usage.totalInputTokens,
+		...(usage.reasoningTokens !== undefined ? { reasoning_tokens: usage.reasoningTokens } : {}),
 		output_tokens: usage.outputTokens,
 		// …and its parts, so the headline can be checked against them.
 		input_tokens_uncached: usage.inputTokens,
@@ -1556,4 +1565,76 @@ export function usageSnapshot(usage: TokenUsage, agent?: string | null): {
 		// here. When null the server prices the session by (agent, model).
 		cost_usd: usage.costUsd,
 	};
+}
+
+export function codexRoot() {
+	return path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "sessions");
+}
+
+// /session-info polls frequently. Cache parsed counters, never transcript text.
+const codexReadings = new Map<string, { file: string; mtime: number; size: number; raw: RawUsage; reasoning: number }>();
+
+export function codexFile(id: string): string | null {
+	if (!/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) return null;
+	try {
+		const cached = codexReadings.get(id);
+		if (cached && cached.file.startsWith(codexRoot() + path.sep) && fs.existsSync(cached.file)) return cached.file;
+		for (const file of fs.globSync("*/*/*/rollout-*-" + id + ".jsonl", { cwd: codexRoot() }))
+			return path.join(codexRoot(), file);
+	} catch { /* session not persisted */ }
+	return null;
+}
+
+function codexUsage(raw: RawUsage, reasoning: number): TokenUsage {
+	const usage = tokenUsageFromRaw(raw, [], null);
+	usage.reasoningTokens = reasoning;
+	usage.contextEstimated = true;
+	usage.costUsd = null;
+	return usage;
+}
+
+function readCodexUsage(id: string): TokenUsage {
+	const file = codexFile(id);
+	if (!file) return emptyTokenUsage();
+	const raw = emptyRawUsage();
+	raw.windowHarness = "codex";
+	let content: string;
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(file);
+		const cached = codexReadings.get(id);
+		if (cached?.file === file && cached.size === stat.size && cached.mtime === stat.mtimeMs)
+			return codexUsage(cached.raw, cached.reasoning);
+		content = fs.readFileSync(file, "utf8");
+	} catch { return emptyTokenUsage(); }
+	let reasoning = 0;
+	for (const line of content.split("\n")) {
+		if (!line) continue;
+		let event;
+		try { event = JSON.parse(line); } catch { continue; }
+		const p = event?.payload;
+		if (event?.type === "turn_context" && typeof p?.model === "string") raw.lastModel = p.model;
+		if (event?.type === "compacted") {
+			raw.compactions++;
+			raw.lastCompaction = { format: "codex", at: event.timestamp, trigger: null, preTokens: null, postTokens: null };
+		}
+		if (event?.type !== "event_msg") continue;
+		if (p?.type === "task_complete") raw.turns++;
+		if (p?.type !== "token_count" || !p.info?.total_token_usage) continue;
+		// Codex repeats cumulative totals. Cached input and reasoning are subsets.
+		const total = p.info.total_token_usage;
+		raw.cacheRead = numberOr0(total.cached_input_tokens);
+		raw.cacheCreation = numberOr0(total.cache_write_input_tokens);
+		raw.input = Math.max(0, numberOr0(total.input_tokens) - raw.cacheRead - raw.cacheCreation);
+		raw.output = numberOr0(total.output_tokens);
+		reasoning = numberOr0(total.reasoning_output_tokens);
+		raw.lastContext = numberOr0(p.info.last_token_usage?.total_tokens);
+		raw.statedContextWindow = numberOr0(p.info.model_context_window) || null;
+	}
+	if (codexReadings.size >= 128) {
+		const oldest = codexReadings.keys().next().value;
+		if (oldest !== undefined) codexReadings.delete(oldest);
+	}
+	codexReadings.set(id, { file, size: stat.size, mtime: stat.mtimeMs, raw, reasoning });
+	return codexUsage(raw, reasoning);
 }

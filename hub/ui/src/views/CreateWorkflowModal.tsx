@@ -141,6 +141,9 @@ const RUNNER_OPTIONS: { value: Runner; label: string; description: string }[] = 
 		description: "Steps run on the Cursor Agent CLI (`agent`); sessions resume by chat id with --workspace.",
 	},
 	{
+		value: "codex", label: "OpenAI Codex", description: "Run steps with codex exec and resume by thread ID.",
+	},
+	{
 		value: "copilot",
 		label: "GitHub Copilot",
 		description: "Steps run on the GitHub Copilot CLI (`copilot`); sessions are chained by session id with --resume.",
@@ -158,6 +161,7 @@ const DEFAULT_IMAGES: Record<Runner, string> = {
 	"free-code": "target-agent-freecode:latest",
 	cursor: "target-agent-cursor:latest",
 	copilot: "target-agent-copilot:latest",
+	codex: "target-agent-codex:latest",
 };
 
 /** The Dockerfile in this repo each default image is built from (hub/awb.ts `BUILDABLE_SANDBOX_IMAGES`). */
@@ -166,6 +170,7 @@ const DOCKERFILES: Record<Runner, string> = {
 	"free-code": "Dockerfile.free-code",
 	cursor: "Dockerfile.cursor",
 	copilot: "Dockerfile.copilot",
+	codex: "Dockerfile.codex",
 };
 
 /** The CLI binary each runner execs inside the image (hub/awb.ts `RUNNER_BINARIES`). */
@@ -174,6 +179,7 @@ const BINARIES: Record<Runner, string> = {
 	"free-code": "free-code",
 	cursor: "agent",
 	copilot: "copilot",
+	codex: "codex",
 };
 
 /**
@@ -562,7 +568,7 @@ export function CreateWorkflowModal({
 	const runnerError = probeFailed
 		? "Couldn't reach the hub to verify installed agent CLIs. Please retry."
 		: noInstalled
-			? "No agent CLI is installed on this machine. Install `claude`, `free-code`, `agent` (Cursor), or `copilot` to create a workflow."
+			? "No agent CLI is installed on this machine. Install `claude`, `free-code`, `agent` (Cursor), `codex`, or `copilot` to create a workflow."
 			: undefined;
 	const runnerHint = loadingRunners
 		? "Checking which agent CLIs are installed on this machine…"

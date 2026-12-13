@@ -1260,7 +1260,7 @@ test("API: a pending step becomes standalone and back, which clears its settings
 test("API: a setting that does not exist, or that could not run, is a 400 that says which", async () => {
 	const run = threeSteps({ standaloneModel: "opus" });
 	// A value the field cannot have.
-	await refused(run, { standaloneRunner: "gpt" }, /^invalid standaloneRunner \(allowed: claude, free-code, cursor, copilot\)$/);
+	await refused(run, { standaloneRunner: "gpt" }, /^invalid standaloneRunner \(allowed: claude, free-code, cursor, copilot, codex\)$/);
 	await refused(run, { standalonePermissionMode: "yolo" }, /^invalid standalonePermissionMode \(allowed: readOnly, acceptEdits, .*bypassPermissions\)$/);
 	await refused(run, { standaloneSandbox: "vm" }, /^invalid standaloneSandbox \(allowed: host, docker\)$/);
 	await refused(run, { standaloneModel: "two words" }, /^invalid standaloneModel id$/);

@@ -1,0 +1,8 @@
+FROM target-agent:latest
+USER root
+ARG AGENT_UID=1000
+ARG AGENT_GID=1000
+ARG CODEX_VERSION=0.177.3
+RUN npm install -g --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" && codex --version
+USER ${AGENT_UID}:${AGENT_GID}
+CMD ["codex", "--help"]

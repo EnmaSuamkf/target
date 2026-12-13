@@ -4095,7 +4095,7 @@ function reportUsageSnapshot(workflow: Workflow, step: Step): void {
 					u.turns,
 					// The transcript's place depends on the agent, and a standalone step's
 					// need not be its workflow's.
-					standalone ? sessionTranscriptFile(workdir, sessionId, runtime.harness) : undefined,
+					standalone || runtime.harness === "codex" ? sessionTranscriptFile(workdir, sessionId, runtime.harness) : undefined,
 				),
 				...marks,
 			};

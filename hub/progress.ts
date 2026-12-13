@@ -37,7 +37,7 @@ import { awbDir } from "./awb.ts";
 import type { HubConfig } from "./config.ts";
 import type { Step, Workflow } from "./db.ts";
 import { stepSession, stepTarget } from "./standalone.ts";
-import { claudeProjectDir, copilotEventsPath } from "./transcript.ts";
+import { codexFile, claudeProjectDir, copilotEventsPath } from "./transcript.ts";
 
 /** Which artifact a progress signal came from — persisted and shown, so a timeout can be diagnosed after the fact. */
 export type ProgressKind = "transcript" | "session-file" | "run-log";
@@ -251,7 +251,11 @@ export function probeStepProgress(
 	const looksCursor = runtime.harness === "cursor";
 	const looksCopilot = runtime.harness === "copilot";
 
-	if (looksCopilot) {
+	if (runtime.harness === "codex") {
+		const file = sessionId && codexFile(sessionId);
+		const best = file && freshest([file]);
+		if (best) return signal(best, "session-file");
+	} else if (looksCopilot) {
 		// No session id yet (first step) or no file: fall through to the run log below.
 		const best = freshest(copilotSessionFiles(sessionId));
 		if (best) return signal(best, "session-file");
