@@ -219,6 +219,29 @@ IDs. Reads (`GET /api/pipelines`, `GET /api/pipelines/:id`) are never blocked.
 Server copies (`origin: server`) refuse edit and delete with `409 server_managed`
 and allow approval. Sync removes them, not the operator.
 
+### Memory
+
+The operator's workflow memory (`targetDir()/memory/<name>.md`, see
+`docs/memory.md`) follows the pipeline precedent: one ID, `client.memory.edit`,
+for every write. Reads take any authenticated caller (a session or the admin
+token) and are never blocked. The memory is local to each hub: it is not part of
+the synced catalog, so there is no `client.memory.sync`.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `GET` | `/api/memory` | any authenticated caller |
+| `GET` | `/api/memory/:name` (`?section=<heading>`) | any authenticated caller |
+| `GET` | `/api/memory/:name/history` | any authenticated caller |
+| `GET` | `/api/memory/:name/history/:id` | any authenticated caller |
+| `PATCH` | `/api/memory/:name` (section operations) | `client.memory.edit` |
+| `PUT` | `/api/memory/:name` (whole file, from the UI) | `client.memory.edit` |
+| `POST` | `/api/memory/:name/history/:id/restore` | `client.memory.edit` |
+
+`source` and `operatorApproved` on a PATCH are not a permission: the admin
+token can send anything. They record who wrote what in the history and make
+the rule explicit (a `build-workflow` or `create-workflow` write without
+`operatorApproved: true` is a 400).
+
 ## UI
 
 The UI polls `GET /api/permissions` on the existing 2s tick. Controls are

@@ -846,3 +846,66 @@ test("hub-written notes are reported as step.note.added: the fail request and th
 	assert.ok(contents.some((c) => c.startsWith("Recovery relaunched the workflow")), "the relaunch note is reported");
 	assert.ok(noteEvents.every((e) => e.step_id === step.id && e.source === "agent"));
 });
+
+test("Target memory: the prompt opens with request 0 and the memory rule; /api/workflows/:id/recovery/memory answers only that recovery's live token, read-only", async () => {
+	const { ensureMemory } = await import("./memory.ts");
+	const { recoveryMemoryUrl, RECOVERY_MEMORY_RULE } = await import("./recovery-prompt.ts");
+	ensureMemory();
+	const { workflow, step } = judgedWorkflow();
+	const other = judgedWorkflow();
+	await runToRejection(workflow.id, step.id);
+	await runToRejection(other.workflow.id, other.step.id);
+	const prompt = dispatchesTo(`${workflow.agentName}-recovery`)[0]!.body.input!;
+	const token = tokenFromPrompt(prompt);
+	const otherToken = tokenFromPrompt(dispatchesTo(`${other.workflow.agentName}-recovery`)[0]!.body.input!);
+
+	// --- the prompt: request 0, before every other request, and the rule ---
+	assert.equal(recoveryMemoryUrl(hub, workflow.id), `${hub}/api/workflows/${workflow.id}/recovery/memory`);
+	assert.ok(prompt.includes("0. Read the operator's workflow memory"));
+	assert.ok(prompt.includes(`curl -s -H 'Authorization: Bearer ${token}' ${hub}/api/workflows/${workflow.id}/recovery/memory`));
+	assert.ok(prompt.indexOf("0. Read the operator's workflow memory") < prompt.indexOf("1. Read the workflow"), "request 0 comes first");
+	assert.equal(
+		RECOVERY_MEMORY_RULE,
+		"Follow its hard rules and lessons when you change the plan (for example: never replace a pipeline step by `run-command`).",
+	);
+	assert.ok(prompt.includes(RECOVERY_MEMORY_RULE));
+	assert.ok(!prompt.includes(cfg.adminToken), "never the admin token");
+
+	// --- the route: only this workflow's running recovery ---
+	const route = `/api/workflows/${workflow.id}/recovery/memory`;
+	assert.equal((await api("GET", route, undefined, {})).status, 401, "no token");
+	assert.equal((await api("GET", route, undefined, admin())).status, 403, "the admin token is refused");
+	assert.equal((await api("GET", route, undefined, bearer("f".repeat(64)))).status, 403, "a random token");
+	assert.equal((await api("GET", route, undefined, bearer(otherToken))).status, 403, "another workflow's recovery token");
+	const own = await api("GET", route, undefined, bearer(token));
+	assert.equal(own.status, 200, JSON.stringify(own.json));
+	const viaAdmin = await api("GET", "/api/memory/workflows");
+	assert.equal(viaAdmin.status, 200);
+	assert.deepEqual(own.json, viaAdmin.json, "the same body as GET /api/memory/workflows");
+	assert.match(String(own.json.content), /## Hard rules/);
+	assert.match(String(own.json.version), /^[0-9a-f]{16}$/);
+	const section = await api("GET", `${route}?section=Hard%20rules`, undefined, bearer(token));
+	assert.equal(section.status, 200);
+	assert.equal((section.json.sections as unknown[]).length, 1);
+
+	// --- read-only: no write through it, and the token opens no other memory route ---
+	const before = viaAdmin.json.version;
+	for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
+		const res = await api(method, route, { baseVersion: before, content: "x", reason: "r" }, bearer(token));
+		assert.ok([401, 403, 404].includes(res.status), `${method} on the recovery memory route is refused (${res.status})`);
+	}
+	assert.equal((await api("GET", "/api/memory/workflows", undefined, bearer(token))).status, 401, "the recovery token opens nothing else");
+	const write = await api(
+		"PATCH",
+		"/api/memory/workflows",
+		{ baseVersion: before, reason: "r", source: "ui", ops: [{ action: "append", section: "Lessons", text: "- x" }] },
+		bearer(token),
+	);
+	assert.equal(write.status, 401);
+	assert.equal((await api("GET", "/api/memory/workflows")).json.version, before, "nothing was written");
+
+	// --- the token expires with the recovery ---
+	assert.equal((await api("POST", `/api/workflows/${workflow.id}/recovery/abort`)).status, 200);
+	assert.equal((await api("GET", route, undefined, bearer(token))).status, 403, "an ended recovery's token");
+	assert.equal((await api("POST", `/api/workflows/${other.workflow.id}/recovery/abort`)).status, 200);
+});

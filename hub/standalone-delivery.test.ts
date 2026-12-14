@@ -53,7 +53,7 @@ fs.writeFileSync(
 const { getContextStep, getStep, getWorkflow, listUndeliveredReports, open } = await import("./db.ts");
 const { loadConfig } = await import("./config.ts");
 const { insertPipeline } = await import("./pipeline-store.ts");
-const { composeStepInput } = await import("./runner.ts");
+const { composeStepInput, memoryPointerLine } = await import("./runner.ts");
 const { createServer } = await import("./server.ts");
 const { abortStep, addStep, continueStep, createWorkflow, editStep, forceStepStatus, onStepResult, restartWorkflow, runStep, startWorkflow } =
 	await import("./workflow.ts");
@@ -175,10 +175,20 @@ function block(step: Step, output: string, { position = 2, ranBy = "claude (mode
 	].join("\n");
 }
 
-/** Asserts this prompt is the step's own, with these reports in front of it, byte for byte. */
+/**
+ * Asserts this prompt is the step's own, with these reports in front of it, byte
+ * for byte. The first turn of a workflow with no background also opens with the
+ * memory pointer (docs/memory.md), before the reports.
+ */
 function assertPrompt(step: Step, lead: string, reports: string[]): void {
 	const plain = composeStepInput(getStep(step.id)!, getWorkflow(step.workflowId)!, { mode: "exec" });
-	assert.equal(lastPrompt(step), `${lead}\n\n${reports.join("\n\n")}\n\n${plain}`);
+	assert.equal(withoutPointer(lastPrompt(step)), `${lead}\n\n${reports.join("\n\n")}\n\n${plain}`);
+}
+
+/** A prompt without the memory pointer that opens the first turn of a workflow with no background. */
+function withoutPointer(prompt: string): string {
+	const pointer = `${memoryPointerLine(`http://${cfg.host}:${cfg.port}`)}\n\n---\n\n`;
+	return prompt.startsWith(pointer) ? prompt.slice(pointer.length) : prompt;
 }
 
 /** `outputDelivered` as the hub's API gives it. */
@@ -494,7 +504,7 @@ test("the branch agent of a command step carries it, so the step after it does n
 		await finish(step, "the output", "own-session");
 		await until(() => prompts(commandStep).length > 0 && owedIds(workflow).length === 0, "the branch agent");
 
-		const prompt = lastPrompt(commandStep);
+		const prompt = withoutPointer(lastPrompt(commandStep));
 		const output = block(step, "the output", { position: 1 });
 		assert.ok(prompt.startsWith(`${STEPS_LEAD}\n\n${output}\n\n${getStep(commandStep.id)?.pendingReport}\n\n`), prompt);
 		assert.match(prompt, /Read what happened\./);

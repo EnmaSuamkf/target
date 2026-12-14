@@ -15,11 +15,24 @@ description: >-
   the end of the program, and a final per-workflow delivery summary. Use when the
   user asks to build a workflow/program/epic across several repos or modules,
   "una épica con un workflow por módulo", or invokes build-workflow.
-TARGET_SKILL_VERSION: "13"
+TARGET_SKILL_VERSION: "14"
 managedBy: target
 ---
 
 # build-workflow
+
+## Hard rules (read these first; they win over anything below)
+
+1. **Read the operator's memory first.** Before your first question, call the Target MCP tool `read_memory` (without the MCP: `GET <hub>/api/memory/workflows` with the hub's admin token). It holds the operator's standing rules for Target workflows: agent settings, which template or pipeline fills each role, what to do when one is missing, lessons and per-project notes. What it says is the operator's decision and **overrides this skill's defaults**, except the safety rules (secrets, production and customer data, merge gates). Check every template and pipeline it names with `list_templates` / `list_pipelines`; when one no longer exists, tell the operator and propose fixing the memory (rule 4).
+2. **`run-command` is forbidden** in every step, unless the operator explicitly approves it for that one step and the reason is written in the step. When no template or pipeline fits a role, draft one with `create_pipeline` (English YAML), tell the operator it stays untrusted until they approve it in Catalog → Pipelines, and ask. Never put inline bash or any other shell command in a step's text, inputs or tasks.
+3. **The templates/pipelines mapping is a question to the operator**, not an announcement: show which template or pipeline you would use for each role (the memory's choice first, then what you found) and ask them to confirm or change it (§2 point 8).
+4. **Propose memory entries, never write them on your own.** When the operator corrects you or decides something reusable (an agent setting, the pipeline for a role, a lesson, a project rule), propose **one** entry: section + the exact line + why. The line uses the memory's format, in English: `- <rule> (YYYY-MM-DD; why: <reason>)`. Before proposing it:
+   - read the memory again (`read_memory`) and look for lines on the same subject that say something different;
+   - if there is one, show both, "Already written (<section>, <date>): … / New: …", and offer: 1) replace the old line, 2) keep both, each with its scope, 3) save nothing.
+
+   Write only after the operator's yes, with `update_memory` (`baseVersion` = the version you just read, `source: "build-workflow"`, `operatorApproved: true`, a short `reason`). One question at a time. On a 409, read the memory again and check the line once more.
+5. **Never write IDs, secrets or personal data into the memory**: no workflow, ClickUp or step IDs, no tokens or passwords, no names of people. Write names of things and rules.
+6. **The creation summary lists the memory changes of this session** (section and line, or "none"); so does the final delivery (§10).
 
 You plan a **program**: one change that spans several modules (repos). You create:
 
@@ -45,7 +58,7 @@ The skill is generic. It has no built-in modules, branches, or ports: you always
 
 **Interview**: ask **one question at a time** (`AskUserQuestion` in Claude Code, `AskQuestion` in Cursor; otherwise in chat). Put the recommended option first. Don't re-ask anything the request already answers. Create **nothing** until the interview is done.
 
-**No hand-run commands in Target steps**: every command (checkout, install, lint, test, build, serve, stop, PR, merge, HTTP checks, packaging) runs through a **Target template or pipeline**. Agents only edit code, read reports, write the QA report, drive the browser with free-browser for QA, and update ClickUp/Target through their MCPs. The ClickUp MCP is only for ClickUp. One exception: the **QA agent step** (§5 step 9) may run this module's own QA case scripts under `QA/` (e.g. `node QA/<slug>/api-cases.mjs`, with `QA_BASE_URL`) and single jest files (`npx jest <path>`) against the servers already running. It still never starts, stops or restarts services, installs, builds or commits. A second exception: the **PR review fix step** (R2, §5.4) commits and pushes its own fixes to the feature branch and replies to the review comments with `gh`.
+**No hand-run commands in Target steps**: every command (checkout, install, lint, test, build, serve, stop, PR, merge, HTTP checks, packaging) runs through a **Target template or pipeline**. `run-command` (a pipeline that runs whatever text it is given) does not count as one: it needs the operator's yes for that step (hard rule 2). Agents only edit code, read reports, write the QA report, drive the browser with free-browser for QA, and update ClickUp/Target through their MCPs. The ClickUp MCP is only for ClickUp. One exception: the **QA agent step** (§5 step 9) may run this module's own QA case scripts under `QA/` (e.g. `node QA/<slug>/api-cases.mjs`, with `QA_BASE_URL`) and single jest files (`npx jest <path>`) against the servers already running. It still never starts, stops or restarts services, installs, builds or commits. A second exception: the **PR review fix step** (R2, §5.4) commits and pushes its own fixes to the feature branch and replies to the review comments with `gh`.
 
 **Data safety**: never use real store/customer data. Never change or delete data that already existed (products, customers, orders, settings). Never send real email. If QA has to change a setting, record it, then restore it, and log it in the report. If a case needs data that doesn't exist, QA creates **disposable QA data**: every record's name/slug starts with `QA-`, it is created through the local API or seeds of the local environment, and it is deleted at the end of QA. All of it is logged in the report.
 
@@ -55,7 +68,7 @@ The skill is generic. It has no built-in modules, branches, or ports: you always
    - `hub_health` must pass. If it doesn't, tell the operator to run `npm start` in the Target repo, and stop.
    - Only offer runners with `installed: true`, sandboxes with `available: true`, and models from that runner's `models[]` (or CLI default).
    - Context and steps must be self-contained. Forbidden: "as discussed", "see above", "the user said".
-2. Run these in parallel: `list_runners`, `list_templates`, `list_pipelines`, `list_workflows` (to avoid duplicate names).
+2. Run these in parallel: `read_memory` (hard rule 1), `list_runners`, `list_templates`, `list_pipelines`, `list_workflows` (to avoid duplicate names). Check every template and pipeline the memory names against the lists.
 3. Confirm that the ClickUp MCP responds (`clickup_get_workspace_hierarchy`).
 
 ## 2. Interview (one question at a time)
@@ -86,7 +99,7 @@ Ask in roughly this order and skip what is already known:
    - `El último workflow mergea todo (Recomendado)`: the operator approves **only the last workflow's PR**. That workflow then has a **release step** (§5.1) between its PR and its Merge: it releases the PR step of every earlier workflow with `continue_step`, in execution order, waits until that workflow's Merge step is done, and only then goes on to the next one; its own Merge runs last.
    - `Cada PR a mano`: every PR step keeps its manual review and the operator approves them one by one in execution order (no release step).
 5. **Feature branch name** per module (or a pattern such as `feat/<slug>`), and which pipeline creates it (see §4).
-6. The `create-workflow` questions: agent → model → sandbox → subagent yes/no → permission mode → **Failure recovery** (which steps get "Recover on failure", their Max recoveries, and the Recovery model; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module.
+6. The `create-workflow` questions: agent → model → sandbox → subagent yes/no → permission mode → **Failure recovery** (recommend what the memory's "Agent settings" section says, first) (which steps get "Recover on failure", their Max recoveries, and the Recovery model; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module.
 6b. **Standalone steps** (optional, default none). Ask only when the operator mentions them, or when you have a concrete reason to propose one, such as an independent review of a module's change by another model. Say in one line what it would add and where it goes (§5.3). If they accept, ask for its agent, model, permissions and sandbox as `create-workflow` does: live options only, "inherited from the workflow" first. The PR review (6c) is asked separately.
 6c. **PR review** (§5.4). Explain it in Spanish in two lines: the PR opens right after the tests, **before QA**; a standalone step reviews it with `/code-review medium --comment` (it leaves the findings as comments on the PR and never fixes anything), the workflow's agent fixes what it found, commits and pushes the fixes and answers each comment, lint/install/test/build run again, and then QA tests the reviewed code. After QA a PR update pushes the QA report (and whatever QA fixed) and holds the merge gate. What QA fixes is not code-reviewed (QA re-tests it and CI checks it), and CI runs on the PR more than once. Then ask, **one question at a time**:
    1. `Sí (Recomendado)` / `No`. With `No`, the shape stays as in §5 and the questions below are skipped.
@@ -95,7 +108,7 @@ Ask in roughly this order and skip what is already known:
    4. **Effort**: `low` / `medium` / `high` / `xhigh` / `max`, recommended `xhigh`. How it is applied: if `add_step` offers an effort field for standalone steps, send it there. If the runner's model ids carry the effort (Cursor: `…-xhigh`), choose that model id. Otherwise (the `claude` runner today: the hub passes `--model` but no `--effort`), tell the operator the step will run at the CLI's default effort, and record the chosen effort in the creation summary as "not applied".
    The `/code-review` level is fixed at `medium`; permissions and sandbox of the review step are the workflow's (it needs `gh` to read the PR and post comments).
 7. **ClickUp**: target list (space/folder/list). Then read the real statuses (`clickup_execute_operator` → `list_status: list`, or `clickup_get_list`) and ask the operator which **exact** status names mean "en curso" and "completada". Never guess a status name.
-8. **Templates/pipelines mapping**: show what you found and confirm which one fills each role (§4). If a role has none, offer to draft it with `create_pipeline` (English YAML). Warn the operator that it stays untrusted until they approve it in the hub UI (Catalog → Pipelines).
+8. **Templates/pipelines mapping** (a question, hard rule 3): for each role of §4, propose the template or pipeline (the memory's "Roles → templates and pipelines" section first, then what you found) and ask the operator to confirm or change it. If a role has none, do what the memory's "When a pipeline or template is missing" section says; otherwise offer to draft it with `create_pipeline` (English YAML) and warn the operator that it stays untrusted until they approve it in the hub UI (Catalog → Pipelines). Never fill a role with `run-command` (hard rule 2).
 9. **Slack message at the end of the program**: `No (Recomendado)` / `Sí`. If yes, ask one at a time:
    - **Where**: a channel (name or ID), and whether it is a **new message in the channel** or a **reply in a thread** (the operator pastes the message link; take the channel ID and the thread `ts` from it). For several related requests, offer one reply per thread. Resolve the channel with `slack_search_channels` and read its topic/description; if it says that kind of message belongs elsewhere, tell the operator before going on.
    - **Who to mention** (none, or people): resolve each one with `slack_search_users` and use `<@USER_ID>` in the text. Never guess an ID.
@@ -111,6 +124,8 @@ Ask in roughly this order and skip what is already known:
 - **Sync rule**: any later change to a workflow (steps, pipelines, retries) is also written to its task (update the description and/or add a comment in Spanish).
 
 ## 4. Roles → templates/pipelines
+
+The memory's "Roles → templates and pipelines" section wins over the typical sources below. No role is filled with `run-command` (hard rule 2).
 
 | Role | Typical source |
 |---|---|
@@ -364,6 +379,8 @@ It goes on the merge-gate step: the PR update with the PR review (§5.4), otherw
 - For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
 - Standalone steps, when chosen (§5.3): each one has self-contained text, acceptance criteria and no subagent, an agent step that uses its output comes right after it, and any `acceptBypassRisk` has the operator's explicit yes. The default shape is otherwise intact.
 - Optional steps of the last workflow, when chosen: the release step sits between the PR and the Merge and names every earlier workflow's ID, PR step ID and Merge step ID in execution order; the Slack step is the very last step and carries the channel ID, thread `ts` values, mentions and the exact approved text; with "after the deploy", the last Merge step has `manualReview: true`.
+- No step uses `run-command` unless the operator approved it for that step and the step says why (hard rule 2).
+- Every memory change of this session was approved by the operator, written with `update_memory`, and is listed in the creation summary (hard rules 4–6).
 - Don't start any workflow unless the operator asks. Starting the first one sets off the chain.
 
 ## 10. Final delivery (Spanish)
@@ -378,4 +395,4 @@ For each workflow, in execution order:
 - Revisión del PR, si hay: agente, modelo y esfuerzo del R1 (y si el esfuerzo no se pudo aplicar); que el PR se abre antes de la QA y la QA prueba el código ya revisado; que lo que arregle la QA no pasa por el code review
 - ID de la task de ClickUp (como enlace)
 
-Then: the epic ID, the execution order (sequential or parallel) **with its reason**, how the merge gate works (which PR or PRs the operator approves, and whether the last workflow's release step merges the earlier ones), the Slack message if any (channel, thread, mentions, when it is sent), and any pipelines waiting for approval in the hub UI.
+Then: the memory changes of this session (section and exact line, or "ninguno"; hard rule 6), the epic ID, the execution order (sequential or parallel) **with its reason**, how the merge gate works (which PR or PRs the operator approves, and whether the last workflow's release step merges the earlier ones), the Slack message if any (channel, thread, mentions, when it is sent), and any pipelines waiting for approval in the hub UI.

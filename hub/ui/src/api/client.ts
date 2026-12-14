@@ -70,6 +70,10 @@ import type {
 	ResourceSelection,
 	ResourceSet,
 	ResourceSetInput,
+	MemoryFile,
+	MemoryHistoryDetail,
+	MemoryHistoryEntry,
+	MemoryWriteResult,
 	PipelineDetail,
 	PipelineRun,
 	PipelineSummary,
@@ -1358,6 +1362,45 @@ export async function resetPassword(input: {
 	return await request<{ account: Account; recoveryToken: string }>("/api/auth/password/reset", {
 		method: "POST",
 		body: json(input),
+	});
+}
+
+// --- the Target memory (Catalog → Memory, docs/memory.md) ---
+//
+// Reads need any signed-in caller; writes need client.memory.edit. Every write
+// carries the version it was based on: a stale one is answered 409 with the
+// current `version`, a refused text 400 or 413 with the hub's `message`.
+
+const memoryPath = (name: string): string => `/api/memory/${encodeURIComponent(name)}`;
+
+export function getMemory(name = "workflows"): Promise<MemoryFile> {
+	return request<MemoryFile>(memoryPath(name), { admin: true });
+}
+
+/** Whole-file save (the hub records it with source `ui`). */
+export function saveMemory(name: string, input: { baseVersion: string; content: string; reason: string }): Promise<MemoryWriteResult> {
+	return request<MemoryWriteResult>(memoryPath(name), {
+		method: "PUT",
+		admin: true,
+		body: json({ baseVersion: input.baseVersion, content: input.content, reason: input.reason }),
+	});
+}
+
+/** Newest first. */
+export function listMemoryHistory(name = "workflows"): Promise<MemoryHistoryEntry[]> {
+	return request<MemoryHistoryEntry[]>(`${memoryPath(name)}/history`, { admin: true });
+}
+
+export function getMemoryHistoryEntry(name: string, id: string): Promise<MemoryHistoryDetail> {
+	return request<MemoryHistoryDetail>(`${memoryPath(name)}/history/${encodeURIComponent(id)}`, { admin: true });
+}
+
+/** Brings a history entry back; the restore is itself a write with its own entry. */
+export function restoreMemory(name: string, id: string, input: { baseVersion: string; reason: string }): Promise<MemoryWriteResult> {
+	return request<MemoryWriteResult>(`${memoryPath(name)}/history/${encodeURIComponent(id)}/restore`, {
+		method: "POST",
+		admin: true,
+		body: json({ baseVersion: input.baseVersion, reason: input.reason }),
 	});
 }
 

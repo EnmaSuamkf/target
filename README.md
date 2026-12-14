@@ -688,6 +688,23 @@ notification goes out when it relaunches or gives up. The agent talks to the hub
 through a token-scoped recovery API, valid only for that workflow while the
 recovery runs. Full description: [`docs/failure-recovery.md`](docs/failure-recovery.md).
 
+### The Target memory (Catalog → Memory)
+
+The operator's standing rules for Target workflows live in the hub, in
+`~/.target/memory/workflows.md`: which agent settings to use, which template or
+pipeline fills each role, what to do when one is missing, lessons and
+per-project notes, in six fixed sections. Install and hub boot create it from the
+repo's seed (`memory/workflows.md`) when it is missing and never overwrite it.
+Every agent reads it: the `build-workflow` and `create-workflow` skills call the
+MCP tool `read_memory` before their first question, agent and standalone steps
+get a one-line pointer to it in their prompt, and the Failure recovery agent
+reads it first through a route scoped to its token. Only those two skills write
+it (`update_memory`), after checking the new line against what is already
+written and only with the operator's yes; the operator reads, edits and restores
+it in **Catalog → Memory**. Every write is kept in its history (last 100), it is
+capped at 24 KiB, and the hub refuses a write based on a stale version or one
+that removes a fixed section. Full description: [`docs/memory.md`](docs/memory.md).
+
 ### Stuck steps
 
 A step whose dispatch never calls back (a hung exec or judge) stays

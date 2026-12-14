@@ -45,6 +45,15 @@ export function recoveryApiBase(baseUrl: string, workflowId: string): string {
 	return `${baseUrl}/api/recovery/${workflowId}`;
 }
 
+/** The operator's workflow memory, read-only, as this workflow's recovery reads it (request 0). Shared with the tests. */
+export function recoveryMemoryUrl(baseUrl: string, workflowId: string): string {
+	return `${baseUrl}/api/workflows/${workflowId}/recovery/memory`;
+}
+
+/** The rule that ties the plan's changes to the operator's memory. Shared with the tests. */
+export const RECOVERY_MEMORY_RULE =
+	"Follow its hard rules and lessons when you change the plan (for example: never replace a pipeline step by `run-command`).";
+
 export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 	const { step } = input;
 	const api = recoveryApiBase(input.baseUrl, input.workflowId);
@@ -89,6 +98,7 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 		"Change the workflow's PLAN so this step can succeed when it runs again, then relaunch the workflow. The step's own agent does the work when the step runs again — you only fix the plan.",
 		"",
 		"## Rules",
+		`- Read the operator's workflow memory first (request 0): the standing rules for Target workflows (hard rules, agent settings, which template or pipeline fills each role, lessons). ${RECOVERY_MEMORY_RULE}`,
 		"- NEVER create, edit or delete code or files in the working directory, and never run commands that change them. You change the plan only, through the recovery API below.",
 		"- Do not use the Target MCP or any other way to reach a Target hub: use only the requests below, with this token. The token works only for this workflow and only while this recovery runs; it expires when you relaunch, give up, or your turn ends.",
 		"- You may edit the failed step and any pending step (description, acceptanceCriteria, maxRetries, retryIntervalSeconds, useSubagent, manualReview, recoverOnFailure, maxRecoveries; for command steps also pipelineInputs, onSuccessTask, onFailureTask; for standalone steps also standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox), add steps, delete or move pending steps, and add notes. You cannot change done steps, other workflows, the conversation context, or a step's kind or pipeline.",
@@ -105,6 +115,9 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 		`Hub: ${input.baseUrl}`,
 		`Token: ${input.token}`,
 		"Every request below is complete: copy it, replace the <placeholders> and the example values. Bodies are JSON; for text containing single quotes use the heredoc form of request 2.",
+		"",
+		"0. Read the operator's workflow memory (read-only): the operator's standing rules for Target workflows. Read it before you change anything.",
+		`curl -s ${auth} ${recoveryMemoryUrl(input.baseUrl, input.workflowId)}`,
 		"",
 		"1. Read the workflow: every step with its status, result, error and notes, the failed step's judge reason and a transcript excerpt, and the conversation context.",
 		`curl -s ${auth} ${api}`,

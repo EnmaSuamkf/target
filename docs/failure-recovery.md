@@ -85,7 +85,10 @@ would without the toggle. With the toggle off, nothing changes.
    conversation.
 3. The recovery agent's prompt names the workflow, the failed step, the kind
    of failure and its reason, the hub's own base URL, a **recovery token**, and
-   copy-pasteable `curl` examples for every recovery route.
+   copy-pasteable `curl` examples for every recovery route. Its first request
+   (request 0) reads the operator's workflow memory, and its rules say to follow
+   that memory's hard rules and lessons (see
+   [The operator's memory](#the-operators-memory) below).
 4. While it runs, nothing else is dispatched on the workflow, and the operator
    cannot add, edit, move, delete or reopen its steps, nor start, restart or
    run it (`409 {"error":"recovering"}`). The operator **can** stop it:
@@ -129,13 +132,14 @@ The token is minted when the recovery starts, given to the agent in its
 prompt, and stored only as a hash. It is valid **only for that workflow and
 only while that recovery runs**: it expires the moment the recovery relaunches,
 gives up or is aborted. The admin token and login sessions are not accepted on
-these routes, and a recovery token is accepted nowhere else. No token is
-`401`; a wrong, expired, admin, or other-workflow token is `403`. The agent
-does **not** use the Target MCP (which holds the admin token and may point at
-another hub).
+these routes, and a recovery token is accepted nowhere else (except the
+read-only memory route below). No token is `401`; a wrong, expired, admin, or
+other-workflow token is `403`. The agent does **not** use the Target MCP
+(which holds the admin token and may point at another hub).
 
 | Request | Purpose |
 |---|---|
+| `GET /api/workflows/:wf/recovery/memory` | Request 0: the operator's workflow memory, read-only (the same body as `GET /api/memory/workflows`). |
 | `GET /api/recovery/:wf` | The workflow and its steps, plus the failed step's result, error, judge reason, notes and a transcript excerpt. |
 | `PATCH /api/recovery/:wf/steps/:stepId` | Edit the failed step or a pending step. Body: the fields above plus `reason`. |
 | `POST /api/recovery/:wf/steps` | Add a step (`afterStepId` to place it; omit to append). It runs without a subagent. |
@@ -153,6 +157,37 @@ curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H 'content-type: application
   http://127.0.0.1:8893/api/recovery/$WF/steps/$STEP \
   -d '{"reason":"make the criteria match the task","acceptanceCriteria":"out.txt contains exactly the word hello"}'
 ```
+
+## The operator's memory
+
+The operator keeps standing rules for Target workflows in the Target memory
+(`~/.target/memory/workflows.md`, see [memory.md](memory.md)): hard rules,
+agent settings, which template or pipeline fills each role, lessons and
+per-project notes. A recovery changes the plan, so it reads them first.
+
+- **Request 0** of the prompt, "Read the operator's workflow memory":
+
+  ```sh
+  curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8893/api/workflows/$WF/recovery/memory
+  ```
+
+  The route is read-only and answers `200` with
+  `{ name, version, bytes, content, sections, warning? }`, the same body as
+  `GET /api/memory/workflows` (`?section=<heading>` works too). It accepts
+  **only** the recovery token of that workflow while its recovery runs: no
+  token is `401`; any other token (a wrong or expired one, another workflow's,
+  the admin token) is `403`. The recovery cannot write the memory.
+- **The rule** in the prompt: "Follow its hard rules and lessons when you
+  change the plan (for example: never replace a pipeline step by
+  `run-command`)."
+
+The other agents learn about the memory from one line the hub adds to their
+prompt (never to the stored conversation context): after the background in the
+context step's prompt (before its "no tools" suffix), after the background when
+the context is prepended to a step (workflows without a context step, and the
+re-injection after a compaction), alone on the first turn of a workflow with no
+background at all, and at the end of every standalone step's prompt. It names the Target MCP tool `read_memory` and
+`GET <hub>/api/memory/workflows`.
 
 ## Notes, events and notifications
 

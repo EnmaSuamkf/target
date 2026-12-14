@@ -233,7 +233,7 @@ function buildAgentImages(): void {
 	}
 }
 
-function main(): void {
+async function main(): Promise<void> {
 	const awb = awbDir();
 	log("[1/7] node");
 	log(`node ${process.version} satisfies the >=24 requirement.`);
@@ -260,11 +260,26 @@ function main(): void {
 	log("[7/7] agent images (docker)");
 	buildAgentImages();
 
-	log("[post] agent skills + MCP config");
+	log("[post] agent skills + MCP config + workflow memory");
 	const syncCli = path.join(HUB_DIR, "cli.ts");
 	for (const sub of ["sync-skills", "sync-mcp"] as const) {
 		const status = run("node", [syncCli, sub], REPO_DIR);
 		if (status !== 0) log(`${sub} exited ${status} — continuing.`, "warning");
+	}
+	// The operator's workflow memory (docs/memory.md): ~/.target/memory/ and each
+	// file missing from it, copied from the repo seed (memory/). An existing file
+	// is never overwritten; the hub does the same at boot. Imported here, after the
+	// hub dependencies are in place, so the top of this script stays builtin-only.
+	try {
+		const { ensureMemory } = await import("../hub/memory.ts");
+		const { dir, created } = ensureMemory();
+		log(
+			created.length > 0
+				? `workflow memory: created ${created.map((name) => `${name}.md`).join(", ")} in ${dir}.`
+				: `workflow memory: ${dir} already has its files; left as they are.`,
+		);
+	} catch (err) {
+		log(`workflow memory setup failed: ${String(err)} — continuing (the hub creates it at boot).`, "warning");
 	}
 
 	console.log(`
@@ -279,7 +294,7 @@ prints the value; \`npm start\` points at that file. The UI is at http://127.0.0
 }
 
 try {
-	main();
+	await main();
 } catch (err) {
 	log(err instanceof InstallError ? err.message : String(err), "error");
 	process.exitCode = 1;

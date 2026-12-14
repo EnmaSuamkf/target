@@ -1487,3 +1487,48 @@ export interface PipelineRun {
 	finishedAt: string | null;
 	steps: PipelineRunJobStep[];
 }
+
+// --- the Target memory (Catalog → Memory, docs/memory.md) ---
+
+/** One `##` or `###` section of a memory file. A subsection's heading is `Projects / <project>`. */
+export interface MemorySection {
+	heading: string;
+	level: 2 | 3;
+	text: string;
+}
+
+/** GET /api/memory/:name — the whole file (or one section with `?section=`). */
+export interface MemoryFile {
+	name: string;
+	/** First 16 hex characters of the content's sha256; every write sends it back as `baseVersion`. */
+	version: string;
+	bytes: number;
+	content: string;
+	sections: MemorySection[];
+	/** Set above 20 KiB (the cap is 24 KiB). */
+	warning?: string;
+	section?: string;
+}
+
+/** The answer to a PUT or a restore: the new file, plus the history entry the write added. */
+export interface MemoryWriteResult extends MemoryFile {
+	historyId: string;
+}
+
+/**
+ * One history entry: the file as it was BEFORE the write made at `at` by
+ * `source` (`ui`, `build-workflow`, `create-workflow` or `restore`) for `reason`.
+ * `version` is the version of that saved text.
+ */
+export interface MemoryHistoryEntry {
+	id: string;
+	at: string;
+	source: string;
+	reason: string;
+	version: string;
+}
+
+export interface MemoryHistoryDetail extends MemoryHistoryEntry {
+	content: string;
+	bytes: number;
+}

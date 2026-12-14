@@ -15,6 +15,7 @@ const VIEW_LABELS: Record<View, string> = {
 	tcps: "TCP",
 	rci: "RCI",
 	pipelines: "Pipelines",
+	memory: "Memory",
 	settings: "Settings",
 };
 
@@ -69,6 +70,12 @@ const VIEW_ICONS: Record<View, React.ReactNode> = {
 		<>
 			<path d="M4 5.5h11a2 2 0 0 1 2 2V20a2 2 0 0 0-2-2H4z" />
 			<path d="M17 7.5h3V20h-5" />
+		</>
+	),
+	memory: (
+		<>
+			<path d="M6 3h9l3 3v15H6z" />
+			<path d="M9 9h6M9 13h6M9 17h4" />
 		</>
 	),
 	settings: (
@@ -261,7 +268,7 @@ export function Header({
 							>
 								{VIEW_ICONS[item]}
 							</svg>
-							{VIEW_LABELS[item]}
+							<span className={styles.navLabel}>{VIEW_LABELS[item]}</span>
 						</button>
 					))}
 				</nav>

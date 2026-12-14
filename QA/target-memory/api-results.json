@@ -1,0 +1,944 @@
+{
+  "generatedAt": "2026-12-13T23:20:15.373Z",
+  "hub": "http://127.0.0.1:8993",
+  "qaHome": "/tmp/target-qa-8993",
+  "targetDir": "/home/lenovo/Documentos/target",
+  "seedVersion": "cd753ad455edcb44",
+  "planned": 9,
+  "passed": 9,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Seed on a fresh hub",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 3,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/memory",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"files\":[{\"name\":\"workflows\",\"bytes\":1925,\"updatedAt\":\"2026-12-13T23:19:05.545Z\",\"version\":\"cd753ad455edcb44\"}]}"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "file head",
+          "value": "# Target workflow memory\n\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Target MCP tool `read_memory`, or `GET /api/memory/workflows`) before deciding "
+        }
+      ],
+      "details": {
+        "headings": [
+          "Hard rules",
+          "Agent settings",
+          "Roles → templates and pipelines",
+          "When a pipeline or template is missing",
+          "Lessons",
+          "Projects"
+        ],
+        "folderMode": "700",
+        "listed": {
+          "name": "workflows",
+          "bytes": 1925,
+          "updatedAt": "2026-12-13T23:19:05.545Z",
+          "version": "cd753ad455edcb44"
+        }
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Read: whole file, one section, names, auth",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 16,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows?section=Agent%20settings",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"## Agent settings\\n\\nWhich agent, model, sandbox, permission mode, subagent and Failure recovery settings to use, by kind of wo… (405 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/qa-missing",
+          "auth": "admin",
+          "status": 404,
+          "excerpt": "{\"error\":\"unknown_memory\",\"message\":\"There is no memory file named `qa-missing`.\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/..%2Fconfig",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_name\",\"message\":\"A memory name is 1 to 40 lowercase letters, digits or dashes (for example `workflows`).\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/Workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_name\",\"message\":\"A memory name is 1 to 40 lowercase letters, digits or dashes (for example `workflows`).\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_name\",\"message\":\"A memory name is 1 to 40 lowercase letters, digits or dashes (for example `workflows`).\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/..%2F..%2Ftarget%2Fconfig.json",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_name\",\"message\":\"A memory name is 1 to 40 lowercase letters, digits or dashes (for example `workflows`).\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory",
+          "auth": "none",
+          "status": 401,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "none",
+          "status": 401,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history",
+          "auth": "none",
+          "status": 401,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "none",
+          "status": 401,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "?section=Agent settings",
+          "value": "## Agent settings\n\nWhich agent, model, sandbox, permission mode, subagent and Failure recovery settings to use, by kind of work.\n"
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C3",
+      "title": "Section operations (append, replace, remove, new project subsection)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 22,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"583b4b9982091720\",\"bytes\":1965,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3507 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"583b4b9982091720\",\"bytes\":1965,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3453 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"de26bbff4498cb34\",\"bytes\":1965,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3507 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"de26bbff4498cb34\",\"bytes\":1965,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3453 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3423 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"b00f6365545b0eec\",\"bytes\":1985,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3649 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"b00f6365545b0eec\",\"bytes\":1985,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3595 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3423 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "append to Agent settings",
+          "value": "version 583b4b9982091720"
+        },
+        {
+          "label": "replace it",
+          "value": "version de26bbff4498cb34"
+        },
+        {
+          "label": "remove it",
+          "value": "version cd753ad455edcb44"
+        },
+        {
+          "label": "append to Projects / QA-project",
+          "value": "version b00f6365545b0eec"
+        },
+        {
+          "label": "remove the project line",
+          "value": "version cd753ad455edcb44"
+        }
+      ],
+      "details": {
+        "startVersion": "cd753ad455edcb44",
+        "versions": [
+          "cd753ad455edcb44",
+          "583b4b9982091720",
+          "de26bbff4498cb34",
+          "cd753ad455edcb44",
+          "b00f6365545b0eec",
+          "cd753ad455edcb44"
+        ]
+      }
+    },
+    {
+      "id": "C4",
+      "title": "Refusals write nothing (409, 400, 413, warning above 20 KiB)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 24,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 409,
+          "excerpt": "{\"error\":\"stale_version\",\"message\":\"The memory changed since you read it (you sent version 0000000000000000; it is now cd753ad455edcb44). Read it again and redo the change on the current text.\",\"versi… (223 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_op\",\"message\":\"op 0 (remove in 'Lessons'): no line equal to `- QA-absent line` in that section.\",\"op\":0}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_op\",\"message\":\"op 1 (remove in 'Lessons'): no line equal to `- QA-missing line` in that section.\",\"op\":1}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"fixed_heading\",\"message\":\"op 0 (remove in 'Lessons'): `find` is a heading. Section operations change lines inside a section; headings are not added or removed this way, and the fixed section… (371 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"fixed_heading_missing\",\"message\":\"The memory must keep its fixed sections (## Hard rules, ## Agent settings, ## Roles → templates and pipelines, ## When a pipeline or template is missing, ##… (287 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"operator_approval_required\",\"message\":\"A write from create-workflow needs `operatorApproved: true`: propose the exact line to the operator, check it against what is already written, and writ… (228 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 413,
+          "excerpt": "{\"error\":\"memory_too_large\",\"message\":\"The memory would be 25600 bytes; the limit is 24576 (24 KiB). Condense it first: merge entries that say the same thing and shorten long ones. Nothing was saved.\"… (229 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"3f9ef9841f0f510a\",\"bytes\":1954,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3487 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 400,
+          "excerpt": "{\"error\":\"invalid_op\",\"message\":\"op 0 (replace in 'Lessons'): the line `- QA-dup line` appears 2 times in that section; it must appear exactly once.\",\"op\":0}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"3f9ef9841f0f510a\",\"bytes\":1954,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3433 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"58ee03ab81d4802a\",\"bytes\":21504,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Tar… (42754 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"58ee03ab81d4802a\",\"bytes\":21504,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Tar… (42712 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3411 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "PUT without ## Lessons",
+          "value": "The memory must keep its fixed sections (## Hard rules, ## Agent settings, ## Roles → templates and pipelines, ## When a pipeline or template is missing, ## Lessons, ## Projects). Missing: ## Lessons. Nothing was saved."
+        },
+        {
+          "label": "413",
+          "value": "The memory would be 25600 bytes; the limit is 24576 (24 KiB). Condense it first: merge entries that say the same thing and shorten long ones. Nothing was saved."
+        },
+        {
+          "label": "warning",
+          "value": "The memory is 21504 bytes, above 20 KiB of its 24 KiB limit (24576 bytes). Condense it before adding more: merge entries that say the same thing and shorten long ones."
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C5",
+      "title": "History and restore (100 entries kept)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 216,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "[{\"id\":\"2026-12-13T23-19-06.454Z-ui\",\"at\":\"2026-12-13T23:19:06.454Z\",\"source\":\"ui\",\"reason\":\"QA C4 back to the seed\",\"version\":\"58ee03ab81d4802a\"},{\"id\":\"2026-12-13T23-19-06.451Z-ui\",\"at\":\"2026-12-13T… (1216 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"3deaa3c1dbb8eeb0\",\"bytes\":1969,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3503 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "[{\"id\":\"2026-12-13T23-19-06.459Z-ui\",\"at\":\"2026-12-13T23:19:06.459Z\",\"source\":\"ui\",\"reason\":\"QA C5 write 1\",\"version\":\"cd753ad455edcb44\"},{\"id\":\"2026-12-13T23-19-06.454Z-ui\",\"at\":\"2026-12-13T23:19:06.… (1353 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history/2026-12-13T23-19-06.459Z-ui",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"id\":\"2026-12-13T23-19-06.459Z-ui\",\"at\":\"2026-12-13T23:19:06.459Z\",\"source\":\"ui\",\"reason\":\"QA C5 write 1\",\"version\":\"cd753ad455edcb44\",\"content\":\"# Target workflow memory\\n\\nThe operator's standing r… (2113 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3411 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3411 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"3deaa3c1dbb8eeb0\",\"bytes\":1969,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3503 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "[{\"id\":\"2026-12-13T23-19-06.663Z-ui\",\"at\":\"2026-12-13T23:19:06.663Z\",\"source\":\"ui\",\"reason\":\"QA C5 write 105\",\"version\":\"cd753ad455edcb44\"},{\"id\":\"2026-12-13T23-19-06.662Z-ui\",\"at\":\"2026-12-13T23:19:0… (13803 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"3deaa3c1dbb8eeb0\",\"bytes\":1969,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3461 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/memory/workflows/history/2026-12-13T23-19-06.663Z-ui/restore",
+          "auth": "admin",
+          "status": 409,
+          "excerpt": "{\"error\":\"stale_version\",\"message\":\"The memory changed since you read it (you sent version 0000000000000000; it is now 3deaa3c1dbb8eeb0). Read it again and redo the change on the current text.\",\"versi… (223 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/memory/workflows/history/2026-12-13T23-19-06.663Z-ui/restore",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3416 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history/2026-12-13T23-19-06.663Z-ui",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"id\":\"2026-12-13T23-19-06.663Z-ui\",\"at\":\"2026-12-13T23:19:06.663Z\",\"source\":\"ui\",\"reason\":\"QA C5 write 105\",\"version\":\"cd753ad455edcb44\",\"content\":\"# Target workflow memory\\n\\nThe operator's standing… (2115 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "[{\"id\":\"2026-12-13T23-19-06.668Z-restore\",\"at\":\"2026-12-13T23:19:06.668Z\",\"source\":\"restore\",\"reason\":\"QA C5 restore\",\"version\":\"3deaa3c1dbb8eeb0\"},{\"id\":\"2026-12-13T23-19-06.663Z-ui\",\"at\":\"2026-12-13… (13813 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "newest entry",
+          "value": "{\"id\":\"2026-12-13T23-19-06.459Z-ui\",\"at\":\"2026-12-13T23:19:06.459Z\",\"source\":\"ui\",\"reason\":\"QA C5 write 1\",\"version\":\"cd753ad455edcb44\"}"
+        }
+      ],
+      "details": {
+        "historyAfter105": 100,
+        "firstWriteChecked": true
+      }
+    },
+    {
+      "id": "C6",
+      "title": "MCP tools read_memory and update_memory",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 90,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows/history",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "[{\"id\":\"2026-12-13T23-19-06.745Z-create-workflow\",\"at\":\"2026-12-13T23:19:06.745Z\",\"source\":\"create-workflow\",\"reason\":\"QA C6 approved\",\"version\":\"cd753ad455edcb44\"},{\"id\":\"2026-12-13T23-19-06.668Z-res… (13840 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"58ee03ab81d4802a\",\"bytes\":21504,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Tar… (42754 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3411 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/memory/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "calls": [
+          {
+            "name": "read_memory",
+            "isError": false,
+            "result": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"sections\":[{\"heading\":\"Hard rules\",\"level\":2},{\"heading\":\"Agent settings\",\"level\":2},{\"heading\":\"Roles → templates and pipelines\",\"level\":2},{\"heading\":\"When a pipeline or template is missing\",\"level\":2},{\"heading\":\"Lessons\",\"level\":2},{… (2297 chars)"
+          },
+          {
+            "name": "update_memory",
+            "isError": true,
+            "result": "{\"error\":\"operator_approval_required\",\"status\":400,\"message\":\"A write from create-workflow needs `operatorApproved: true`: propose the exact line to the operator, check it against what is already written, and write only after they say yes.\",\"hint\":\"Nothing was written: fix the request (the message n… (345 chars)"
+          },
+          {
+            "name": "update_memory",
+            "isError": false,
+            "result": "{\"ok\":true,\"name\":\"workflows\",\"version\":\"fa6504b2ffb014a4\",\"bytes\":1965,\"historyId\":\"2026-12-13T23-19-06.745Z-create-workflow\",\"note\":\"Saved. The text it replaced is in the memory's history (Catalog → Memory), where the operator can restore it.\"}"
+          },
+          {
+            "name": "read_memory",
+            "isError": false,
+            "result": "{\"name\":\"workflows\",\"version\":\"fa6504b2ffb014a4\",\"bytes\":1965,\"section\":\"Lessons\",\"sections\":[{\"heading\":\"Lessons\",\"level\":2}],\"content\":\"## Lessons\\n\\nCorrections from earlier workflows that apply to new ones.\\n\\n- QA-mcp line (2026-12-13; why: QA C6)\\n\"}"
+          },
+          {
+            "name": "update_memory",
+            "isError": false,
+            "result": "{\"ok\":true,\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"historyId\":\"2026-12-13T23-19-06.752Z-create-workflow\",\"note\":\"Saved. The text it replaced is in the memory's history (Catalog → Memory), where the operator can restore it.\"}"
+          },
+          {
+            "name": "read_memory",
+            "isError": false,
+            "result": "{\"name\":\"workflows\",\"version\":\"58ee03ab81d4802a\",\"bytes\":21504,\"warning\":\"The memory is 21504 bytes, above 20 KiB of its 24 KiB limit (24576 bytes). Condense it before adding more: merge entries that say the same thing and shorten long ones.\",\"sections\":[{\"heading\":\"Hard rules\",\"level\":2},{\"heading\"… (22059 chars)"
+          }
+        ],
+        "mcpStderr": ""
+      }
+    },
+    {
+      "id": "C7",
+      "title": "Step agents get the pointer line (real agents)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 43335,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"73d03d88-49f4-47e0-b7c2-22bf1c1ea75c\",\"name\":\"QA-c7\",\"agentName\":\"qa-c7-73d03d88\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (910 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/73d03d88-49f4-47e0-b7c2-22bf1c1ea75c/context",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"73d03d88-49f4-47e0-b7c2-22bf1c1ea75c\",\"name\":\"QA-c7\",\"agentName\":\"qa-c7-73d03d88\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (970 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/73d03d88-49f4-47e0-b7c2-22bf1c1ea75c/steps",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"624a8c42-54ad-4824-8929-0298f86e9946\",\"workflowId\":\"73d03d88-49f4-47e0-b7c2-22bf1c1ea75c\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (1091 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/73d03d88-49f4-47e0-b7c2-22bf1c1ea75c/steps",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"ecd96b38-f336-442f-99dd-976ea8e13865\",\"workflowId\":\"73d03d88-49f4-47e0-b7c2-22bf1c1ea75c\",\"kind\":\"standalone\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask… (1176 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/73d03d88-49f4-47e0-b7c2-22bf1c1ea75c",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"73d03d88-49f4-47e0-b7c2-22bf1c1ea75c\",\"name\":\"QA-c7\",\"agentName\":\"qa-c7-73d03d88\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (4226 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/73d03d88-49f4-47e0-b7c2-22bf1c1ea75c/start",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"73d03d88-49f4-47e0-b7c2-22bf1c1ea75c\",\"name\":\"QA-c7\",\"agentName\":\"qa-c7-73d03d88\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (972 chars)"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/workflows/73d03d88-49f4-47e0-b7c2-22bf1c1ea75c",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "workflowId": "73d03d88-49f4-47e0-b7c2-22bf1c1ea75c",
+        "stepIds": {
+          "agent": "624a8c42-54ad-4824-8929-0298f86e9946",
+          "standalone": "ecd96b38-f336-442f-99dd-976ea8e13865"
+        },
+        "steps": [
+          {
+            "kind": "task",
+            "status": "done",
+            "result": "The operator keeps standing rules for Target workflows in the Target memory: read it with the Target MCP tool `read_memory` (or `GET http://127.0.0.1:8993/api/memory/workflows` with the hub's admin token) before deciding how to do something the step does not spell out.",
+            "error": null
+          },
+          {
+            "kind": "standalone",
+            "status": "done",
+            "result": "The Target memory sentence in my instructions, copied verbatim:\n\nThe operator keeps standing rules for Target workflows in the Target memory: read it with the Target MCP tool `read_memory` (or `GET http://127.0.0.1:8993/api/memory/workflows` with the hub's admin token) before deciding how to do something the step does not spell out.",
+            "error": null
+          }
+        ],
+        "storedContext": "QA-context: this workflow only checks prompts. Answer briefly."
+      }
+    },
+    {
+      "id": "C8",
+      "title": "Failure recovery reads the memory (real agents)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 23525,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/workflows/b23a5995-a61b-4cfa-a9e7-d0351a889128/recovery/memory",
+          "auth": "none",
+          "status": 401,
+          "excerpt": "{\"error\":\"recovery_token_required\",\"message\":\"send the recovery token as 'Authorization: Bearer <token>'\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/b23a5995-a61b-4cfa-a9e7-d0351a889128/recovery/memory",
+          "auth": "admin",
+          "status": 403,
+          "excerpt": "{\"error\":\"invalid_recovery_token\",\"message\":\"this token is not valid for a running recovery of this workflow\"}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"9afa6929-32a8-42d5-bf7d-2d6a9c287132\",\"name\":\"QA-c8\",\"agentName\":\"qa-c8-9afa6929\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (919 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132/steps",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"00a44e6d-3bf1-411f-b2fb-60e22f5f2770\",\"workflowId\":\"9afa6929-32a8-42d5-bf7d-2d6a9c287132\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (1005 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132/recovery/memory",
+          "auth": "admin",
+          "status": 403,
+          "excerpt": "{\"error\":\"invalid_recovery_token\",\"message\":\"this token is not valid for a running recovery of this workflow\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"9afa6929-32a8-42d5-bf7d-2d6a9c287132\",\"name\":\"QA-c8\",\"agentName\":\"qa-c8-9afa6929\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (1926 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132/start",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"9afa6929-32a8-42d5-bf7d-2d6a9c287132\",\"name\":\"QA-c8\",\"agentName\":\"qa-c8-9afa6929\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (921 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132/recovery/memory",
+          "auth": "other token",
+          "status": 200,
+          "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132/recovery/abort",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"9afa6929-32a8-42d5-bf7d-2d6a9c287132\",\"name\":\"QA-c8\",\"agentName\":\"qa-c8-9afa6929\",\"status\":\"failed\",\"lastSessionId\":\"796c6480-5430-438c-b4f2-e213d05ff254\",\"adoptedSessionId\":null,\"m… (954 chars)"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/workflows/9afa6929-32a8-42d5-bf7d-2d6a9c287132",
+          "auth": "admin",
+          "status": 200,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "evidence",
+          "value": "{\"routeStatus\":200,\"routeHasHardRules\":true,\"tokenSource\":\"broker prompt\",\"recoveryStatuses\":[\"running\"],\"agentCallReturnedHardRules\":true}"
+        }
+      ],
+      "details": {
+        "workflowId": "9afa6929-32a8-42d5-bf7d-2d6a9c287132",
+        "stepId": "00a44e6d-3bf1-411f-b2fb-60e22f5f2770",
+        "evidence": {
+          "routeStatus": 200,
+          "routeHasHardRules": true,
+          "tokenSource": "broker prompt",
+          "recoveryStatuses": [
+            "running"
+          ],
+          "agentCallReturnedHardRules": true
+        },
+        "recovery": {
+          "status": "running",
+          "failureKind": "judge_rejected",
+          "outcomeReason": null
+        },
+        "transcript": "/home/lenovo/.claude/projects/-tmp-target-qa-8993-work-c8/1f3949a0-6c9e-4216-b4c2-086560522c32.jsonl",
+        "abortedRecovery": 200
+      }
+    },
+    {
+      "id": "C13",
+      "title": "Skills version 14 and sync-skills dry run",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1744,
+      "requests": [
+        {
+          "method": "READ",
+          "path": "skills/build-workflow/SKILL.md",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "TARGET_SKILL_VERSION: \"14\""
+        },
+        {
+          "method": "READ",
+          "path": "skills/create-workflow/SKILL.md",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "TARGET_SKILL_VERSION: \"14\""
+        },
+        {
+          "method": "READ",
+          "path": "skills/target-workflows/SKILL.md",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "TARGET_SKILL_VERSION: \"14\""
+        },
+        {
+          "method": "READ",
+          "path": "hub/agent-sync.ts",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "export const TARGET_SKILL_VERSION = \"14\";"
+        },
+        {
+          "method": "READ",
+          "path": "skills/target-workflows/SKILL.md",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "TARGET_SKILL_VERSION: \"14\""
+        },
+        {
+          "method": "READ",
+          "path": "skills/build-workflow/SKILL.md",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "TARGET_SKILL_VERSION: \"14\""
+        },
+        {
+          "method": "READ",
+          "path": "skills/create-workflow/SKILL.md",
+          "auth": "none",
+          "status": "ok",
+          "excerpt": "TARGET_SKILL_VERSION: \"14\""
+        },
+        {
+          "method": "EXEC",
+          "path": "HOME=$QA_HOME/home node hub/cli.ts sync-skills --dry-run",
+          "auth": "none",
+          "status": "exit 0",
+          "excerpt": "13 paths, first: /tmp/target-qa-8993/home/.claude/skills/build-workflow/SKILL.md"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "build-workflow": {
+          "hardRulesLine": 24,
+          "firstNumberedSection": 46
+        },
+        "create-workflow": {
+          "hardRulesLine": 17,
+          "firstNumberedSection": 34
+        },
+        "syncDryRun": {
+          "status": 0,
+          "lines": [
+            "skills claude: synced → /tmp/target-qa-8993/home/.claude/skills/build-workflow/SKILL.md",
+            "skills claude: synced → /tmp/target-qa-8993/home/.claude/skills/create-workflow/SKILL.md",
+            "skills claude: synced → /tmp/target-qa-8993/home/.claude/skills/target-workflows/SKILL.md",
+            "skills free-code: skipped → /tmp/target-qa-8993/home/.free-code/skills (runner_not_installed)",
+            "skills cursor: synced → /tmp/target-qa-8993/home/.cursor/skills/build-workflow/SKILL.md",
+            "skills cursor: synced → /tmp/target-qa-8993/home/.cursor/skills/create-workflow/SKILL.md",
+            "skills cursor: synced → /tmp/target-qa-8993/home/.cursor/skills/target-workflows/SKILL.md",
+            "skills copilot: synced → /tmp/target-qa-8993/home/.copilot/skills/build-workflow/SKILL.md",
+            "skills copilot: synced → /tmp/target-qa-8993/home/.copilot/skills/create-workflow/SKILL.md",
+            "skills copilot: synced → /tmp/target-qa-8993/home/.copilot/skills/target-workflows/SKILL.md",
+            "skills codex: synced → /tmp/target-qa-8993/home/.agents/skills/build-workflow/SKILL.md",
+            "skills codex: synced → /tmp/target-qa-8993/home/.agents/skills/create-workflow/SKILL.md",
+            "skills codex: synced → /tmp/target-qa-8993/home/.agents/skills/target-workflows/SKILL.md"
+          ]
+        }
+      }
+    }
+  ],
+  "durationMs": 69015,
+  "cleanup": {
+    "workflowsLeft": [],
+    "memory": {
+      "ok": true,
+      "unchanged": true
+    },
+    "memoryEndsOnSeed": true,
+    "qaTextLeft": false,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "auth": "admin",
+        "status": 200,
+        "excerpt": "{\"workflows\":[]}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "auth": "admin",
+        "status": 200,
+        "excerpt": "{\"workflows\":[]}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/memory/workflows",
+        "auth": "admin",
+        "status": 200,
+        "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+      },
+      {
+        "method": "GET",
+        "path": "/api/memory/workflows",
+        "auth": "admin",
+        "status": 200,
+        "excerpt": "{\"name\":\"workflows\",\"version\":\"cd753ad455edcb44\",\"bytes\":1925,\"content\":\"# Target workflow memory\\n\\nThe operator's standing rules for building and running Target workflows. Every agent reads it (Targ… (3369 chars)"
+      }
+    ]
+  }
+}

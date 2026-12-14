@@ -328,6 +328,106 @@ const TEMPLATE_ACCEPT_BYPASS_RISK_SCHEMA = {
 	description: `Not needed to save a template, which runs nothing: the hub asks for it where the template is used, so send it to add_steps_from_template or create_workflow. ${ASK_FIRST}`,
 };
 
+// ---------------------------------------------------------------------------
+// The Target memory (docs/memory.md): the operator's standing rules for Target
+// workflows, kept by the hub under ~/.target/memory and served by /api/memory.
+// ---------------------------------------------------------------------------
+
+/** The skills that may write the memory, each only after the operator's yes (D3). */
+export const MEMORY_SKILL_SOURCES = ["build-workflow", "create-workflow"];
+const MEMORY_DEFAULT_NAME = "workflows";
+
+/** What the agent is told to do next when the hub refuses a memory write. */
+const MEMORY_REFUSAL_HINTS = {
+	409: "Nothing was written: the memory changed since you read it. Call read_memory again, check your line against the current text, and send its version as baseVersion.",
+	413: "Nothing was written: the memory would pass its 24 KiB limit. Propose to the operator which entries to merge or shorten first.",
+	400: "Nothing was written: fix the request (the message names the failing op, if any) and try again.",
+	404: "Nothing was read or written: there is no memory file or section with that name.",
+	403: "Nothing was written: this hub's role does not allow memory changes (client.memory.edit). Tell the operator the approved line was NOT saved, and give them the exact line and section to add in Catalog → Memory.",
+	401: "Nothing was written: the Target MCP has no valid admin token for this hub. Tell the operator the approved line was NOT saved, and give them the exact line and section to add in Catalog → Memory.",
+};
+
+/**
+ * A memory route's answer as a tool result. A refusal becomes a tool error that
+ * keeps the hub's status, code, message and fields (`version` on a 409, `op` on a
+ * bad operation, `missing`, `bytes`/`limit`, `sections`) plus what to do next.
+ */
+function memoryResultFromFetch(r, shape) {
+	let body;
+	try {
+		body = JSON.parse(r.body || "{}");
+	} catch {
+		body = { message: r.body };
+	}
+	if (!r.ok) {
+		const { error, message, ...extra } = body && typeof body === "object" ? body : { message: String(body) };
+		const payload = {
+			error: typeof error === "string" ? error : r.status === 0 ? "target_hub_offline" : "hub_error",
+			status: r.status,
+			message: typeof message === "string" ? message : JSON.stringify(body),
+			...extra,
+		};
+		const hint = MEMORY_REFUSAL_HINTS[r.status];
+		if (hint) payload.hint = hint;
+		return { isError: true, content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
+	}
+	return textResult(shape(body));
+}
+
+/** The memory path for a tool's `name` argument (`workflows` when omitted). */
+function memoryPath(a) {
+	const name = typeof a.name === "string" && a.name.trim() !== "" ? a.name.trim() : MEMORY_DEFAULT_NAME;
+	return `/api/memory/${enc(name)}`;
+}
+
+/** Headings only: the text is already in `content`, so it is not sent twice. */
+function memorySectionList(sections) {
+	return Array.isArray(sections) ? sections.map((s) => ({ heading: s.heading, level: s.level })) : [];
+}
+
+/** The hub request `update_memory` makes. `operatorApproved` is true only when the agent sent exactly true. */
+export function buildUpdateMemoryRequest(args) {
+	const a = argsObj(args);
+	return {
+		method: "PATCH",
+		path: memoryPath(a),
+		body: {
+			baseVersion: a.baseVersion,
+			reason: a.reason,
+			source: a.source,
+			operatorApproved: a.operatorApproved === true,
+			ops: a.ops,
+		},
+	};
+}
+
+const MEMORY_OPS_SCHEMA = {
+	type: "array",
+	minItems: 1,
+	maxItems: 50,
+	description: "Applied in order, all or none: if one fails, nothing is written and the error names its index.",
+	items: {
+		type: "object",
+		properties: {
+			action: {
+				type: "string",
+				enum: ["append", "replace", "remove"],
+				description:
+					"append: add `text` at the end of `section`. replace: the one line equal to `find` in `section` becomes `text`. remove: delete the one line equal to `find` (a project subsection left empty goes too).",
+			},
+			section: {
+				type: "string",
+				description:
+					"A heading: `Hard rules`, `Agent settings`, `Roles → templates and pipelines`, `When a pipeline or template is missing`, `Lessons`, `Projects`, or `Projects / <project>` (an append to a missing project subsection creates it).",
+			},
+			find: { type: "string", description: "replace and remove: the existing line, exactly as read_memory shows it; it must appear once in that section." },
+			text: { type: "string", description: "append and replace: one line, in English: `- <rule> (YYYY-MM-DD; why: <reason>)`. Never a heading." },
+		},
+		required: ["action", "section"],
+		additionalProperties: false,
+	},
+};
+
 /** @type {Array<{ name: string; description: string; inputSchema: object; run: (a: Record<string, unknown>) => Promise<unknown> }>} */
 const TOOLS = [
 	{
@@ -1327,6 +1427,76 @@ const TOOLS = [
 		run: async (a) => {
 			const { pipelineId, ...body } = a;
 			return hubJson("PUT", `/api/pipelines/${enc(pipelineId)}`, body);
+		},
+	},
+	{
+		name: "read_memory",
+		description:
+			"The operator's standing rules for Target workflows: agent settings, which template or pipeline fills each role, lessons, per-project notes. Read it before creating or changing workflows and whenever a step asks how something is done here. It is the operator's decision: it overrides a skill's defaults. Returns content (Markdown), version (send it as baseVersion to update_memory), bytes, the sections' headings and, above 20 KiB, a size warning. With `section`, content holds only that section.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				name: { type: "string", pattern: "^[a-z0-9-]{1,40}$", description: "The memory file. Default `workflows` (the only one today)." },
+				section: {
+					type: "string",
+					description: "Only this section: a heading such as `Agent settings` or `Projects / <project>`. Omit it to read the whole file.",
+				},
+			},
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			const section = typeof a.section === "string" && a.section.trim() !== "" ? a.section.trim() : "";
+			const query = section ? `?section=${encodeURIComponent(section)}` : "";
+			const r = await hubFetch("GET", `${memoryPath(a)}${query}`);
+			return memoryResultFromFetch(r, (body) => ({
+				name: body.name,
+				version: body.version,
+				bytes: body.bytes,
+				...(body.warning ? { warning: body.warning } : {}),
+				...(body.section ? { section: body.section } : {}),
+				sections: memorySectionList(body.sections),
+				content: body.content,
+			}));
+		},
+	},
+	{
+		name: "update_memory",
+		description:
+			"Write the operator's memory (see read_memory) with section operations. Only the build-workflow and create-workflow skills write here, and only after the operator approved the exact line in the chat. Before proposing a line, read the memory again and check it against what is already written: if a line says something different on the same subject, show the operator both (the written one with its section and date, and the new one) and let them choose: replace it, keep both with their scope, or save nothing. Never write workflow, task or step IDs, secrets or personal data: write names and rules. One entry per line, in English: `- <rule> (YYYY-MM-DD; why: <reason>)`. Send `baseVersion` = the version read_memory returned, `source` = the skill that writes, `operatorApproved: true`. The hub refuses (as a tool error, nothing written) a stale baseVersion (409, with the current version), a bad operation (400, naming its index), removing a fixed section (400), a write without the operator's approval (400) and a file over 24 KiB (413). Every write goes to the memory's history, where the operator can see and restore it (Catalog → Memory).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				name: { type: "string", pattern: "^[a-z0-9-]{1,40}$", description: "The memory file. Default `workflows` (the only one today)." },
+				baseVersion: { type: "string", description: "The version read_memory returned. The write is refused (409) if the memory changed since." },
+				reason: { type: "string", description: "One short sentence for the history: why the memory changes (what the operator decided)." },
+				source: { type: "string", enum: MEMORY_SKILL_SOURCES, description: "The skill that writes: build-workflow or create-workflow." },
+				operatorApproved: {
+					type: "boolean",
+					description: "true only after the operator said yes to these exact lines in the chat. Without it the hub refuses the write.",
+				},
+				ops: MEMORY_OPS_SCHEMA,
+			},
+			required: ["baseVersion", "reason", "source", "operatorApproved", "ops"],
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			if (!MEMORY_SKILL_SOURCES.includes(a.source)) {
+				return errorText(
+					`source must be ${MEMORY_SKILL_SOURCES.join(" or ")}: only those skills write the memory through MCP, after the operator's yes. The operator edits it in Catalog → Memory.`,
+					"invalid_source",
+				);
+			}
+			const req = buildUpdateMemoryRequest(a);
+			const r = await hubFetch(req.method, req.path, req.body);
+			return memoryResultFromFetch(r, (body) => ({
+				ok: true,
+				name: body.name,
+				version: body.version,
+				bytes: body.bytes,
+				historyId: body.historyId,
+				...(body.warning ? { warning: body.warning } : {}),
+				note: "Saved. The text it replaced is in the memory's history (Catalog → Memory), where the operator can restore it.",
+			}));
 		},
 	},
 	{

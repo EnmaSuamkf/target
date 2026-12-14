@@ -106,7 +106,7 @@ const { enabledModels } = await import("./model-catalog.ts");
 const { insertPipeline } = await import("./pipeline-store.ts");
 const { probeStepProgress } = await import("./progress.ts");
 const { recoveryView } = await import("./recovery.ts");
-const { composeStepInput, INLINE_SUFFIX, SUBAGENT_SUFFIX } = await import("./runner.ts");
+const { composeStepInput, INLINE_SUFFIX, memoryPointerLine, SUBAGENT_SUFFIX } = await import("./runner.ts");
 const { createServer } = await import("./server.ts");
 const { standaloneRuntime, stepSession, stepTarget } = await import("./standalone.ts");
 const { standaloneResultsNote, stepResultsDir, stepResultsNote } = await import("./step-results.ts");
@@ -1067,7 +1067,8 @@ test("an agent step still runs on its workflow's hook and conversation, subagent
 	assert.equal(sent()[0]!.headers.sessionid, undefined);
 	assert.equal(
 		sent()[0]!.body.input,
-		`one\n\nThe result of this step MUST satisfy the following acceptance criterion, so aim explicitly to meet it: "it works".${stepResultsNote(workflow.agentName)}${SUBAGENT_SUFFIX}`,
+		// A workflow with no background: its first turn opens with the memory pointer alone.
+		`${memoryPointerLine(`http://${cfg.host}:${cfg.port}`)}\n\n---\n\none\n\nThe result of this step MUST satisfy the following acceptance criterion, so aim explicitly to meet it: "it works".${stepResultsNote(workflow.agentName)}${SUBAGENT_SUFFIX}`,
 	);
 	await finish(first, "attempt one", "main-session");
 	assert.equal(sent()[1]!.headers.sessionid, "main-session", "the judge");
@@ -1763,4 +1764,27 @@ test("recovery: of a standalone step that asks for more itself, it fixes the pla
 	assert.equal(getStep(own.id)?.status, "pending");
 	assert.equal(getStep(own.id)?.description, "The standalone step");
 	assert.equal(getStep(own.id)?.standalonePermissionMode, "bypassPermissions", "what the operator allowed still stands");
+});
+
+test("every exec prompt of a standalone step ends with the memory pointer line; the judge's does not, and the stored context never has it", async () => {
+	const { workflow, own, hook } = await dispatched({ acceptanceCriteria: "out.txt exists", maxRetries: 1 }, { conversationContext: CONTEXT });
+	const pointer = memoryPointerLine(`http://${cfg.host}:${cfg.port}`);
+	assert.match(pointer, /^The operator keeps standing rules for Target workflows in the Target memory: read it with the Target MCP tool `read_memory`/);
+	assert.ok(pointer.includes(`(or \`GET http://${cfg.host}:${cfg.port}/api/memory/workflows\` with the hub's admin token)`));
+
+	const first = String(lastPost(hook).body.input);
+	assert.match(first, new RegExp(CONTEXT));
+	assert.ok(first.endsWith(`\n\n${pointer}`), first);
+	assert.equal(first.split("read_memory").length - 1, 1, "once, at the end, not also in the background");
+
+	await finish(own, "attempt one", "own-session");
+	assert.doesNotMatch(String(lastPost(hook).body.input), /read_memory/, "the judge's prompt");
+	await finish(own, REJECT, "own-session");
+	const retry = String(lastPost(hook).body.input);
+	assert.match(retry, /did not pass the acceptance evaluation/);
+	assert.ok(retry.endsWith(`\n\n${pointer}`), "the retry resumes its own session and still ends with it");
+
+	assert.equal(getWorkflow(workflow.id)!.conversationContext, CONTEXT, "stored as the operator wrote it");
+	// The workflow's own agent steps get it from the context step only.
+	assert.doesNotMatch(composeStepInput(getStep(own.id)!, getWorkflow(workflow.id)!, { mode: "exec" }), /read_memory/, "no hub URL, no line");
 });
