@@ -1,0 +1,188 @@
+/* Its own full-width block under the facts grid, like the Model block, so the
+   links, the chips and the three selects are never squeezed into a fact cell. */
+.block {
+	display: grid;
+	gap: var(--space-2);
+	margin-top: var(--space-3);
+	padding: var(--space-3);
+	border: 1px dashed var(--accent-200);
+	border-radius: var(--radius-md);
+	background: var(--accent-50);
+	min-width: 0;
+}
+
+.planner {
+	border-color: var(--recovery-200);
+	background: var(--recovery-50);
+}
+
+.none {
+	background: var(--surface);
+	border-color: var(--border-strong);
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+.label {
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.crumb {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+	min-width: 0;
+	font-size: var(--text-base);
+}
+
+.link {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent-700);
+	font: inherit;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.planner .link {
+	color: var(--recovery-700);
+}
+
+.link:hover {
+	text-decoration: underline;
+}
+
+.link:focus-visible,
+.sibling:focus-visible {
+	outline: 2px solid var(--accent-500);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+.glyph {
+	flex: none;
+}
+
+.sep {
+	color: var(--text-subtle);
+}
+
+.note {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+/* --- sibling chips: one per workflow of the milestone --- */
+
+.siblings {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.sibling {
+	max-width: 100%;
+	padding: 2px var(--space-2);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-full);
+	background: var(--surface);
+	color: var(--text);
+	font: inherit;
+	font-size: var(--text-xs);
+	cursor: pointer;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+button.sibling:hover {
+	border-color: var(--accent-500);
+}
+
+.siblingSelf {
+	cursor: default;
+	font-weight: 700;
+	border-style: dashed;
+}
+
+.sib_completed {
+	border-color: var(--success-200);
+	background: var(--success-50);
+	color: var(--success-700);
+}
+
+.sib_running,
+.sib_recovering {
+	border-color: var(--info-200);
+	background: var(--info-50);
+	color: var(--info-700);
+}
+
+.sib_waiting {
+	border-color: var(--attention-200);
+	background: var(--attention-50);
+	color: var(--attention-700);
+}
+
+.sib_paused {
+	border-color: var(--warn-200);
+	background: var(--warn-50);
+	color: var(--warn-700);
+}
+
+.sib_failed {
+	border-color: var(--danger-200);
+	background: var(--danger-50);
+	color: var(--danger-700);
+}
+
+/* --- editor --- */
+
+.editor {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+	gap: var(--space-2) var(--space-3);
+	min-width: 0;
+}
+
+.field {
+	display: grid;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.field :global(.select) {
+	width: 100%;
+	min-width: 0;
+}
+
+.fieldLabel {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}

@@ -287,6 +287,15 @@ export interface Workflow {
 	managedBy: ScheduleManager;
 	/** When the server acknowledged this instance's creation (remote series). */
 	announcedAt: string | null;
+	/**
+	 * The Targets milestone this workflow belongs to (see targets-store.ts), or
+	 * null. A workflow belongs to at most one milestone, and its Target is the
+	 * milestone's. Never copied by a clone: a clone joins a milestone only when
+	 * one is named for it.
+	 */
+	milestoneId: string | null;
+	/** Its position among the milestone's workflows, 1..k without gaps; null when unlinked. */
+	milestoneOrder: number | null;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -987,6 +996,13 @@ export function open(): DatabaseSync {
 	// series views list instances by series.
 	database.exec("CREATE INDEX IF NOT EXISTS idx_workflows_schedule_state ON workflows(schedule_state);");
 	database.exec("CREATE INDEX IF NOT EXISTS idx_workflows_series ON workflows(series_id);");
+	// Targets (targets-store.ts): the milestone a workflow belongs to and its
+	// position inside it. Both nullable with no default, so an existing DB
+	// upgrades to "no workflow is in a Target". Indexed because every milestone
+	// read selects its workflows by it.
+	addWorkflowColumn("milestone_id", "milestone_id TEXT");
+	addWorkflowColumn("milestone_order", "milestone_order INTEGER");
+	database.exec("CREATE INDEX IF NOT EXISTS idx_workflows_milestone ON workflows(milestone_id);");
 	// Persistent schedule notices (missed/skipped/broken/failed runs): they must
 	// outlive a restart so the operator sees them until acknowledging them.
 	database.exec(`
@@ -1112,6 +1128,8 @@ function rowToWorkflow(row: Record<string, unknown>): Workflow {
 		previousRunBlock: nullableString(row.previous_run_block),
 		managedBy: row.managed_by === "server" ? "server" : "local",
 		announcedAt: nullableString(row.announced_at),
+		milestoneId: nullableString(row.milestone_id),
+		milestoneOrder: row.milestone_id == null || row.milestone_order == null ? null : Number(row.milestone_order),
 		createdAt: String(row.created_at),
 		updatedAt: String(row.updated_at),
 	};
@@ -1205,6 +1223,8 @@ export function insertWorkflow(input: {
 		previousRunBlock: null,
 		managedBy: "local",
 		announcedAt: null,
+		milestoneId: null,
+		milestoneOrder: null,
 		createdAt: now,
 		updatedAt: now,
 	};
@@ -1852,12 +1872,53 @@ export function setWorkflowConversationContext(id: string, context: string | nul
 		.run(trimmed, new Date().toISOString(), id);
 }
 
+/**
+ * Deletes a workflow and its rows. Its Targets link lives on the workflow row
+ * itself (`milestone_id`), so the link goes with it and nothing points at the
+ * deleted id afterwards: the milestone's remaining workflows are renumbered
+ * 1..k, and a Target whose planner it was forgets it. The milestone's status is
+ * derived on read (targets-store.ts), so it is recalculated without a write.
+ */
 export function deleteWorkflow(id: string): boolean {
 	const database = open();
+	const linked = database.prepare("SELECT milestone_id FROM workflows WHERE id = ?").get(id) as
+		| { milestone_id: string | null }
+		| undefined;
 	database.prepare("DELETE FROM step_notes WHERE workflow_id = ?").run(id);
 	database.prepare("DELETE FROM steps WHERE workflow_id = ?").run(id);
 	database.prepare("DELETE FROM recoveries WHERE workflow_id = ?").run(id);
-	return database.prepare("DELETE FROM workflows WHERE id = ?").run(id).changes > 0;
+	const deleted = database.prepare("DELETE FROM workflows WHERE id = ?").run(id).changes > 0;
+	if (linked?.milestone_id) renumberMilestoneWorkflows(linked.milestone_id);
+	// The targets table is created by targets-store.ts on first use, so a hub
+	// that never touched Targets has none to clean.
+	const hasTargets = database
+		.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'targets'")
+		.get();
+	if (hasTargets) {
+		database
+			.prepare("UPDATE targets SET planner_workflow_id = NULL, updated_at = ? WHERE planner_workflow_id = ?")
+			.run(new Date().toISOString(), id);
+	}
+	return deleted;
+}
+
+/**
+ * Rewrites `milestone_order` of a milestone's workflows to 1..k, keeping their
+ * current order (ties broken by creation). Called after anything that takes a
+ * workflow out of a milestone or moves one inside it, so positions never have
+ * gaps or duplicates. Lives here rather than in targets-store.ts because it
+ * only touches `workflows`, and `deleteWorkflow` needs it too.
+ */
+export function renumberMilestoneWorkflows(milestoneId: string): void {
+	const database = open();
+	const rows = database
+		.prepare(
+			`SELECT id FROM workflows WHERE milestone_id = ?
+			 ORDER BY milestone_order IS NULL, milestone_order, created_at, rowid`,
+		)
+		.all(milestoneId) as { id: string }[];
+	const update = database.prepare("UPDATE workflows SET milestone_order = ? WHERE id = ?");
+	rows.forEach((row, index) => update.run(index + 1, row.id));
 }
 
 /**

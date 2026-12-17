@@ -12,12 +12,12 @@
  *   GET    /api/permissions                           → owner-role mode for the UI (admin token; no permission required)
  *   GET    /api/workflows                             → list (with progress %); ?archived=exclude|include|only (default exclude; else 400)
  *   GET    /api/runners                               → which agent CLIs (claude/free-code/cursor/copilot) are installed on this host, for the create form; ?models=1 also attaches each agent's enabled models[]
- *   POST   /api/workflows                             → create (admin token) — makes the awb hook too; optional templateId seeds its steps
+ *   POST   /api/workflows                             → create (admin token) — makes the awb hook too; optional templateId seeds its steps; optional milestoneId links it
  *   GET    /api/workflows/:id                          → detail + steps
  *   GET    /api/workflows/:id/session-info                → harness + session id + token usage of the current/last session
  *   POST   /api/workflows/:id/open-terminal              → spawn a local terminal resuming the current/last session (admin token)
  *   DELETE /api/workflows/:id                          → remove: deletes its awb hook + .md file + DB rows (admin token)
- *   POST   /api/workflows/:id/clone                    → copy it (steps included) into a new "Clone - <name>" workflow with its own agent (admin token)
+ *   POST   /api/workflows/:id/clone                    → copy it (steps included) into a new "Clone - <name>" workflow with its own agent (admin token); never in a milestone unless milestoneId is sent
  *   PATCH  /api/workflows/:id/name                     → rename it (admin token)
  *   PATCH  /api/workflows/:id/model                    → set (or clear with "") the model this workflow's hook spawns with (admin token)
  *   PATCH  /api/workflows/:id/docker-mounts            → replace this workflow's extra docker bind mounts (admin token)
@@ -70,6 +70,20 @@
  *   PUT    /api/memory/:name                           → whole-file save from the UI {baseVersion,content,reason} (client.memory.edit)
  *   GET    /api/memory/:name/history[/:id]             → the history, newest first / one entry with its content
  *   POST   /api/memory/:name/history/:id/restore       → bring an entry back {baseVersion,reason} (client.memory.edit)
+ *   GET    /api/targets                                → Targets list with milestone progress; ?q= filters by name/goal, ?archived=exclude|include|only
+ *   POST   /api/targets                                → create {name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?, status?} → 201 (client.targets.manage)
+ *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner
+ *   PATCH  /api/targets/:id                            → edit the same fields (+ archived) (client.targets.manage)
+ *   DELETE /api/targets/:id                            → delete; its workflows are unlinked, its planner archived (client.targets.manage)
+ *   POST   /api/targets/:id/milestones                 → add {title, description?, position?, createdBy?} → 201 (client.targets.manage)
+ *   PATCH  /api/targets/:id/milestones/:mid            → edit {title?, description?, skipped?} (client.targets.manage)
+ *   DELETE /api/targets/:id/milestones/:mid            → delete an empty milestone; 409 milestone_not_empty (client.targets.manage)
+ *   PUT    /api/targets/:id/milestones/order           → reorder {milestoneIds} (exactly the target's milestones) (client.targets.manage)
+ *   POST   /api/targets/:id/releases                   → record {milestoneId, version, tag?, notes?, links?} → 201 (client.targets.manage)
+ *   POST   /api/targets/:id/log                        → add {kind, message, milestoneId?} → 201 (client.targets.manage)
+ *   PUT    /api/targets/:id/planner                    → set or clear {workflowId|null} (client.targets.manage)
+ *   POST   /api/targets/:id/planner/pause|resume       → pause or resume the planner (client.targets.manage)
+ *   PATCH  /api/workflows/:id/milestone                → link {milestoneId, order?} or unlink {milestoneId: null} (client.targets.manage or client.workflows.manage)
  *   GET    /api/templates                              → list templates (optional ?q= filters by name/tag)
  *   POST   /api/catalog/sync                            → pull the linked server's catalog (operator + a client.*.sync permission; 409 if not linked; 502 if the server is too old)
  *   GET    /api/catalog/sync/status                     → last catalog pull time and per-domain summary
@@ -280,6 +294,31 @@ import {
 	type Pipeline,
 } from "./pipeline-store.ts";
 import { deleteSecret, listSecrets, PipelineSecretError, setSecret } from "./pipeline-secrets.ts";
+import {
+	addMilestone,
+	addTargetLog,
+	createTarget,
+	deleteMilestone,
+	deleteTarget,
+	getMilestone,
+	getTargetDetail,
+	listTargets,
+	recordTargetRelease,
+	reorderMilestones,
+	setTargetPlanner,
+	setTargetPlannerPaused,
+	setWorkflowMilestone,
+	targetErrorStatus,
+	TargetStoreError,
+	updateMilestone,
+	updateTarget,
+	workflowTargetLink,
+	workflowTargetLinks,
+	type TargetArchivedFilter,
+	type TargetDetail,
+	type TargetInput,
+	type WorkflowTargetLink,
+} from "./targets-store.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
@@ -813,8 +852,14 @@ function publicAttachment(attachment: Attachment): Record<string, unknown> {
 	};
 }
 
-function publicWorkflow(workflow: Workflow): Record<string, unknown> {
+/**
+ * A workflow as the API shows it. `links` is the Targets index a listing built
+ * once (`workflowTargetLinks`); without it the link is looked up for this one
+ * workflow.
+ */
+function publicWorkflow(workflow: Workflow, links?: Map<string, WorkflowTargetLink>): Record<string, unknown> {
 	const runtime = hookRuntime(workflow.hookUrl);
+	const link = links ? (links.get(workflow.id) ?? NO_TARGET_LINK) : workflowTargetLink(workflow.id);
 	return {
 		id: workflow.id,
 		name: workflow.name,
@@ -885,6 +930,13 @@ function publicWorkflow(workflow: Workflow): Record<string, unknown> {
 		// schedule fields as history but runs next never.
 		schedule: publicSchedule(workflow),
 		nextRunAt: workflow.scheduleState === "armed" ? workflow.nextRunAt : null,
+		// Targets (targets-store.ts): the Target and milestone this workflow is in
+		// (null when it is in none), its 1-based place among the milestone's
+		// workflows, and the Target it is the planner of (null when none).
+		target: link.target,
+		milestone: link.milestone,
+		milestoneOrder: link.milestoneOrder,
+		plannerOf: link.plannerOf,
 		createdAt: workflow.createdAt,
 		updatedAt: workflow.updatedAt,
 	};
@@ -1374,6 +1426,12 @@ function sendRunError(res: http.ServerResponse, err: unknown): void {
  * else a 500.
  */
 function sendWorkflowError(res: http.ServerResponse, err: unknown): void {
+	// createWorkflow/cloneWorkflow refuse an unknown `milestoneId` with the
+	// Targets store's own code (404 unknown_milestone), before creating anything.
+	if (err instanceof TargetStoreError) {
+		sendTargetError(res, err);
+		return;
+	}
 	if (err instanceof WorkflowRecoveringError) {
 		sendJson(res, 409, { error: "recovering", message: err.message });
 		return;
@@ -1385,6 +1443,41 @@ function sendWorkflowError(res: http.ServerResponse, err: unknown): void {
 	}
 	sendJson(res, err instanceof WorkflowError ? 400 : 500, { error: String((err as Error).message ?? err) });
 }
+
+/**
+ * The answer for a Targets refusal: the store's code as `error`, with the field
+ * errors of a 400 `invalid_target` and the workflows that keep a milestone from
+ * being deleted (409 `milestone_not_empty`). Anything else is a 500.
+ */
+function sendTargetError(res: http.ServerResponse, err: unknown): void {
+	if (err instanceof TargetStoreError) {
+		const payload: Record<string, unknown> = { error: err.code };
+		if (err.code === "invalid_target") payload.errors = err.errors;
+		if (err.code === "milestone_not_empty") payload.workflowIds = err.workflowIds;
+		sendJson(res, targetErrorStatus(err.code), payload);
+		return;
+	}
+	sendJson(res, 500, { error: String((err as Error).message ?? err) });
+}
+
+const TARGET_ARCHIVED_FILTERS: readonly TargetArchivedFilter[] = ["exclude", "include", "only"];
+
+/** The Target fields a POST/PATCH body may carry, passed to the store as they came (it validates them). */
+function targetInputFrom(body: Record<string, unknown>, allowArchived: boolean): TargetInput {
+	const input: TargetInput = {};
+	for (const key of ["name", "goal", "doneCriteria", "instructions", "workdirs", "releaseTagPattern", "status"] as const) {
+		if (key in body) input[key] = body[key];
+	}
+	if (allowArchived && "archived" in body) input.archived = body.archived;
+	return input;
+}
+
+/** One milestone of a Target's detail, as the milestone routes answer it. */
+function milestoneOfDetail(detail: TargetDetail | null, milestoneId: string): TargetDetail["milestones"][number] | null {
+	return detail?.milestones.find((m) => m.id === milestoneId) ?? null;
+}
+
+const NO_TARGET_LINK: WorkflowTargetLink = { target: null, milestone: null, milestoneOrder: null, plannerOf: null };
 
 /** A recovery attempt as the operator API shows it — never its token hash or callback token. */
 function publicRecovery(recovery: Recovery): Record<string, unknown> {
@@ -1586,6 +1679,19 @@ async function parseCloneOverrides(body: Record<string, unknown>, res: http.Serv
 	if ("image" in body) {
 		const raw = typeof body.image === "string" ? body.image.trim() : "";
 		overrides.image = raw === "" ? null : raw;
+	}
+	// The milestone the clone joins. Never inherited: absent, null or empty
+	// leaves the clone in no milestone (targets-store.ts).
+	if ("milestoneId" in body && body.milestoneId !== null && body.milestoneId !== "") {
+		if (typeof body.milestoneId !== "string") {
+			sendJson(res, 400, { error: "invalid_target", errors: [{ field: "milestoneId", message: "must be a milestone id" }] });
+			return null;
+		}
+		if (!getMilestone(body.milestoneId)) {
+			sendJson(res, 404, { error: "unknown_milestone" });
+			return null;
+		}
+		overrides.milestoneId = body.milestoneId;
 	}
 	if ("dockerMounts" in body) {
 		try {
@@ -3094,6 +3200,227 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		return;
 	}
 
+	// --- /api/targets (targets-store.ts; docs/hub-permissions.md, "Targets") ---
+	//
+	// A Target is a goal with ordered milestones 1..N, each grouping workflows.
+	// Reads are never permission-gated (the access gate above still asks for the
+	// operator); every write needs `client.targets.manage`, which an unlinked hub
+	// grants. Refusals carry the store's codes: 400 invalid_target (with
+	// `errors`), 404 unknown_target / unknown_milestone / unknown_workflow, 409
+	// milestone_not_empty / workflow_is_planner / workflow_in_milestone.
+	if (parts[1] === "targets") {
+		const targetId = parts[2];
+
+		if (!targetId && req.method === "GET") {
+			const archived = url.searchParams.get("archived") ?? "exclude";
+			if (!TARGET_ARCHIVED_FILTERS.includes(archived as TargetArchivedFilter)) {
+				sendJson(res, 400, {
+					error: "invalid_target",
+					errors: [{ field: "archived", message: `must be one of ${TARGET_ARCHIVED_FILTERS.join(", ")}` }],
+				});
+				return;
+			}
+			const q = url.searchParams.get("q") ?? undefined;
+			sendJson(res, 200, { targets: listTargets({ q, archived: archived as TargetArchivedFilter }) });
+			return;
+		}
+
+		if (!targetId && req.method === "POST") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+				try {
+					const target = createTarget(targetInputFrom(body, false));
+					log(`target '${target.name}' (${target.id}) created`);
+					sendJson(res, 201, { target: getTargetDetail(target.id) });
+				} catch (err) {
+					sendTargetError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (!targetId) {
+			sendJson(res, 404, { error: "not_found" });
+			return;
+		}
+
+		if (!parts[3] && req.method === "GET") {
+			const target = getTargetDetail(targetId);
+			if (!target) {
+				sendJson(res, 404, { error: "unknown_target" });
+				return;
+			}
+			sendJson(res, 200, { target });
+			return;
+		}
+
+		if (!parts[3] && req.method === "PATCH") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+				try {
+					updateTarget(targetId, targetInputFrom(body, true));
+					sendJson(res, 200, { target: getTargetDetail(targetId) });
+				} catch (err) {
+					sendTargetError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (!parts[3] && req.method === "DELETE") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			try {
+				const deleted = deleteTarget(targetId);
+				log(
+					`target '${deleted.target.name}' (${targetId}) deleted — ${deleted.unlinkedWorkflowIds.length} workflow(s) unlinked` +
+						(deleted.archivedPlannerId ? `, planner ${deleted.archivedPlannerId} archived` : ""),
+				);
+				sendJson(res, 200, {
+					ok: true,
+					unlinkedWorkflowIds: deleted.unlinkedWorkflowIds,
+					archivedPlannerId: deleted.archivedPlannerId,
+				});
+			} catch (err) {
+				sendTargetError(res, err);
+			}
+			return;
+		}
+
+		if (parts[3] === "milestones") {
+			const milestoneId = parts[4];
+
+			// `order` is a word, not an id: checked before the `:mid` routes.
+			if (milestoneId === "order" && !parts[5] && req.method === "PUT") {
+				if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+				readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+					try {
+						reorderMilestones(targetId, body.milestoneIds);
+						sendJson(res, 200, { target: getTargetDetail(targetId) });
+					} catch (err) {
+						sendTargetError(res, err);
+					}
+				});
+				return;
+			}
+
+			if (!milestoneId && req.method === "POST") {
+				if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+				readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+					try {
+						const milestone = addMilestone(targetId, {
+							title: body.title,
+							description: body.description,
+							position: body.position,
+							createdBy: body.createdBy,
+						});
+						const target = getTargetDetail(targetId);
+						sendJson(res, 201, { milestone: milestoneOfDetail(target, milestone.id), target });
+					} catch (err) {
+						sendTargetError(res, err);
+					}
+				});
+				return;
+			}
+
+			if (milestoneId && !parts[5] && req.method === "PATCH") {
+				if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+				readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+					try {
+						updateMilestone(targetId, milestoneId, {
+							title: body.title,
+							description: body.description,
+							skipped: body.skipped,
+						});
+						const target = getTargetDetail(targetId);
+						sendJson(res, 200, { milestone: milestoneOfDetail(target, milestoneId), target });
+					} catch (err) {
+						sendTargetError(res, err);
+					}
+				});
+				return;
+			}
+
+			if (milestoneId && !parts[5] && req.method === "DELETE") {
+				if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+				try {
+					deleteMilestone(targetId, milestoneId);
+					sendJson(res, 200, { ok: true, target: getTargetDetail(targetId) });
+				} catch (err) {
+					sendTargetError(res, err);
+				}
+				return;
+			}
+		}
+
+		if (parts[3] === "releases" && !parts[4] && req.method === "POST") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+				try {
+					const release = recordTargetRelease(targetId, {
+						milestoneId: body.milestoneId,
+						version: body.version,
+						tag: body.tag,
+						notes: body.notes,
+						links: body.links,
+					});
+					const { targetId: _targetId, ...publicRelease } = release;
+					sendJson(res, 201, { release: publicRelease, target: getTargetDetail(targetId) });
+				} catch (err) {
+					sendTargetError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (parts[3] === "log" && !parts[4] && req.method === "POST") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+				try {
+					const entry = addTargetLog(targetId, { kind: body.kind, message: body.message, milestoneId: body.milestoneId });
+					const { targetId: _targetId, ...publicEntry } = entry;
+					sendJson(res, 201, { entry: publicEntry, target: getTargetDetail(targetId) });
+				} catch (err) {
+					sendTargetError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (parts[3] === "planner" && !parts[4] && req.method === "PUT") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+				if (!("workflowId" in body)) {
+					sendJson(res, 400, {
+						error: "invalid_target",
+						errors: [{ field: "workflowId", message: "is required (a workflow id, or null to clear it)" }],
+					});
+					return;
+				}
+				try {
+					setTargetPlanner(targetId, body.workflowId === "" ? null : (body.workflowId as string | null));
+					sendJson(res, 200, { target: getTargetDetail(targetId) });
+				} catch (err) {
+					sendTargetError(res, err);
+				}
+			});
+			return;
+		}
+
+		if (parts[3] === "planner" && (parts[4] === "pause" || parts[4] === "resume") && !parts[5] && req.method === "POST") {
+			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
+			try {
+				setTargetPlannerPaused(targetId, parts[4] === "pause");
+				sendJson(res, 200, { target: getTargetDetail(targetId) });
+			} catch (err) {
+				sendTargetError(res, err);
+			}
+			return;
+		}
+
+		sendJson(res, 404, { error: "not_found" });
+		return;
+	}
+
 	// --- /api/tcps ---
 
 	if (parts[1] === "tcps") {
@@ -4356,8 +4683,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				return;
 			}
 			expireStale(cfg, log);
+			const targetLinks = workflowTargetLinks();
 			sendJson(res, 200, {
-				workflows: listWorkflows({ archived: archivedParam as ArchivedFilter }).map(publicWorkflow),
+				workflows: listWorkflows({ archived: archivedParam as ArchivedFilter }).map((w) => publicWorkflow(w, targetLinks)),
 			});
 			return;
 		}
@@ -4367,6 +4695,20 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			}
 			readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 				const name = typeof body.name === "string" ? body.name : "";
+				// Optional: the Targets milestone the new workflow joins, last in it.
+				// Checked here so an unknown one is a 404 before any hook is made.
+				let milestoneId: string | undefined;
+				if (body.milestoneId !== undefined && body.milestoneId !== null && body.milestoneId !== "") {
+					if (typeof body.milestoneId !== "string") {
+						sendJson(res, 400, { error: "invalid_target", errors: [{ field: "milestoneId", message: "must be a milestone id" }] });
+						return;
+					}
+					if (!getMilestone(body.milestoneId)) {
+						sendJson(res, 404, { error: "unknown_milestone" });
+						return;
+					}
+					milestoneId = body.milestoneId;
+				}
 				// `let`: adopting a conversation replaces this with that conversation's
 				// own directory, which is not a preference but a requirement (see the
 				// `conversation` block below).
@@ -4624,6 +4966,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						conversationContext,
 						adoptedSessionId,
 						...(recoveryModel ? { recoveryModel } : {}),
+						...(milestoneId ? { milestoneId } : {}),
 					});
 					if (template) {
 						for (const step of template.steps) {
@@ -4667,6 +5010,39 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		} catch (err) {
 			sendWorkflowError(res, err);
 		}
+		return;
+	}
+
+	// --- /api/workflows/:id/milestone ---
+	//
+	// Puts the workflow in a Targets milestone ({ milestoneId, order? }) or takes
+	// it out ({ milestoneId: null }). Either Targets or workflow management may
+	// do it. A Target's planner cannot be in a milestone (409 workflow_is_planner).
+
+	if (workflowId && parts[3] === "milestone" && !parts[4] && (req.method === "PATCH" || req.method === "PUT")) {
+		if (!requirePermission(cfg, req, res, "client.targets.manage", "client.workflows.manage")) return;
+		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+			if (!("milestoneId" in body) || (body.milestoneId !== null && typeof body.milestoneId !== "string")) {
+				sendJson(res, 400, {
+					error: "invalid_target",
+					errors: [{ field: "milestoneId", message: "is required (a milestone id, or null to unlink)" }],
+				});
+				return;
+			}
+			try {
+				const milestoneId = body.milestoneId === "" ? null : (body.milestoneId as string | null);
+				setWorkflowMilestone(workflowId, milestoneId, body.order);
+				const workflow = getWorkflow(workflowId);
+				if (!workflow) {
+					sendJson(res, 404, { error: "unknown_workflow" });
+					return;
+				}
+				log(`workflow ${workflowId} ${milestoneId ? `linked to milestone ${milestoneId}` : "unlinked from its milestone"}`);
+				sendJson(res, 200, { workflow: publicWorkflow(workflow) });
+			} catch (err) {
+				sendTargetError(res, err);
+			}
+		});
 		return;
 	}
 

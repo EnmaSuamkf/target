@@ -1,0 +1,1319 @@
+/**
+ * Persistence for Targets: a goal with ordered milestones 1..N, where each
+ * milestone groups one or more workflows and is done when all of them are
+ * completed (docs/targets-plan.es.html, "Modelo de datos").
+ *
+ * Four tables of its own, created on first use by `ensureTargetsSchema()` the
+ * way tcp-store.ts and rci-store.ts do it — `targets`, `milestones`,
+ * `target_releases`, `target_log` — plus two columns on `workflows`
+ * (`milestone_id`, `milestone_order`) that db.ts's `open()` adds, because a
+ * workflow belongs to at most one milestone and its Target is the milestone's.
+ *
+ * What is never stored is a milestone's status: `deriveMilestoneStatus` works
+ * it out from the linked workflows' statuses on every read, so it can't drift
+ * from them. Only `skipped` is set by hand.
+ *
+ * Edge rules kept here (and in db.ts's `deleteWorkflow`):
+ *  - deleting a workflow takes its link with it (the link is a column on its
+ *    row) and renumbers the milestone's remaining workflows;
+ *  - a clone never inherits the link; it joins a milestone only when one is
+ *    named for it (workflow.ts `createWorkflow`/`cloneWorkflow`);
+ *  - deleting a Target unlinks its workflows (they keep existing) and archives
+ *    its planner workflow;
+ *  - a milestone with linked workflows cannot be deleted (`milestone_not_empty`);
+ *  - a Target's planner workflow cannot be linked to a milestone
+ *    (`workflow_is_planner`).
+ *
+ * Validation and refusals throw `TargetStoreError` with a code, like
+ * `PipelineStoreError`; `targetErrorStatus` maps a code to its HTTP status.
+ */
+
+import * as crypto from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import {
+	getWorkflow,
+	markWorkflowArchived,
+	open,
+	renumberMilestoneWorkflows,
+	stepProgress,
+	withTransaction,
+	type Progress,
+	type WorkflowStatus,
+} from "./db.ts";
+
+// --- Vocabulary ----------------------------------------------------------
+
+export const TARGET_STATUSES = ["draft", "active", "achieved", "abandoned"] as const;
+export type TargetStatus = (typeof TARGET_STATUSES)[number];
+
+/** What a Target shows: `paused` while it is `active` and its planner is paused, else its status. */
+export type TargetDisplayStatus = TargetStatus | "paused";
+
+export const MILESTONE_CREATORS = ["operator", "planner"] as const;
+export type MilestoneCreator = (typeof MILESTONE_CREATORS)[number];
+
+export const TARGET_LOG_KINDS = ["wake", "decision", "release", "fail", "operator"] as const;
+export type TargetLogKind = (typeof TARGET_LOG_KINDS)[number];
+
+export const MILESTONE_STATUSES = ["skipped", "planned", "failed", "done", "waiting", "ready", "running"] as const;
+export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
+
+/** Newest-first log entries a detail read returns. */
+export const TARGET_LOG_LIMIT = 200;
+
+const MAX_NAME = 200;
+const MAX_TEXT = 20_000;
+const MAX_VERSION = 100;
+const MAX_TAG = 200;
+const MAX_LINKS = 50;
+const MAX_URL = 2_000;
+const MAX_LOG_MESSAGE = 4_000;
+const MAX_WORKDIRS = 50;
+
+// --- Records -------------------------------------------------------------
+
+export interface Target {
+	id: string;
+	name: string;
+	goal: string;
+	doneCriteria: string;
+	instructions: string;
+	workdirs: string[];
+	releaseTagPattern: string;
+	status: TargetStatus;
+	plannerWorkflowId: string | null;
+	plannerPaused: boolean;
+	createdAt: string;
+	updatedAt: string;
+	archivedAt: string | null;
+}
+
+export interface Milestone {
+	id: string;
+	targetId: string;
+	/** 1..N without gaps within its Target. */
+	position: number;
+	title: string;
+	description: string;
+	createdBy: MilestoneCreator;
+	skipped: boolean;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ReleaseLink {
+	label: string;
+	url: string;
+}
+
+export interface TargetRelease {
+	id: string;
+	targetId: string;
+	milestoneId: string;
+	version: string;
+	tag: string;
+	notes: string;
+	links: ReleaseLink[];
+	createdAt: string;
+}
+
+export interface TargetLogEntry {
+	id: string;
+	targetId: string;
+	milestoneId: string | null;
+	kind: TargetLogKind;
+	message: string;
+	createdAt: string;
+}
+
+// --- Read models (the HTTP section of the contract) -----------------------
+
+export interface MilestoneRef {
+	id: string;
+	position: number;
+	title: string;
+	status: MilestoneStatus;
+}
+
+export interface TargetListItem {
+	id: string;
+	name: string;
+	status: TargetStatus;
+	displayStatus: TargetDisplayStatus;
+	plannerPaused: boolean;
+	plannerWorkflowId: string | null;
+	milestoneCount: number;
+	milestonesDone: number;
+	/** One per milestone, in position order. */
+	milestoneStatuses: MilestoneStatus[];
+	/** The first milestone, by position, that is neither done nor skipped. */
+	currentMilestone: MilestoneRef | null;
+	updatedAt: string;
+	archivedAt: string | null;
+}
+
+export interface MilestoneWorkflow {
+	id: string;
+	name: string;
+	status: WorkflowStatus;
+	order: number;
+	progress: Progress;
+}
+
+export interface MilestoneDetail {
+	id: string;
+	position: number;
+	title: string;
+	description: string;
+	createdBy: MilestoneCreator;
+	skipped: boolean;
+	status: MilestoneStatus;
+	workflows: MilestoneWorkflow[];
+	/** The milestone's latest release, or null. */
+	release: { id: string; version: string; tag: string; createdAt: string } | null;
+}
+
+export interface TargetDetail {
+	id: string;
+	name: string;
+	status: TargetStatus;
+	displayStatus: TargetDisplayStatus;
+	plannerPaused: boolean;
+	goal: string;
+	doneCriteria: string;
+	instructions: string;
+	workdirs: string[];
+	releaseTagPattern: string;
+	planner: { workflowId: string; name: string; status: WorkflowStatus } | null;
+	milestones: MilestoneDetail[];
+	/** Newest first. */
+	releases: Omit<TargetRelease, "targetId">[];
+	/** Newest first, at most `TARGET_LOG_LIMIT`. */
+	log: Omit<TargetLogEntry, "targetId">[];
+	createdAt: string;
+	updatedAt: string;
+	archivedAt: string | null;
+}
+
+/** What a workflow shows about its Target (publicWorkflow). */
+export interface WorkflowTargetLink {
+	target: { id: string; name: string } | null;
+	milestone: MilestoneRef | null;
+	milestoneOrder: number | null;
+	plannerOf: { id: string; name: string } | null;
+}
+
+// --- Errors --------------------------------------------------------------
+
+export type TargetStoreErrorCode =
+	| "invalid_target"
+	| "unknown_target"
+	| "unknown_milestone"
+	| "unknown_workflow"
+	| "milestone_not_empty"
+	| "workflow_is_planner"
+	| "workflow_in_milestone";
+
+export interface TargetFieldError {
+	field: string;
+	message: string;
+}
+
+export class TargetStoreError extends Error {
+	readonly code: TargetStoreErrorCode;
+	/** For `invalid_target`: every field the caller must fix. */
+	readonly errors: TargetFieldError[];
+	/** For `milestone_not_empty`: the workflows still linked to it. */
+	readonly workflowIds: string[];
+
+	constructor(code: TargetStoreErrorCode, detail: { errors?: TargetFieldError[]; workflowIds?: string[] } = {}) {
+		super(code);
+		this.name = "TargetStoreError";
+		this.code = code;
+		this.errors = detail.errors ?? [];
+		this.workflowIds = detail.workflowIds ?? [];
+	}
+}
+
+/** The HTTP status each refusal maps to. */
+export function targetErrorStatus(code: TargetStoreErrorCode): 400 | 404 | 409 {
+	switch (code) {
+		case "invalid_target":
+			return 400;
+		case "unknown_target":
+		case "unknown_milestone":
+		case "unknown_workflow":
+			return 404;
+		default:
+			return 409;
+	}
+}
+
+function invalid(errors: TargetFieldError[]): TargetStoreError {
+	return new TargetStoreError("invalid_target", { errors });
+}
+
+// --- Schema --------------------------------------------------------------
+
+const ensured = new WeakSet<DatabaseSync>();
+
+/**
+ * Creates the Targets tables when missing. Idempotent, and cheap after the
+ * first call on a connection: every store function calls it, like tcp-store.ts.
+ * The `workflows.milestone_id`/`milestone_order` columns are added by db.ts's
+ * `open()` (addWorkflowColumn), which this calls first.
+ */
+export function ensureTargetsSchema(): void {
+	const db = open();
+	if (ensured.has(db)) return;
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS targets (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			goal TEXT NOT NULL DEFAULT '',
+			done_criteria TEXT NOT NULL DEFAULT '',
+			instructions TEXT NOT NULL DEFAULT '',
+			workdirs TEXT NOT NULL DEFAULT '[]',
+			release_tag_pattern TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'draft',
+			planner_workflow_id TEXT NULL,
+			planner_paused INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT,
+			updated_at TEXT,
+			archived_at TEXT NULL
+		);
+		CREATE TABLE IF NOT EXISTS milestones (
+			id TEXT PRIMARY KEY,
+			target_id TEXT NOT NULL,
+			position INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT 'operator',
+			skipped INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT,
+			updated_at TEXT
+		);
+		CREATE INDEX IF NOT EXISTS idx_milestones_target ON milestones(target_id, position);
+		CREATE TABLE IF NOT EXISTS target_releases (
+			id TEXT PRIMARY KEY,
+			target_id TEXT,
+			milestone_id TEXT,
+			version TEXT NOT NULL,
+			tag TEXT NOT NULL DEFAULT '',
+			notes TEXT NOT NULL DEFAULT '',
+			links TEXT NOT NULL DEFAULT '[]',
+			created_at TEXT
+		);
+		CREATE INDEX IF NOT EXISTS idx_target_releases_target ON target_releases(target_id, created_at);
+		CREATE TABLE IF NOT EXISTS target_log (
+			id TEXT PRIMARY KEY,
+			target_id TEXT,
+			milestone_id TEXT NULL,
+			kind TEXT NOT NULL,
+			message TEXT NOT NULL,
+			created_at TEXT
+		);
+		CREATE INDEX IF NOT EXISTS idx_target_log_target ON target_log(target_id, created_at);
+	`);
+	ensured.add(db);
+}
+
+// --- Derived status ------------------------------------------------------
+
+/**
+ * A milestone's status, from its skip flag and its linked workflows' statuses.
+ * The first rule that matches wins:
+ *
+ *  1. `skipped` — the skip flag is set;
+ *  2. `planned` — no linked workflows;
+ *  3. `failed`  — some workflow failed and none is running or recovering;
+ *  4. `done`    — all are completed;
+ *  5. `waiting` — some is waiting (a manual-review gate);
+ *  6. `ready`   — all are drafts (nothing started);
+ *  7. `running` — anything else: some running/recovering/paused, or a mix of
+ *                 completed and not started.
+ */
+export function deriveMilestoneStatus(skipped: boolean, workflowStatuses: readonly WorkflowStatus[]): MilestoneStatus {
+	if (skipped) return "skipped";
+	if (workflowStatuses.length === 0) return "planned";
+	const some = (status: WorkflowStatus) => workflowStatuses.includes(status);
+	const all = (status: WorkflowStatus) => workflowStatuses.every((s) => s === status);
+	if (some("failed") && !some("running") && !some("recovering")) return "failed";
+	if (all("completed")) return "done";
+	if (some("waiting")) return "waiting";
+	if (all("draft")) return "ready";
+	return "running";
+}
+
+export function displayStatusOf(status: TargetStatus, plannerPaused: boolean): TargetDisplayStatus {
+	return status === "active" && plannerPaused ? "paused" : status;
+}
+
+// --- Row mapping ---------------------------------------------------------
+
+function parseJsonArray(value: unknown): unknown[] {
+	try {
+		const parsed: unknown = JSON.parse(String(value ?? "[]"));
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+}
+
+function rowToTarget(row: Record<string, unknown>): Target {
+	const status = TARGET_STATUSES.includes(row.status as TargetStatus) ? (row.status as TargetStatus) : "draft";
+	return {
+		id: String(row.id),
+		name: String(row.name),
+		goal: String(row.goal ?? ""),
+		doneCriteria: String(row.done_criteria ?? ""),
+		instructions: String(row.instructions ?? ""),
+		workdirs: parseJsonArray(row.workdirs).map(String),
+		releaseTagPattern: String(row.release_tag_pattern ?? ""),
+		status,
+		plannerWorkflowId: row.planner_workflow_id == null ? null : String(row.planner_workflow_id),
+		plannerPaused: Number(row.planner_paused ?? 0) === 1,
+		createdAt: String(row.created_at ?? ""),
+		updatedAt: String(row.updated_at ?? ""),
+		archivedAt: row.archived_at == null ? null : String(row.archived_at),
+	};
+}
+
+function rowToMilestone(row: Record<string, unknown>): Milestone {
+	return {
+		id: String(row.id),
+		targetId: String(row.target_id),
+		position: Number(row.position),
+		title: String(row.title),
+		description: String(row.description ?? ""),
+		createdBy: row.created_by === "planner" ? "planner" : "operator",
+		skipped: Number(row.skipped ?? 0) === 1,
+		createdAt: String(row.created_at ?? ""),
+		updatedAt: String(row.updated_at ?? ""),
+	};
+}
+
+function rowToRelease(row: Record<string, unknown>): TargetRelease {
+	return {
+		id: String(row.id),
+		targetId: String(row.target_id),
+		milestoneId: String(row.milestone_id),
+		version: String(row.version),
+		tag: String(row.tag ?? ""),
+		notes: String(row.notes ?? ""),
+		links: parseJsonArray(row.links)
+			.filter((l): l is Record<string, unknown> => l !== null && typeof l === "object")
+			.map((l) => ({ label: String(l.label ?? ""), url: String(l.url ?? "") })),
+		createdAt: String(row.created_at ?? ""),
+	};
+}
+
+function rowToLog(row: Record<string, unknown>): TargetLogEntry {
+	return {
+		id: String(row.id),
+		targetId: String(row.target_id),
+		milestoneId: row.milestone_id == null ? null : String(row.milestone_id),
+		kind: TARGET_LOG_KINDS.includes(row.kind as TargetLogKind) ? (row.kind as TargetLogKind) : "operator",
+		message: String(row.message),
+		createdAt: String(row.created_at ?? ""),
+	};
+}
+
+// --- Validation ----------------------------------------------------------
+
+/** Fields accepted by create/update. Typed `unknown`: request bodies are passed straight in and checked here. */
+export interface TargetInput {
+	name?: unknown;
+	goal?: unknown;
+	doneCriteria?: unknown;
+	instructions?: unknown;
+	workdirs?: unknown;
+	releaseTagPattern?: unknown;
+	status?: unknown;
+	/** Archive (true) or unarchive (false) the Target. */
+	archived?: unknown;
+}
+
+interface TargetChanges {
+	name?: string;
+	goal?: string;
+	doneCriteria?: string;
+	instructions?: string;
+	workdirs?: string[];
+	releaseTagPattern?: string;
+	status?: TargetStatus;
+	archived?: boolean;
+}
+
+/** An optional text field: absent stays absent, null clears it, anything else must be a string. */
+function optionalText(
+	errors: TargetFieldError[],
+	field: string,
+	value: unknown,
+	max: number,
+): string | undefined {
+	if (value === undefined) return undefined;
+	if (value === null) return "";
+	if (typeof value !== "string") {
+		errors.push({ field, message: "must be a string" });
+		return undefined;
+	}
+	const text = value.trim();
+	if (text.length > max) {
+		errors.push({ field, message: `must be at most ${max} characters` });
+		return undefined;
+	}
+	return text;
+}
+
+/** A required text field (when `required`) that must not be blank. */
+function requiredText(
+	errors: TargetFieldError[],
+	field: string,
+	value: unknown,
+	max: number,
+	required: boolean,
+): string | undefined {
+	if (value === undefined && !required) return undefined;
+	if (typeof value !== "string" || value.trim() === "") {
+		errors.push({ field, message: "is required" });
+		return undefined;
+	}
+	const text = value.trim();
+	if (text.length > max) {
+		errors.push({ field, message: `must be at most ${max} characters` });
+		return undefined;
+	}
+	return text;
+}
+
+function optionalBoolean(errors: TargetFieldError[], field: string, value: unknown): boolean | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "boolean") {
+		errors.push({ field, message: "must be true or false" });
+		return undefined;
+	}
+	return value;
+}
+
+function validateTargetInput(input: TargetInput, creating: boolean): TargetChanges {
+	if (input === null || typeof input !== "object" || Array.isArray(input)) {
+		throw invalid([{ field: "body", message: "must be an object" }]);
+	}
+	const errors: TargetFieldError[] = [];
+	const changes: TargetChanges = {};
+	const name = requiredText(errors, "name", input.name, MAX_NAME, creating);
+	if (name !== undefined) changes.name = name;
+	const goal = optionalText(errors, "goal", input.goal, MAX_TEXT);
+	if (goal !== undefined) changes.goal = goal;
+	const doneCriteria = optionalText(errors, "doneCriteria", input.doneCriteria, MAX_TEXT);
+	if (doneCriteria !== undefined) changes.doneCriteria = doneCriteria;
+	const instructions = optionalText(errors, "instructions", input.instructions, MAX_TEXT);
+	if (instructions !== undefined) changes.instructions = instructions;
+	const pattern = optionalText(errors, "releaseTagPattern", input.releaseTagPattern, MAX_TAG);
+	if (pattern !== undefined) changes.releaseTagPattern = pattern;
+	if (input.workdirs !== undefined) {
+		if (input.workdirs === null) {
+			changes.workdirs = [];
+		} else if (!Array.isArray(input.workdirs) || input.workdirs.some((w) => typeof w !== "string")) {
+			errors.push({ field: "workdirs", message: "must be a list of directory paths" });
+		} else {
+			const workdirs = [...new Set((input.workdirs as string[]).map((w) => w.trim()).filter((w) => w !== ""))];
+			if (workdirs.length > MAX_WORKDIRS) errors.push({ field: "workdirs", message: `at most ${MAX_WORKDIRS} directories` });
+			else changes.workdirs = workdirs;
+		}
+	}
+	if (input.status !== undefined) {
+		if (TARGET_STATUSES.includes(input.status as TargetStatus)) changes.status = input.status as TargetStatus;
+		else errors.push({ field: "status", message: `must be one of ${TARGET_STATUSES.join(", ")}` });
+	}
+	const archived = optionalBoolean(errors, "archived", input.archived);
+	if (archived !== undefined) changes.archived = archived;
+	if (errors.length > 0) throw invalid(errors);
+	return changes;
+}
+
+function optionalPosition(errors: TargetFieldError[], field: string, value: unknown): number | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+		errors.push({ field, message: "must be a whole number from 1" });
+		return undefined;
+	}
+	return value;
+}
+
+// --- Internal reads ------------------------------------------------------
+
+function now(): string {
+	return new Date().toISOString();
+}
+
+function readTarget(id: string): Target | null {
+	const row = open().prepare("SELECT * FROM targets WHERE id = ?").get(id);
+	return row ? rowToTarget(row as Record<string, unknown>) : null;
+}
+
+function requireTarget(id: unknown): Target {
+	const target = typeof id === "string" ? readTarget(id) : null;
+	if (!target) throw new TargetStoreError("unknown_target");
+	return target;
+}
+
+function readMilestone(id: string): Milestone | null {
+	const row = open().prepare("SELECT * FROM milestones WHERE id = ?").get(id);
+	return row ? rowToMilestone(row as Record<string, unknown>) : null;
+}
+
+/** The milestone, which must belong to `targetId`. */
+function requireMilestone(targetId: string, milestoneId: unknown): Milestone {
+	const milestone = typeof milestoneId === "string" ? readMilestone(milestoneId) : null;
+	if (!milestone || milestone.targetId !== targetId) throw new TargetStoreError("unknown_milestone");
+	return milestone;
+}
+
+function milestonesOf(targetId: string): Milestone[] {
+	return (
+		open()
+			.prepare("SELECT * FROM milestones WHERE target_id = ? ORDER BY position, created_at, rowid")
+			.all(targetId) as Record<string, unknown>[]
+	).map(rowToMilestone);
+}
+
+interface LinkedRow {
+	id: string;
+	name: string;
+	status: WorkflowStatus;
+	milestoneId: string;
+	order: number;
+}
+
+/** Every workflow linked to one of `milestoneIds`, grouped by milestone and in order. */
+function linkedWorkflows(milestoneIds: readonly string[]): Map<string, LinkedRow[]> {
+	const grouped = new Map<string, LinkedRow[]>();
+	if (milestoneIds.length === 0) return grouped;
+	const placeholders = milestoneIds.map(() => "?").join(", ");
+	const rows = open()
+		.prepare(
+			`SELECT id, name, status, milestone_id, milestone_order FROM workflows
+			 WHERE milestone_id IN (${placeholders})
+			 ORDER BY milestone_order IS NULL, milestone_order, created_at, rowid`,
+		)
+		.all(...milestoneIds) as Record<string, unknown>[];
+	for (const row of rows) {
+		const milestoneId = String(row.milestone_id);
+		const list = grouped.get(milestoneId) ?? [];
+		list.push({
+			id: String(row.id),
+			name: String(row.name),
+			status: row.status as WorkflowStatus,
+			milestoneId,
+			order: list.length + 1,
+		});
+		grouped.set(milestoneId, list);
+	}
+	return grouped;
+}
+
+function statusOf(milestone: Milestone, linked: Map<string, LinkedRow[]>): MilestoneStatus {
+	return deriveMilestoneStatus(
+		milestone.skipped,
+		(linked.get(milestone.id) ?? []).map((w) => w.status),
+	);
+}
+
+function touchTarget(targetId: string, at: string = now()): void {
+	open().prepare("UPDATE targets SET updated_at = ? WHERE id = ?").run(at, targetId);
+}
+
+/** Rewrites a Target's milestone positions to 1..N in the given order (default: current order). */
+function renumberMilestones(targetId: string, orderedIds?: readonly string[]): void {
+	const ids = orderedIds ?? milestonesOf(targetId).map((m) => m.id);
+	const update = open().prepare("UPDATE milestones SET position = ? WHERE id = ?");
+	ids.forEach((id, index) => update.run(index + 1, id));
+}
+
+/** The Target whose planner `workflowId` is, if any. */
+function plannerTargetOf(workflowId: string): Target | null {
+	const row = open().prepare("SELECT * FROM targets WHERE planner_workflow_id = ? LIMIT 1").get(workflowId);
+	return row ? rowToTarget(row as Record<string, unknown>) : null;
+}
+
+// --- Targets -------------------------------------------------------------
+
+export function getTarget(id: string): Target | null {
+	ensureTargetsSchema();
+	return readTarget(id);
+}
+
+export function createTarget(input: TargetInput): Target {
+	ensureTargetsSchema();
+	const changes = validateTargetInput(input, true);
+	const at = now();
+	const id = crypto.randomUUID();
+	open()
+		.prepare(
+			`INSERT INTO targets (id, name, goal, done_criteria, instructions, workdirs, release_tag_pattern, status,
+			   planner_workflow_id, planner_paused, created_at, updated_at, archived_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?)`,
+		)
+		.run(
+			id,
+			changes.name ?? "",
+			changes.goal ?? "",
+			changes.doneCriteria ?? "",
+			changes.instructions ?? "",
+			JSON.stringify(changes.workdirs ?? []),
+			changes.releaseTagPattern ?? "",
+			changes.status ?? "draft",
+			at,
+			at,
+			changes.archived ? at : null,
+		);
+	return readTarget(id) as Target;
+}
+
+export function updateTarget(id: string, input: TargetInput): Target {
+	ensureTargetsSchema();
+	const target = requireTarget(id);
+	const changes = validateTargetInput(input, false);
+	const sets: string[] = [];
+	const params: (string | number | null)[] = [];
+	const set = (column: string, value: string | number | null) => {
+		sets.push(`${column} = ?`);
+		params.push(value);
+	};
+	if (changes.name !== undefined) set("name", changes.name);
+	if (changes.goal !== undefined) set("goal", changes.goal);
+	if (changes.doneCriteria !== undefined) set("done_criteria", changes.doneCriteria);
+	if (changes.instructions !== undefined) set("instructions", changes.instructions);
+	if (changes.workdirs !== undefined) set("workdirs", JSON.stringify(changes.workdirs));
+	if (changes.releaseTagPattern !== undefined) set("release_tag_pattern", changes.releaseTagPattern);
+	if (changes.status !== undefined) set("status", changes.status);
+	const at = now();
+	if (changes.archived !== undefined) set("archived_at", changes.archived ? (target.archivedAt ?? at) : null);
+	if (sets.length === 0) return target;
+	set("updated_at", at);
+	open()
+		.prepare(`UPDATE targets SET ${sets.join(", ")} WHERE id = ?`)
+		.run(...params, id);
+	return readTarget(id) as Target;
+}
+
+export function setTargetStatus(id: string, status: unknown): Target {
+	if (status === undefined) throw invalid([{ field: "status", message: "is required" }]);
+	return updateTarget(id, { status });
+}
+
+export interface DeletedTarget {
+	target: Target;
+	/** Workflows that were in its milestones; they still exist, unlinked. */
+	unlinkedWorkflowIds: string[];
+	/** Its planner workflow, now archived; null when it had none (or it no longer exists). */
+	archivedPlannerId: string | null;
+}
+
+/**
+ * Deletes a Target with its milestones, releases and log. Its workflows are
+ * unlinked, not deleted, and its planner workflow is archived (the flag only:
+ * whatever its status, it stops showing up as live work).
+ */
+export function deleteTarget(id: string): DeletedTarget {
+	ensureTargetsSchema();
+	const target = requireTarget(id);
+	return withTransaction(() => {
+		const database = open();
+		const at = now();
+		const unlinked = (
+			database
+				.prepare(
+					`SELECT id FROM workflows WHERE milestone_id IN (SELECT id FROM milestones WHERE target_id = ?)
+					 ORDER BY created_at, rowid`,
+				)
+				.all(id) as { id: string }[]
+		).map((r) => r.id);
+		database
+			.prepare(
+				`UPDATE workflows SET milestone_id = NULL, milestone_order = NULL, updated_at = ?
+				 WHERE milestone_id IN (SELECT id FROM milestones WHERE target_id = ?)`,
+			)
+			.run(at, id);
+		database.prepare("DELETE FROM target_releases WHERE target_id = ?").run(id);
+		database.prepare("DELETE FROM target_log WHERE target_id = ?").run(id);
+		database.prepare("DELETE FROM milestones WHERE target_id = ?").run(id);
+		database.prepare("DELETE FROM targets WHERE id = ?").run(id);
+		let archivedPlannerId: string | null = null;
+		if (target.plannerWorkflowId && getWorkflow(target.plannerWorkflowId)) {
+			markWorkflowArchived(target.plannerWorkflowId, at);
+			archivedPlannerId = target.plannerWorkflowId;
+		}
+		return { target, unlinkedWorkflowIds: unlinked, archivedPlannerId };
+	});
+}
+
+// --- Planner -------------------------------------------------------------
+
+/**
+ * Sets (or clears, with null) a Target's planner workflow. A workflow plans at
+ * most one Target (`workflow_is_planner`) and a planner sits outside every
+ * milestone, so a workflow that is in one is refused (`workflow_in_milestone`).
+ */
+export function setTargetPlanner(targetId: string, workflowId: string | null): Target {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	if (workflowId !== null) {
+		if (typeof workflowId !== "string" || workflowId.trim() === "") {
+			throw invalid([{ field: "workflowId", message: "must be a workflow id or null" }]);
+		}
+		const workflow = getWorkflow(workflowId);
+		if (!workflow) throw new TargetStoreError("unknown_workflow");
+		if (workflow.milestoneId) throw new TargetStoreError("workflow_in_milestone");
+		const other = plannerTargetOf(workflowId);
+		if (other && other.id !== targetId) throw new TargetStoreError("workflow_is_planner");
+	}
+	open()
+		.prepare("UPDATE targets SET planner_workflow_id = ?, updated_at = ? WHERE id = ?")
+		.run(workflowId, now(), targetId);
+	return readTarget(targetId) as Target;
+}
+
+export function setTargetPlannerPaused(targetId: string, paused: boolean): Target {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	open()
+		.prepare("UPDATE targets SET planner_paused = ?, updated_at = ? WHERE id = ?")
+		.run(paused ? 1 : 0, now(), targetId);
+	return readTarget(targetId) as Target;
+}
+
+// --- Milestones ----------------------------------------------------------
+
+export interface MilestoneInput {
+	title?: unknown;
+	description?: unknown;
+	position?: unknown;
+	createdBy?: unknown;
+	skipped?: unknown;
+}
+
+export function getMilestone(id: string): Milestone | null {
+	ensureTargetsSchema();
+	return readMilestone(id);
+}
+
+export function listMilestones(targetId: string): Milestone[] {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	return milestonesOf(targetId);
+}
+
+/**
+ * Adds a milestone at `position` (1-based; the ones from there on move down
+ * one), or at the end when it is absent or past the end.
+ */
+export function addMilestone(targetId: string, input: MilestoneInput): Milestone {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	if (input === null || typeof input !== "object") throw invalid([{ field: "body", message: "must be an object" }]);
+	const errors: TargetFieldError[] = [];
+	const title = requiredText(errors, "title", input.title, MAX_NAME, true);
+	const description = optionalText(errors, "description", input.description, MAX_TEXT) ?? "";
+	const position = optionalPosition(errors, "position", input.position);
+	let createdBy: MilestoneCreator = "operator";
+	if (input.createdBy !== undefined && input.createdBy !== null) {
+		if (MILESTONE_CREATORS.includes(input.createdBy as MilestoneCreator)) createdBy = input.createdBy as MilestoneCreator;
+		else errors.push({ field: "createdBy", message: `must be one of ${MILESTONE_CREATORS.join(", ")}` });
+	}
+	if (errors.length > 0) throw invalid(errors);
+	const id = crypto.randomUUID();
+	withTransaction(() => {
+		const ordered = milestonesOf(targetId).map((m) => m.id);
+		const index = position === undefined ? ordered.length : Math.min(position - 1, ordered.length);
+		const at = now();
+		open()
+			.prepare(
+				`INSERT INTO milestones (id, target_id, position, title, description, created_by, skipped, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+			)
+			.run(id, targetId, index + 1, title as string, description, createdBy, at, at);
+		ordered.splice(index, 0, id);
+		renumberMilestones(targetId, ordered);
+		touchTarget(targetId, at);
+	});
+	return readMilestone(id) as Milestone;
+}
+
+/** Edits a milestone's title, description or skip flag. */
+export function updateMilestone(targetId: string, milestoneId: string, input: MilestoneInput): Milestone {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	const milestone = requireMilestone(targetId, milestoneId);
+	if (input === null || typeof input !== "object") throw invalid([{ field: "body", message: "must be an object" }]);
+	const errors: TargetFieldError[] = [];
+	const title = requiredText(errors, "title", input.title, MAX_NAME, false);
+	const description = optionalText(errors, "description", input.description, MAX_TEXT);
+	const skipped = optionalBoolean(errors, "skipped", input.skipped);
+	if (errors.length > 0) throw invalid(errors);
+	const sets: string[] = [];
+	const params: (string | number)[] = [];
+	if (title !== undefined) {
+		sets.push("title = ?");
+		params.push(title);
+	}
+	if (description !== undefined) {
+		sets.push("description = ?");
+		params.push(description);
+	}
+	if (skipped !== undefined) {
+		sets.push("skipped = ?");
+		params.push(skipped ? 1 : 0);
+	}
+	if (sets.length === 0) return milestone;
+	const at = now();
+	open()
+		.prepare(`UPDATE milestones SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
+		.run(...params, at, milestone.id);
+	touchTarget(targetId, at);
+	return readMilestone(milestone.id) as Milestone;
+}
+
+/**
+ * Deletes an empty milestone and closes the gap in the positions. One that
+ * still has workflows is refused (`milestone_not_empty`): unlink or move them
+ * first. Its releases go with it; log entries about it stay, detached.
+ */
+export function deleteMilestone(targetId: string, milestoneId: string): Milestone {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	const milestone = requireMilestone(targetId, milestoneId);
+	const workflowIds = (
+		open().prepare("SELECT id FROM workflows WHERE milestone_id = ? ORDER BY milestone_order").all(milestone.id) as {
+			id: string;
+		}[]
+	).map((r) => r.id);
+	if (workflowIds.length > 0) throw new TargetStoreError("milestone_not_empty", { workflowIds });
+	withTransaction(() => {
+		const database = open();
+		database.prepare("DELETE FROM target_releases WHERE milestone_id = ?").run(milestone.id);
+		database.prepare("UPDATE target_log SET milestone_id = NULL WHERE milestone_id = ?").run(milestone.id);
+		database.prepare("DELETE FROM milestones WHERE id = ?").run(milestone.id);
+		renumberMilestones(targetId);
+		touchTarget(targetId);
+	});
+	return milestone;
+}
+
+/** Puts a Target's milestones in the given order. The list must be exactly its milestones, each once. */
+export function reorderMilestones(targetId: string, milestoneIds: unknown): Milestone[] {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	const current = milestonesOf(targetId).map((m) => m.id);
+	if (!Array.isArray(milestoneIds) || milestoneIds.some((id) => typeof id !== "string")) {
+		throw invalid([{ field: "milestoneIds", message: "must be a list of milestone ids" }]);
+	}
+	const ids = milestoneIds as string[];
+	const known = new Set(current);
+	const errors: TargetFieldError[] = [];
+	if (new Set(ids).size !== ids.length) errors.push({ field: "milestoneIds", message: "lists a milestone twice" });
+	const foreign = ids.filter((id) => !known.has(id));
+	if (foreign.length > 0) errors.push({ field: "milestoneIds", message: `not milestones of this target: ${foreign.join(", ")}` });
+	const missing = current.filter((id) => !ids.includes(id));
+	if (missing.length > 0) errors.push({ field: "milestoneIds", message: `missing milestones: ${missing.join(", ")}` });
+	if (errors.length > 0) throw invalid(errors);
+	withTransaction(() => {
+		renumberMilestones(targetId, ids);
+		touchTarget(targetId);
+	});
+	return milestonesOf(targetId);
+}
+
+/** Swaps a milestone with its neighbour above or below. At either end it is a no-op. */
+export function moveMilestone(targetId: string, milestoneId: string, direction: unknown): Milestone[] {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	const milestone = requireMilestone(targetId, milestoneId);
+	if (direction !== "up" && direction !== "down") {
+		throw invalid([{ field: "direction", message: "must be up or down" }]);
+	}
+	const ids = milestonesOf(targetId).map((m) => m.id);
+	const index = ids.indexOf(milestone.id);
+	const other = direction === "up" ? index - 1 : index + 1;
+	if (other < 0 || other >= ids.length) return milestonesOf(targetId);
+	[ids[index], ids[other]] = [ids[other], ids[index]];
+	return reorderMilestones(targetId, ids);
+}
+
+// --- Workflow links ------------------------------------------------------
+
+/** The milestone a new workflow is about to join: it must exist. Checked before anything is created. */
+export function requireMilestoneForLink(milestoneId: unknown): Milestone {
+	ensureTargetsSchema();
+	if (typeof milestoneId !== "string" || milestoneId.trim() === "") {
+		throw invalid([{ field: "milestoneId", message: "must be a milestone id" }]);
+	}
+	const milestone = readMilestone(milestoneId);
+	if (!milestone) throw new TargetStoreError("unknown_milestone");
+	return milestone;
+}
+
+/**
+ * Links a workflow to a milestone (or unlinks it with null). `order` is its
+ * 1-based position among the milestone's workflows; the ones from there on
+ * move down. Without `order` it goes last, or stays where it is when it is
+ * already in that milestone. Both milestones involved keep positions 1..k.
+ */
+export function setWorkflowMilestone(workflowId: string, milestoneId: string | null, order?: unknown): WorkflowTargetLink {
+	ensureTargetsSchema();
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new TargetStoreError("unknown_workflow");
+	const errors: TargetFieldError[] = [];
+	const position = optionalPosition(errors, "order", order);
+	if (errors.length > 0) throw invalid(errors);
+	const previous = workflow.milestoneId;
+	const previousMilestone = previous ? readMilestone(previous) : null;
+	if (milestoneId === null) {
+		if (previous) {
+			withTransaction(() => {
+				const at = now();
+				open()
+					.prepare("UPDATE workflows SET milestone_id = NULL, milestone_order = NULL, updated_at = ? WHERE id = ?")
+					.run(at, workflowId);
+				renumberMilestoneWorkflows(previous);
+				if (previousMilestone) touchTarget(previousMilestone.targetId, at);
+			});
+		}
+		return workflowTargetLink(workflowId);
+	}
+	const milestone = requireMilestoneForLink(milestoneId);
+	if (plannerTargetOf(workflowId)) throw new TargetStoreError("workflow_is_planner");
+	if (previous === milestone.id && position === undefined) return workflowTargetLink(workflowId);
+	withTransaction(() => {
+		const database = open();
+		const at = now();
+		const siblings = (
+			database
+				.prepare(
+					`SELECT id FROM workflows WHERE milestone_id = ? AND id != ?
+					 ORDER BY milestone_order IS NULL, milestone_order, created_at, rowid`,
+				)
+				.all(milestone.id, workflowId) as { id: string }[]
+		).map((r) => r.id);
+		const index = position === undefined ? siblings.length : Math.min(position - 1, siblings.length);
+		siblings.splice(index, 0, workflowId);
+		database
+			.prepare("UPDATE workflows SET milestone_id = ?, updated_at = ? WHERE id = ?")
+			.run(milestone.id, at, workflowId);
+		const update = database.prepare("UPDATE workflows SET milestone_order = ? WHERE id = ?");
+		siblings.forEach((id, i) => update.run(i + 1, id));
+		if (previous && previous !== milestone.id) {
+			renumberMilestoneWorkflows(previous);
+			if (previousMilestone && previousMilestone.targetId !== milestone.targetId) {
+				touchTarget(previousMilestone.targetId, at);
+			}
+		}
+		touchTarget(milestone.targetId, at);
+	});
+	return workflowTargetLink(workflowId);
+}
+
+/** What one workflow shows about its Target: the milestone it is in, or the Target it plans. */
+export function workflowTargetLink(workflowId: string): WorkflowTargetLink {
+	ensureTargetsSchema();
+	const unlinked: WorkflowTargetLink = { target: null, milestone: null, milestoneOrder: null, plannerOf: null };
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) return unlinked;
+	const planned = plannerTargetOf(workflowId);
+	const plannerOf = planned ? { id: planned.id, name: planned.name } : null;
+	const milestone = workflow.milestoneId ? readMilestone(workflow.milestoneId) : null;
+	const target = milestone ? readTarget(milestone.targetId) : null;
+	if (!milestone || !target) return { ...unlinked, plannerOf };
+	const linked = linkedWorkflows([milestone.id]);
+	const order = (linked.get(milestone.id) ?? []).find((w) => w.id === workflowId)?.order ?? null;
+	return {
+		target: { id: target.id, name: target.name },
+		milestone: { id: milestone.id, position: milestone.position, title: milestone.title, status: statusOf(milestone, linked) },
+		milestoneOrder: order,
+		plannerOf,
+	};
+}
+
+/**
+ * The same for every workflow that is in a milestone or plans a Target, in a
+ * few queries — for listings, where one lookup per workflow would add up.
+ * Workflows absent from the map are in no Target.
+ */
+export function workflowTargetLinks(): Map<string, WorkflowTargetLink> {
+	ensureTargetsSchema();
+	const database = open();
+	const targets = new Map(
+		(database.prepare("SELECT * FROM targets").all() as Record<string, unknown>[])
+			.map(rowToTarget)
+			.map((t) => [t.id, t]),
+	);
+	const milestones = (database.prepare("SELECT * FROM milestones").all() as Record<string, unknown>[]).map(rowToMilestone);
+	const linked = linkedWorkflows(milestones.map((m) => m.id));
+	const links = new Map<string, WorkflowTargetLink>();
+	for (const milestone of milestones) {
+		const target = targets.get(milestone.targetId);
+		if (!target) continue;
+		const ref: MilestoneRef = {
+			id: milestone.id,
+			position: milestone.position,
+			title: milestone.title,
+			status: statusOf(milestone, linked),
+		};
+		for (const workflow of linked.get(milestone.id) ?? []) {
+			links.set(workflow.id, {
+				target: { id: target.id, name: target.name },
+				milestone: ref,
+				milestoneOrder: workflow.order,
+				plannerOf: null,
+			});
+		}
+	}
+	for (const target of targets.values()) {
+		if (!target.plannerWorkflowId) continue;
+		const existing = links.get(target.plannerWorkflowId);
+		const plannerOf = { id: target.id, name: target.name };
+		links.set(
+			target.plannerWorkflowId,
+			existing ? { ...existing, plannerOf } : { target: null, milestone: null, milestoneOrder: null, plannerOf },
+		);
+	}
+	return links;
+}
+
+// --- Releases and log ----------------------------------------------------
+
+export interface ReleaseInput {
+	milestoneId?: unknown;
+	version?: unknown;
+	tag?: unknown;
+	notes?: unknown;
+	links?: unknown;
+}
+
+/**
+ * Records a milestone's release (and a `release` log entry saying so). A
+ * milestone normally gets one; recording another keeps both, and the
+ * milestone shows the latest.
+ */
+export function recordTargetRelease(targetId: string, input: ReleaseInput): TargetRelease {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	if (input === null || typeof input !== "object") throw invalid([{ field: "body", message: "must be an object" }]);
+	const errors: TargetFieldError[] = [];
+	if (input.milestoneId === undefined || input.milestoneId === null || input.milestoneId === "") {
+		errors.push({ field: "milestoneId", message: "is required" });
+	}
+	const version = requiredText(errors, "version", input.version, MAX_VERSION, true);
+	const tag = optionalText(errors, "tag", input.tag, MAX_TAG) ?? "";
+	const notes = optionalText(errors, "notes", input.notes, MAX_TEXT) ?? "";
+	const links: ReleaseLink[] = [];
+	if (input.links !== undefined && input.links !== null) {
+		if (!Array.isArray(input.links) || input.links.length > MAX_LINKS) {
+			errors.push({ field: "links", message: `must be a list of at most ${MAX_LINKS} {label, url}` });
+		} else {
+			input.links.forEach((link: unknown, i: number) => {
+				const entry = link as Record<string, unknown> | null;
+				const url = entry && typeof entry === "object" && typeof entry.url === "string" ? entry.url.trim() : "";
+				const label = entry && typeof entry === "object" && typeof entry.label === "string" ? entry.label.trim() : "";
+				if (url === "" || url.length > MAX_URL || label.length > MAX_NAME) {
+					errors.push({ field: `links[${i}]`, message: "needs a url (and an optional label)" });
+				} else {
+					links.push({ label: label || url, url });
+				}
+			});
+		}
+	}
+	if (errors.length > 0) throw invalid(errors);
+	const milestone = requireMilestone(targetId, input.milestoneId);
+	const id = crypto.randomUUID();
+	withTransaction(() => {
+		const at = now();
+		open()
+			.prepare(
+				`INSERT INTO target_releases (id, target_id, milestone_id, version, tag, notes, links, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(id, targetId, milestone.id, version as string, tag, notes, JSON.stringify(links), at);
+		insertLog(targetId, milestone.id, "release", `Release ${version}${tag ? ` (tag ${tag})` : ""} recorded for M${milestone.position} · ${milestone.title}.`, at);
+		touchTarget(targetId, at);
+	});
+	return rowToRelease(open().prepare("SELECT * FROM target_releases WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+export function listTargetReleases(targetId: string): TargetRelease[] {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	return (
+		open()
+			.prepare("SELECT * FROM target_releases WHERE target_id = ? ORDER BY created_at DESC, rowid DESC")
+			.all(targetId) as Record<string, unknown>[]
+	).map(rowToRelease);
+}
+
+export interface LogInput {
+	kind?: unknown;
+	message?: unknown;
+	milestoneId?: unknown;
+}
+
+function insertLog(targetId: string, milestoneId: string | null, kind: TargetLogKind, message: string, at: string): string {
+	const id = crypto.randomUUID();
+	open()
+		.prepare("INSERT INTO target_log (id, target_id, milestone_id, kind, message, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+		.run(id, targetId, milestoneId, kind, message, at);
+	return id;
+}
+
+/** Adds an entry to a Target's log (its timeline). */
+export function addTargetLog(targetId: string, input: LogInput): TargetLogEntry {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	if (input === null || typeof input !== "object") throw invalid([{ field: "body", message: "must be an object" }]);
+	const errors: TargetFieldError[] = [];
+	if (!TARGET_LOG_KINDS.includes(input.kind as TargetLogKind)) {
+		errors.push({ field: "kind", message: `must be one of ${TARGET_LOG_KINDS.join(", ")}` });
+	}
+	const message = requiredText(errors, "message", input.message, MAX_LOG_MESSAGE, true);
+	if (errors.length > 0) throw invalid(errors);
+	const milestoneId =
+		input.milestoneId === undefined || input.milestoneId === null || input.milestoneId === ""
+			? null
+			: requireMilestone(targetId, input.milestoneId).id;
+	const at = now();
+	const id = withTransaction(() => {
+		const logId = insertLog(targetId, milestoneId, input.kind as TargetLogKind, message as string, at);
+		touchTarget(targetId, at);
+		return logId;
+	});
+	return rowToLog(open().prepare("SELECT * FROM target_log WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+/** Newest first. */
+export function listTargetLog(targetId: string, limit: number = TARGET_LOG_LIMIT): TargetLogEntry[] {
+	ensureTargetsSchema();
+	requireTarget(targetId);
+	return (
+		open()
+			.prepare("SELECT * FROM target_log WHERE target_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+			.all(targetId, limit) as Record<string, unknown>[]
+	).map(rowToLog);
+}
+
+// --- Read models ---------------------------------------------------------
+
+export type TargetArchivedFilter = "exclude" | "include" | "only";
+
+/**
+ * The Targets list, most recently changed first. `q` matches the name or the
+ * goal, case-insensitively. Archived Targets are left out unless asked for.
+ */
+export function listTargets(options: { q?: string; archived?: TargetArchivedFilter } = {}): TargetListItem[] {
+	ensureTargetsSchema();
+	const database = open();
+	const archived = options.archived ?? "exclude";
+	const where =
+		archived === "exclude" ? "WHERE archived_at IS NULL" : archived === "only" ? "WHERE archived_at IS NOT NULL" : "";
+	let targets = (
+		database.prepare(`SELECT * FROM targets ${where} ORDER BY updated_at DESC, rowid DESC`).all() as Record<
+			string,
+			unknown
+		>[]
+	).map(rowToTarget);
+	const q = options.q?.trim().toLowerCase();
+	if (q) targets = targets.filter((t) => t.name.toLowerCase().includes(q) || t.goal.toLowerCase().includes(q));
+	if (targets.length === 0) return [];
+	const placeholders = targets.map(() => "?").join(", ");
+	const milestones = (
+		database
+			.prepare(`SELECT * FROM milestones WHERE target_id IN (${placeholders}) ORDER BY position, created_at, rowid`)
+			.all(...targets.map((t) => t.id)) as Record<string, unknown>[]
+	).map(rowToMilestone);
+	const linked = linkedWorkflows(milestones.map((m) => m.id));
+	return targets.map((target) => {
+		const own = milestones.filter((m) => m.targetId === target.id);
+		const statuses = own.map((m) => statusOf(m, linked));
+		const currentIndex = statuses.findIndex((s) => s !== "done" && s !== "skipped");
+		const current = currentIndex === -1 ? null : own[currentIndex];
+		return {
+			id: target.id,
+			name: target.name,
+			status: target.status,
+			displayStatus: displayStatusOf(target.status, target.plannerPaused),
+			plannerPaused: target.plannerPaused,
+			plannerWorkflowId: target.plannerWorkflowId,
+			milestoneCount: own.length,
+			milestonesDone: statuses.filter((s) => s === "done").length,
+			milestoneStatuses: statuses,
+			currentMilestone: current
+				? { id: current.id, position: current.position, title: current.title, status: statuses[currentIndex] }
+				: null,
+			updatedAt: target.updatedAt,
+			archivedAt: target.archivedAt,
+		};
+	});
+}
+
+/** One Target with its milestones (each with its workflows and latest release), releases, log and planner. */
+export function getTargetDetail(id: string): TargetDetail | null {
+	ensureTargetsSchema();
+	const target = readTarget(id);
+	if (!target) return null;
+	const database = open();
+	const milestones = milestonesOf(id);
+	const linked = linkedWorkflows(milestones.map((m) => m.id));
+	const releases = (
+		database
+			.prepare("SELECT * FROM target_releases WHERE target_id = ? ORDER BY created_at DESC, rowid DESC")
+			.all(id) as Record<string, unknown>[]
+	).map(rowToRelease);
+	const log = (
+		database
+			.prepare("SELECT * FROM target_log WHERE target_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+			.all(id, TARGET_LOG_LIMIT) as Record<string, unknown>[]
+	).map(rowToLog);
+	const plannerWorkflow = target.plannerWorkflowId ? getWorkflow(target.plannerWorkflowId) : null;
+	return {
+		id: target.id,
+		name: target.name,
+		status: target.status,
+		displayStatus: displayStatusOf(target.status, target.plannerPaused),
+		plannerPaused: target.plannerPaused,
+		goal: target.goal,
+		doneCriteria: target.doneCriteria,
+		instructions: target.instructions,
+		workdirs: target.workdirs,
+		releaseTagPattern: target.releaseTagPattern,
+		planner: plannerWorkflow
+			? { workflowId: plannerWorkflow.id, name: plannerWorkflow.name, status: plannerWorkflow.status }
+			: null,
+		milestones: milestones.map((milestone) => {
+			const latest = releases.find((r) => r.milestoneId === milestone.id) ?? null;
+			return {
+				id: milestone.id,
+				position: milestone.position,
+				title: milestone.title,
+				description: milestone.description,
+				createdBy: milestone.createdBy,
+				skipped: milestone.skipped,
+				status: statusOf(milestone, linked),
+				workflows: (linked.get(milestone.id) ?? []).map((w) => ({
+					id: w.id,
+					name: w.name,
+					status: w.status,
+					order: w.order,
+					progress: stepProgress(w.id),
+				})),
+				release: latest
+					? { id: latest.id, version: latest.version, tag: latest.tag, createdAt: latest.createdAt }
+					: null,
+			};
+		}),
+		releases: releases.map(({ targetId: _targetId, ...release }) => release),
+		log: log.map(({ targetId: _targetId, ...entry }) => entry),
+		createdAt: target.createdAt,
+		updatedAt: target.updatedAt,
+		archivedAt: target.archivedAt,
+	};
+}

@@ -6,6 +6,7 @@ import { ProgressBar } from "../components/Progress.tsx";
 import { usePermissions } from "../hooks/usePermissions.ts";
 import { prettyPath, relativeTime } from "../lib/format.ts";
 import { filterBySchedule, type ScheduleFilter } from "../lib/scheduleView.ts";
+import { milestoneSizes, targetsOfWorkflows } from "../lib/targets.ts";
 import {
 	type ArchiveFilter,
 	emptyListMessage,
@@ -13,6 +14,8 @@ import {
 	type OriginFilter,
 	scopeByArchive,
 	type StatusFilter as Filter,
+	TARGET_FILTER_ALL,
+	type TargetFilter,
 } from "../lib/workflowFilter.ts";
 import {
 	type AppliedFilterKey,
@@ -68,18 +71,24 @@ function useWorkflowFilters(workflows: Workflow[]) {
 	const [originFilter, setOriginFilter] = useState<OriginFilter>("all");
 	const [archive, setArchiveState] = useState<ArchiveFilter>("active");
 	const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>("all");
+	const [targetFilter, setTargetFilter] = useState<TargetFilter>(TARGET_FILTER_ALL);
 
 	const scoped = useMemo(() => scopeByArchive(workflows, archive), [workflows, archive]);
 	const visible = useMemo(
-		() => filterBySchedule(filterAndSort(workflows, query, filter, originFilter, archive), scheduleFilter),
-		[workflows, query, filter, originFilter, archive, scheduleFilter],
+		() => filterBySchedule(filterAndSort(workflows, query, filter, originFilter, archive, "all", targetFilter), scheduleFilter),
+		[workflows, query, filter, originFilter, archive, scheduleFilter, targetFilter],
 	);
 	const state = useMemo<WorkflowFilterState>(
-		() => ({ query, status: filter, origin: originFilter, archive, schedule: scheduleFilter }),
-		[query, filter, originFilter, archive, scheduleFilter],
+		() => ({ query, status: filter, origin: originFilter, archive, schedule: scheduleFilter, target: targetFilter }),
+		[query, filter, originFilter, archive, scheduleFilter, targetFilter],
 	);
+	// The Targets the workflows belong to, for the popover's Target section and its chip label.
+	const targets = useMemo(() => targetsOfWorkflows(workflows), [workflows]);
+	const targetNames = useMemo(() => new Map(targets.map((t) => [t.id, t.name])), [targets]);
+	// The "k" of a card's "i/k": how many workflows each milestone holds.
+	const sizes = useMemo(() => milestoneSizes(workflows), [workflows]);
 	const counts = useMemo(() => countFilterOptions(workflows, state), [workflows, state]);
-	const applied = useMemo(() => appliedFilters(state), [state]);
+	const applied = useMemo(() => appliedFilters(state, targetNames), [state, targetNames]);
 
 	// Switching sides of the archive changes which statuses exist (archived work
 	// is only ever completed/failed), so a status picked on the other side
@@ -95,6 +104,7 @@ function useWorkflowFilters(workflows: Workflow[]) {
 		setOriginFilter(DEFAULT_FILTER_STATE.origin);
 		setArchiveState(DEFAULT_FILTER_STATE.archive);
 		setScheduleFilter(DEFAULT_FILTER_STATE.schedule);
+		setTargetFilter(DEFAULT_FILTER_STATE.target);
 	};
 
 	const removeApplied = (key: AppliedFilterKey): void => {
@@ -102,6 +112,7 @@ function useWorkflowFilters(workflows: Workflow[]) {
 		else if (key === "status") setFilter("all");
 		else if (key === "origin") setOriginFilter("all");
 		else if (key === "archive") setArchive("active");
+		else if (key === "target") setTargetFilter(TARGET_FILTER_ALL);
 		else setScheduleFilter("all");
 	};
 
@@ -114,6 +125,10 @@ function useWorkflowFilters(workflows: Workflow[]) {
 		setOriginFilter,
 		scheduleFilter,
 		setScheduleFilter,
+		targetFilter,
+		setTargetFilter,
+		targets,
+		sizes,
 		archive,
 		setArchive,
 		scoped,
@@ -256,6 +271,7 @@ export function WorkflowList({
 							workflow={workflow}
 							selected={workflow.id === selectedId}
 							onSelect={onSelect}
+							milestoneSize={workflow.milestone ? (filters.sizes.get(workflow.milestone.id) ?? null) : null}
 						/>
 					))
 				)}
@@ -281,10 +297,13 @@ function WorkflowCard({
 	workflow,
 	selected,
 	onSelect,
+	milestoneSize,
 }: {
 	workflow: Workflow;
 	selected: boolean;
 	onSelect: (id: string) => void;
+	/** How many workflows its milestone holds (the "k" of "i/k"); null when it is in none. */
+	milestoneSize: number | null;
 }): React.JSX.Element {
 	return (
 		<button
@@ -349,7 +368,57 @@ function WorkflowCard({
 			<span className={styles.cardPath} title={workflow.workdir ?? undefined}>
 				{prettyPath(workflow.workdir) || "—"}
 			</span>
+
+			{/* Its Target, under the directory: the target's name, then the milestone,
+			    with its place in the milestone on the right. The planner of a
+			    Target has its own violet line. A workflow in no Target is as before. */}
+			<TargetChip workflow={workflow} milestoneSize={milestoneSize} />
 		</button>
+	);
+}
+
+/** The card's Target line: two lines (Target; "M<n> · title") with "i/k" on the right, or the planner's line. */
+function TargetChip({ workflow, milestoneSize }: { workflow: Workflow; milestoneSize: number | null }): React.JSX.Element | null {
+	if (workflow.plannerOf) {
+		return (
+			<span className={`${styles.targetChip} ${styles.targetChipPlanner}`} title={`Planner of ${workflow.plannerOf.name}`} data-target-chip="planner">
+				<TargetChipGlyph />
+				<span className={styles.targetChipText}>
+					<span className={styles.targetChipName}>{workflow.plannerOf.name}</span>
+					<span className={styles.targetChipSub}>Planner of this target</span>
+				</span>
+			</span>
+		);
+	}
+	if (!workflow.target || !workflow.milestone) return null;
+	const position = workflow.milestoneOrder ?? null;
+	const milestone = `M${workflow.milestone.position} · ${workflow.milestone.title}`;
+	return (
+		<span className={styles.targetChip} title={`${workflow.target.name} › ${milestone}`} data-target-chip="linked">
+			<TargetChipGlyph />
+			<span className={styles.targetChipText}>
+				<span className={styles.targetChipName}>{workflow.target.name}</span>
+				<span className={styles.targetChipSub}>{milestone}</span>
+			</span>
+			{position !== null && (
+				<span
+					className={styles.targetChipPos}
+					title={`Workflow ${position}${milestoneSize ? ` of ${milestoneSize}` : ""} in this milestone`}
+				>
+					{milestoneSize ? `${position}/${milestoneSize}` : position}
+				</span>
+			)}
+		</span>
+	);
+}
+
+function TargetChipGlyph(): React.JSX.Element {
+	return (
+		<svg className={styles.targetChipGlyph} viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+			<circle cx="12" cy="12" r="9" />
+			<circle cx="12" cy="12" r="4.5" />
+			<circle cx="12" cy="12" r="1" fill="currentColor" />
+		</svg>
 	);
 }
 
@@ -379,6 +448,9 @@ function FilterToolbar({
 	setOriginFilter,
 	scheduleFilter,
 	setScheduleFilter,
+	targetFilter,
+	setTargetFilter,
+	targets,
 	archive,
 	setArchive,
 	state,
@@ -431,6 +503,9 @@ function FilterToolbar({
 					onOriginChange={setOriginFilter}
 					schedule={scheduleFilter}
 					onScheduleChange={setScheduleFilter}
+					target={targetFilter}
+					onTargetChange={setTargetFilter}
+					targets={targets}
 					onClearAll={clearAll}
 					leadingSection={isRail ? <StatusSection value={filter} counts={counts.status} onChange={setFilter} /> : undefined}
 				/>
@@ -479,7 +554,7 @@ export function AllWorkflowsPage({
 	onBack: () => void;
 }): React.JSX.Element {
 	const filters = useWorkflowFilters(workflows);
-	const { query, filter, originFilter, archive, scheduleFilter, scoped, visible } = filters;
+	const { query, filter, originFilter, archive, scheduleFilter, targetFilter, scoped, visible } = filters;
 	const [page, setPage] = useState(1);
 	const empty = emptyListMessage(workflows.length, scoped.length, archive);
 
@@ -497,7 +572,7 @@ export function AllWorkflowsPage({
 	// search you've just retyped is never the page you want.
 	useEffect(() => {
 		setPage(1);
-	}, [query, filter, originFilter, archive, scheduleFilter]);
+	}, [query, filter, originFilter, archive, scheduleFilter, targetFilter]);
 
 	return (
 		<section className={styles.page} aria-label="All workflows">
@@ -538,6 +613,7 @@ export function AllWorkflowsPage({
 								workflow={workflow}
 								selected={workflow.id === selectedId}
 								onSelect={onSelect}
+								milestoneSize={workflow.milestone ? (filters.sizes.get(workflow.milestone.id) ?? null) : null}
 							/>
 						))}
 					</div>

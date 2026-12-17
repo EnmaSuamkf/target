@@ -812,3 +812,213 @@ test("read_memory and update_memory against a real hub: refusal without approval
 		fs.rmSync(home, { recursive: true, force: true });
 	}
 });
+
+// --- Targets tools (hub/targets-store.ts; /api/targets) ---------------------
+
+const TARGET_TOOLS = [
+	"list_targets",
+	"get_target",
+	"create_target",
+	"update_target",
+	"set_target_status",
+	"add_milestone",
+	"update_milestone",
+	"move_milestone",
+	"set_workflow_milestone",
+	"record_target_release",
+	"add_target_note",
+	"set_target_planner",
+	"pause_target_planner",
+	"resume_target_planner",
+];
+
+test("the 14 Targets tools are listed, and there is no delete_target", async () => {
+	const names = (await listTools()).map((t) => t.name);
+	for (const name of TARGET_TOOLS) assert.ok(names.includes(name), `${name} is listed`);
+	assert.equal(names.filter((n) => TARGET_TOOLS.includes(n)).length, 14);
+	assert.ok(!names.includes("delete_target"), "no delete_target tool");
+	assert.deepEqual(names.filter((n) => /delete.*(target|milestone)/.test(n)), [], "no tool deletes a Target or a milestone");
+});
+
+test("the Targets tools take the context's inputs", async () => {
+	const tools = new Map((await listTools()).map((t) => [t.name, t.inputSchema]));
+	const expected = {
+		list_targets: [[], ["q"]],
+		get_target: [["targetId"], ["targetId"]],
+		create_target: [["name"], ["name", "goal", "doneCriteria", "instructions", "workdirs", "releaseTagPattern"]],
+		update_target: [["targetId"], ["targetId", "name", "goal", "doneCriteria", "instructions", "workdirs", "releaseTagPattern"]],
+		set_target_status: [["targetId", "status"], ["targetId", "status"]],
+		add_milestone: [["targetId", "title"], ["targetId", "title", "description", "position", "createdBy"]],
+		update_milestone: [["targetId", "milestoneId"], ["targetId", "milestoneId", "title", "description", "skipped"]],
+		move_milestone: [["targetId", "milestoneId", "direction"], ["targetId", "milestoneId", "direction"]],
+		set_workflow_milestone: [["workflowId", "milestoneId"], ["workflowId", "milestoneId", "order"]],
+		record_target_release: [["targetId", "milestoneId", "version"], ["targetId", "milestoneId", "version", "tag", "notes", "links"]],
+		add_target_note: [["targetId", "message"], ["targetId", "message", "kind", "milestoneId"]],
+		set_target_planner: [["targetId", "workflowId"], ["targetId", "workflowId"]],
+		pause_target_planner: [["targetId"], ["targetId"]],
+		resume_target_planner: [["targetId"], ["targetId"]],
+	};
+	for (const [name, [required, properties]] of Object.entries(expected)) {
+		const schema = tools.get(name);
+		assert.deepEqual((schema.required ?? []).slice().sort(), required.slice().sort(), `${name} required`);
+		assert.deepEqual(Object.keys(schema.properties).sort(), properties.slice().sort(), `${name} properties`);
+		assert.equal(schema.additionalProperties, false, `${name} takes nothing else`);
+	}
+	assert.deepEqual(tools.get("set_target_status").properties.status.enum, ["draft", "active", "achieved", "abandoned"]);
+	assert.deepEqual(tools.get("move_milestone").properties.direction.enum, ["up", "down"]);
+	assert.deepEqual(tools.get("add_milestone").properties.createdBy.enum, ["operator", "planner"]);
+	assert.deepEqual(tools.get("add_target_note").properties.kind.enum, ["wake", "decision", "release", "fail", "operator"]);
+	assert.deepEqual(tools.get("set_workflow_milestone").properties.milestoneId.type, ["string", "null"]);
+	assert.deepEqual(tools.get("set_target_planner").properties.workflowId.type, ["string", "null"]);
+	assert.ok(tools.get("create_workflow").properties.milestoneId, "create_workflow takes milestoneId");
+	assert.ok(tools.get("clone_workflow").properties.milestoneId, "clone_workflow takes milestoneId");
+});
+
+test("each Targets tool sends its method, path and body to the hub", async () => {
+	const links = [{ label: "PR", url: "https://example.com/pr/1" }];
+	const cases = [
+		["list_targets", {}, "GET", "/api/targets", undefined],
+		["list_targets", { q: "lfc ai" }, "GET", "/api/targets?q=lfc%20ai", undefined],
+		["get_target", { targetId: "t 1" }, "GET", "/api/targets/t%201", undefined],
+		[
+			"create_target",
+			{ name: "T", goal: "g", doneCriteria: "d", instructions: "i", workdirs: ["/w"], releaseTagPattern: "t-v0.N.0" },
+			"POST",
+			"/api/targets",
+			{ name: "T", goal: "g", doneCriteria: "d", instructions: "i", workdirs: ["/w"], releaseTagPattern: "t-v0.N.0" },
+		],
+		["create_target", { name: "Only name" }, "POST", "/api/targets", { name: "Only name" }],
+		["update_target", { targetId: "t1", goal: "new goal", workdirs: [] }, "PATCH", "/api/targets/t1", { goal: "new goal", workdirs: [] }],
+		["set_target_status", { targetId: "t1", status: "active" }, "PATCH", "/api/targets/t1", { status: "active" }],
+		["add_milestone", { targetId: "t1", title: "M1" }, "POST", "/api/targets/t1/milestones", { title: "M1" }],
+		[
+			"add_milestone",
+			{ targetId: "t1", title: "M0", description: "first", position: 1, createdBy: "planner" },
+			"POST",
+			"/api/targets/t1/milestones",
+			{ title: "M0", description: "first", position: 1, createdBy: "planner" },
+		],
+		[
+			"update_milestone",
+			{ targetId: "t1", milestoneId: "m 1", title: "Renamed", skipped: true },
+			"PATCH",
+			"/api/targets/t1/milestones/m%201",
+			{ title: "Renamed", skipped: true },
+		],
+		["update_milestone", { targetId: "t1", milestoneId: "m1", skipped: false }, "PATCH", "/api/targets/t1/milestones/m1", { skipped: false }],
+		[
+			"set_workflow_milestone",
+			{ workflowId: "w1", milestoneId: "m1", order: 2 },
+			"PATCH",
+			"/api/workflows/w1/milestone",
+			{ milestoneId: "m1", order: 2 },
+		],
+		["set_workflow_milestone", { workflowId: "w1", milestoneId: null }, "PATCH", "/api/workflows/w1/milestone", { milestoneId: null }],
+		[
+			"record_target_release",
+			{ targetId: "t1", milestoneId: "m1", version: "v0.1.0", tag: "t-v0.1.0", notes: "n", links },
+			"POST",
+			"/api/targets/t1/releases",
+			{ milestoneId: "m1", version: "v0.1.0", tag: "t-v0.1.0", notes: "n", links },
+		],
+		["add_target_note", { targetId: "t1", message: "chose B" }, "POST", "/api/targets/t1/log", { kind: "decision", message: "chose B" }],
+		[
+			"add_target_note",
+			{ targetId: "t1", message: "operator says", kind: "operator", milestoneId: "m1" },
+			"POST",
+			"/api/targets/t1/log",
+			{ kind: "operator", message: "operator says", milestoneId: "m1" },
+		],
+		["set_target_planner", { targetId: "t1", workflowId: "w9" }, "PUT", "/api/targets/t1/planner", { workflowId: "w9" }],
+		["set_target_planner", { targetId: "t1", workflowId: null }, "PUT", "/api/targets/t1/planner", { workflowId: null }],
+		["pause_target_planner", { targetId: "t1" }, "POST", "/api/targets/t1/planner/pause", undefined],
+		["resume_target_planner", { targetId: "t1" }, "POST", "/api/targets/t1/planner/resume", undefined],
+	];
+	await withHub(
+		() => ({ payload: { target: { id: "t1" } } }),
+		async (server, captured) => {
+			let id = 200;
+			for (const [name, args, method, url, body] of cases) {
+				const before = captured.length;
+				const reply = await server.request({ jsonrpc: "2.0", id: id++, method: "tools/call", params: { name, arguments: args } });
+				assert.equal(reply.result.isError, undefined, `${name} ${JSON.stringify(args)}: ${reply.result.content[0].text}`);
+				assert.equal(captured.length, before + 1, `${name} makes one request`);
+				const sent = captured[before];
+				assert.equal(sent.method, method, `${name} method`);
+				assert.equal(sent.url, url, `${name} path`);
+				assert.deepEqual(sent.body, body, `${name} body`);
+				assert.equal(sent.auth, "Bearer test-admin-token");
+			}
+		},
+	);
+});
+
+test("move_milestone reads the order, swaps the neighbours and PUTs the order route", async () => {
+	const target = { id: "t1", milestones: [{ id: "m1" }, { id: "m2" }, { id: "m3" }] };
+	const respond = ({ method }) => ({ payload: method === "GET" ? { target } : { target: { id: "t1", reordered: true } } });
+	await withHub(respond, async (server, captured) => {
+		const call = (id, args) =>
+			server.request({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "move_milestone", arguments: args } });
+
+		await call(300, { targetId: "t1", milestoneId: "m2", direction: "up" });
+		assert.deepEqual(
+			captured.map((c) => [c.method, c.url, c.body]),
+			[
+				["GET", "/api/targets/t1", undefined],
+				["PUT", "/api/targets/t1/milestones/order", { milestoneIds: ["m2", "m1", "m3"] }],
+			],
+		);
+
+		captured.length = 0;
+		await call(301, { targetId: "t1", milestoneId: "m2", direction: "down" });
+		assert.deepEqual(captured[1].body, { milestoneIds: ["m1", "m3", "m2"] });
+
+		captured.length = 0;
+		const atTop = await call(302, { targetId: "t1", milestoneId: "m1", direction: "up" });
+		assert.equal(captured.length, 1, "at the top: read only, no PUT");
+		assert.equal(JSON.parse(atTop.result.content[0].text).moved, false);
+
+		captured.length = 0;
+		const unknown = await call(303, { targetId: "t1", milestoneId: "nope", direction: "down" });
+		assert.equal(unknown.result.isError, true);
+		assert.match(unknown.result.content[0].text, /unknown_milestone/);
+		assert.equal(captured.length, 1, "an unknown milestone sends no PUT");
+	});
+});
+
+test("create_workflow and clone_workflow send milestoneId; a clone without it sends none", async () => {
+	const created = await callTool("create_workflow", { name: "wf", runner: "claude", milestoneId: "m1" });
+	assert.equal(created.captured[0].url, "/api/workflows");
+	assert.equal(created.captured[0].body.milestoneId, "m1");
+	const plainCreate = await callTool("create_workflow", { name: "wf", runner: "claude" });
+	assert.ok(!("milestoneId" in plainCreate.captured[0].body));
+
+	const form = { workflowId: "src", name: "copy", runner: "claude", sandbox: "host" };
+	const cloned = await callTool("clone_workflow", { ...form, milestoneId: "m2" });
+	assert.equal(cloned.captured[0].url, "/api/workflows/src/clone");
+	assert.equal(cloned.captured[0].body.milestoneId, "m2");
+	const clonedPlain = await callTool("clone_workflow", { workflowId: "src", milestoneId: "m3" });
+	assert.deepEqual(clonedPlain.captured[0].body, { milestoneId: "m3" }, "a plain copy carries it too");
+	const notLinked = await callTool("clone_workflow", form);
+	assert.ok(!("milestoneId" in notLinked.captured[0].body), "omitted = the clone is in no milestone");
+});
+
+test("the hub's Targets refusals reach the agent as tool errors with their code", async () => {
+	const refused = await callTool("set_workflow_milestone", { workflowId: "planner", milestoneId: "m1" }, () => ({
+		status: 409,
+		payload: { error: "workflow_is_planner" },
+	}));
+	assert.equal(refused.reply.result.isError, true);
+	assert.match(refused.reply.result.content[0].text, /workflow_is_planner/);
+
+	const invalid = await callTool("add_target_note", { targetId: "t1", message: "x", kind: "gossip" }, () => ({
+		status: 400,
+		payload: { error: "invalid_target", errors: [{ field: "kind", message: "must be one of …" }] },
+	}));
+	assert.equal(invalid.reply.result.isError, true);
+	assert.match(invalid.reply.result.content[0].text, /invalid_target/);
+
+	const missing = await callTool("set_target_planner", { targetId: "t1" });
+	assert.equal(missing.reply.result.isError, true, "workflowId must be sent (null clears)");
+	assert.equal(missing.captured.length, 0, "nothing reaches the hub");
+});

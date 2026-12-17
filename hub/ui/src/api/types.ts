@@ -364,8 +364,162 @@ export interface Workflow {
 	schedule?: WorkflowSchedule | null;
 	/** When it runs next — set only on a series' ARMED instance. */
 	nextRunAt?: string | null;
+	/**
+	 * Targets (hub/targets-store.ts): the Target and milestone this workflow is
+	 * in, its 1-based place among the milestone's workflows, and the Target it
+	 * is the planner of. Null when none; absent on a hub that predates Targets.
+	 */
+	target?: { id: string; name: string } | null;
+	milestone?: MilestoneRef | null;
+	milestoneOrder?: number | null;
+	plannerOf?: { id: string; name: string } | null;
 	createdAt: string;
 	updatedAt: string;
+}
+
+// --- Targets (hub/targets-store.ts; GET/POST /api/targets…) -------------------
+
+/** A Target's stored status. A paused planner is the separate `plannerPaused` flag. */
+export type TargetStatus = "draft" | "active" | "achieved" | "abandoned";
+/** What a Target shows: `paused` while it is active and its planner is paused. */
+export type TargetDisplayStatus = TargetStatus | "paused";
+/** Derived from the milestone's workflows on every read; only `skipped` is set by hand. */
+export type MilestoneStatus = "skipped" | "planned" | "failed" | "done" | "waiting" | "ready" | "running";
+export type MilestoneCreator = "operator" | "planner";
+export type TargetLogKind = "wake" | "decision" | "release" | "fail" | "operator";
+export type TargetArchivedFilter = "exclude" | "include" | "only";
+
+export interface MilestoneRef {
+	id: string;
+	position: number;
+	title: string;
+	status: MilestoneStatus;
+}
+
+/** One row of GET /api/targets. */
+export interface TargetSummary {
+	id: string;
+	name: string;
+	status: TargetStatus;
+	displayStatus: TargetDisplayStatus;
+	plannerPaused: boolean;
+	plannerWorkflowId: string | null;
+	milestoneCount: number;
+	milestonesDone: number;
+	/** One per milestone, in position order. */
+	milestoneStatuses: MilestoneStatus[];
+	/** The first milestone that is neither done nor skipped. */
+	currentMilestone: MilestoneRef | null;
+	updatedAt: string;
+	archivedAt?: string | null;
+}
+
+export interface MilestoneWorkflow {
+	id: string;
+	name: string;
+	status: WorkflowStatus;
+	/** 1-based place in the milestone. */
+	order: number;
+	progress: { total: number; done: number; failed: number; pct: number };
+}
+
+export interface TargetMilestone {
+	id: string;
+	position: number;
+	title: string;
+	description: string;
+	createdBy: MilestoneCreator;
+	skipped: boolean;
+	status: MilestoneStatus;
+	workflows: MilestoneWorkflow[];
+	/** The milestone's latest release. */
+	release: { id: string; version: string; tag: string; createdAt: string } | null;
+}
+
+export interface TargetReleaseLink {
+	label: string;
+	url: string;
+}
+
+export interface TargetRelease {
+	id: string;
+	milestoneId: string;
+	version: string;
+	tag: string;
+	notes: string;
+	links: TargetReleaseLink[];
+	createdAt: string;
+}
+
+export interface TargetLogEntry {
+	id: string;
+	kind: TargetLogKind;
+	milestoneId: string | null;
+	message: string;
+	createdAt: string;
+}
+
+/** GET /api/targets/:id. */
+export interface TargetDetail {
+	id: string;
+	name: string;
+	status: TargetStatus;
+	displayStatus: TargetDisplayStatus;
+	plannerPaused: boolean;
+	goal: string;
+	doneCriteria: string;
+	instructions: string;
+	workdirs: string[];
+	releaseTagPattern: string;
+	planner: { workflowId: string; name: string; status: WorkflowStatus } | null;
+	milestones: TargetMilestone[];
+	/** Newest first. */
+	releases: TargetRelease[];
+	/** Newest first, at most 200. */
+	log: TargetLogEntry[];
+	createdAt: string;
+	updatedAt: string;
+	archivedAt?: string | null;
+}
+
+/** POST/PATCH /api/targets body: only the fields sent change. */
+export interface TargetInput {
+	name?: string;
+	goal?: string;
+	doneCriteria?: string;
+	instructions?: string;
+	workdirs?: string[];
+	releaseTagPattern?: string;
+	status?: TargetStatus;
+	archived?: boolean;
+}
+
+export interface MilestoneInput {
+	title?: string;
+	description?: string;
+	/** 1-based; the ones from there on move down. Absent = at the end. */
+	position?: number;
+	skipped?: boolean;
+}
+
+export interface TargetReleaseInput {
+	milestoneId: string;
+	version: string;
+	tag?: string;
+	notes?: string;
+	links?: TargetReleaseLink[];
+}
+
+export interface TargetLogInput {
+	kind: TargetLogKind;
+	message: string;
+	milestoneId?: string;
+}
+
+export interface DeletedTarget {
+	ok: true;
+	unlinkedWorkflowIds: string[];
+	archivedPlannerId: string | null;
 }
 
 /**
@@ -1267,6 +1421,8 @@ export interface CreateWorkflowInput {
 	 * asks for different ones rather than overriding them silently.
 	 */
 	conversation?: { runner: Runner; sessionId: string };
+	/** The Targets milestone the new workflow joins (last in it); omitted = in no target. */
+	milestoneId?: string;
 	/**
 	 * The operator's own framing of the adoption ("from here on, do X"), delivered
 	 * as the context step's turn inside the adopted conversation. Only meaningful
@@ -1313,6 +1469,11 @@ export interface CloneWorkflowInput {
 	 * the clone leaves a copied standalone step asking for more than it has.
 	 */
 	acceptBypassRisk?: boolean;
+	/**
+	 * The Targets milestone the clone joins. Never inherited: omitted, the clone
+	 * is in no milestone (scheduled runs are clones too).
+	 */
+	milestoneId?: string;
 }
 
 /**

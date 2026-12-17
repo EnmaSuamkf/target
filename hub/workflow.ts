@@ -58,6 +58,7 @@ import {
 import { storeStandaloneReport } from "./standalone-report.ts";
 import { listWorkflowResourceSelections, setWorkflowResourceSelections } from "./rci-store.ts";
 import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store.ts";
+import { requireMilestoneForLink, setWorkflowMilestone } from "./targets-store.ts";
 import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
 import {
 	beginRetry,
@@ -1384,10 +1385,19 @@ export function createWorkflow(
 		adoptedSessionId?: string | null;
 		/** Failure recovery model (validated by the caller); omitted/null = the CLI default. */
 		recoveryModel?: string | null;
+		/**
+		 * The Targets milestone the new workflow joins (targets-store.ts), last
+		 * in it unless `milestoneOrder` says where. Checked before anything is
+		 * created: an unknown milestone throws `TargetStoreError`
+		 * (`unknown_milestone`) and leaves nothing behind.
+		 */
+		milestoneId?: string | null;
+		milestoneOrder?: number;
 	} = {},
 ): Workflow {
 	const trimmed = name.trim();
 	if (!trimmed) throw new WorkflowError("name is required");
+	if (options.milestoneId) requireMilestoneForLink(options.milestoneId);
 	const id = crypto.randomUUID();
 	const shortId = id.slice(0, 8);
 	const slug = slugify(trimmed);
@@ -1420,6 +1430,7 @@ export function createWorkflow(
 		setWorkflowRecoveryModel(workflow.id, options.recoveryModel);
 		upsertRecoveryHook(workflow.hookUrl, options.recoveryModel);
 	}
+	if (options.milestoneId) setWorkflowMilestone(workflow.id, options.milestoneId, options.milestoneOrder);
 	// Before writeStatusMd, so a workflow created with a context has that step in
 	// its progress file from the first write rather than only after the next edit.
 	reconcileContextStep(workflow.id);
@@ -1730,6 +1741,12 @@ export interface CloneOverrides {
 	sandbox?: PublishableSandbox | null;
 	image?: string | null;
 	dockerMounts?: string[] | null;
+	/**
+	 * The Targets milestone the clone joins. Never inherited from the source:
+	 * absent or null leaves the clone in no milestone. Scheduled runs are clones
+	 * too, and inheriting it would add every run to the milestone.
+	 */
+	milestoneId?: string | null;
 }
 
 /**
@@ -1867,6 +1884,7 @@ export function cloneWorkflow(
 		...(image ? { image } : {}),
 		...(sandbox === "docker" ? { dockerMounts } : {}),
 		conversationContext: source.conversationContext,
+		milestoneId: overrides.milestoneId ?? null,
 	});
 	// The context's images come across before the steps so the hub-owned context
 	// step is reconciled once, with everything it delivers already in place — an

@@ -125,9 +125,10 @@ TCP/RCI stays allowed.
 
 | Method | Path | Permission |
 | --- | --- | --- |
-| `POST` | `/api/workflows` | `client.workflows.create` |
+| `POST` | `/api/workflows` | `client.workflows.create` (an optional `milestoneId` links the new workflow; no other permission) |
 | `DELETE` | `/api/workflows/:id` | `client.workflows.manage` |
-| `POST` | `/api/workflows/:id/clone` | `client.workflows.create` |
+| `POST` | `/api/workflows/:id/clone` | `client.workflows.create` (the clone is in no milestone unless `milestoneId` is sent) |
+| `PATCH`/`PUT` | `/api/workflows/:id/milestone` | `client.targets.manage` **or** `client.workflows.manage` |
 | `PATCH`/`PUT` | `/api/workflows/:id/name` | `client.workflows.manage` |
 | `PATCH`/`PUT` | `/api/workflows/:id/docker-mounts` | `client.workflows.manage` |
 | `PATCH`/`PUT` | `/api/workflows/:id/tcps` | `client.workflows.manage` |
@@ -159,6 +160,39 @@ TCP/RCI stays allowed.
 | `POST` | `/api/workflows/:id/archive` | `client.workflows.manage` |
 | `POST` | `/api/workflows/:id/unarchive` | `client.workflows.manage` |
 | `POST` | `/api/tcps/execute` | `client.workflows.execute` (skipped when the caller is a `queued` or `running` step with its current callback token; a dead or idle step's token is `403 step_not_running`) |
+
+### Targets
+
+Targets (`hub/targets-store.ts`) have one ID for every write,
+`client.targets.manage`, defined in the server catalogue like
+`client.memory.edit`. Reads take any authenticated caller and are never
+blocked. Linking a workflow to a milestone is both a Targets and a workflow
+edit, so that route accepts either ID. There is no `client.targets.sync`:
+Targets are not part of the synced catalog.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `GET` | `/api/targets` (`?q=`, `?archived=exclude\|include\|only`) | any authenticated caller |
+| `GET` | `/api/targets/:id` | any authenticated caller |
+| `POST` | `/api/targets` | `client.targets.manage` |
+| `PATCH` | `/api/targets/:id` | `client.targets.manage` |
+| `DELETE` | `/api/targets/:id` | `client.targets.manage` |
+| `POST` | `/api/targets/:id/milestones` | `client.targets.manage` |
+| `PATCH` | `/api/targets/:id/milestones/:mid` | `client.targets.manage` |
+| `DELETE` | `/api/targets/:id/milestones/:mid` | `client.targets.manage` |
+| `PUT` | `/api/targets/:id/milestones/order` | `client.targets.manage` |
+| `POST` | `/api/targets/:id/releases` | `client.targets.manage` |
+| `POST` | `/api/targets/:id/log` | `client.targets.manage` |
+| `PUT` | `/api/targets/:id/planner` | `client.targets.manage` |
+| `POST` | `/api/targets/:id/planner/pause` | `client.targets.manage` |
+| `POST` | `/api/targets/:id/planner/resume` | `client.targets.manage` |
+| `PATCH`/`PUT` | `/api/workflows/:id/milestone` | `client.targets.manage` **or** `client.workflows.manage` |
+
+Without a session or the admin token every route is `401 login_required`.
+Refusals carry the store's codes: `400 invalid_target` (with `errors`),
+`404 unknown_target` / `unknown_milestone` / `unknown_workflow`,
+`409 milestone_not_empty` (with `workflowIds`) / `workflow_is_planner` /
+`workflow_in_milestone`.
 
 ### Templates
 

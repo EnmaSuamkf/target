@@ -22,6 +22,7 @@ import { ArchivedBadge, Badge, ScheduleBadge } from "../components/Badge.tsx";
 import { MissedOnceActions } from "../components/MissedOnceActions.tsx";
 import { CollapsibleSection } from "../components/CollapsibleSection.tsx";
 import { WorkflowModelFact } from "../components/WorkflowModelFact.tsx";
+import { TargetFact } from "../components/TargetFact.tsx";
 import { RecoveryFields } from "../components/RecoveryFields.tsx";
 import { parseMaxRecoveries } from "../lib/recovery.ts";
 import { DockerMountEditor } from "../components/DockerMountEditor.tsx";
@@ -179,6 +180,8 @@ export function WorkflowDetail({
 	onEditNote,
 	onRemoveNote,
 	onSelectWorkflow,
+	onSaveTargetLink,
+	onOpenTarget,
 }: {
 	workflow: Workflow;
 	steps: Step[];
@@ -267,6 +270,10 @@ export function WorkflowDetail({
 	onRemoveNote: (stepId: string, noteId: string) => Promise<void>;
 	/** Switch to another workflow — e.g. when a queued step names its workdir blocker. */
 	onSelectWorkflow?: (workflowId: string) => void;
+	/** Puts this workflow in a Targets milestone (at a 1-based order) or, with null, takes it out. */
+	onSaveTargetLink: (milestoneId: string | null, order?: number) => Promise<boolean>;
+	/** Opens the Targets tab on a Target, with a milestone expanded. */
+	onOpenTarget: (targetId: string, milestoneId?: string) => void;
 }): React.JSX.Element {
 	// Which steps the next run should dispatch. Seeded from the server's
 	// `selected` flag and re-seeded when switching workflows.
@@ -626,6 +633,14 @@ export function WorkflowDetail({
 						<dd>{relativeTime(workflow.updatedAt)}</dd>
 					</div>
 				</dl>
+
+				<TargetFact
+					workflow={workflow}
+					busy={busy}
+					onOpenWorkflow={onSelectWorkflow}
+					onOpenTarget={onOpenTarget}
+					onSave={onSaveTargetLink}
+				/>
 
 				<WorkflowModelFact
 					className={styles.modelBlock}

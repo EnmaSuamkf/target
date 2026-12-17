@@ -82,6 +82,7 @@ import { SetupView } from "./views/SetupView.tsx";
 import { ResourceSetsView } from "./views/ResourceSetsView.tsx";
 import { PipelinesView } from "./views/PipelinesView.tsx";
 import { MemoryView } from "./views/MemoryView.tsx";
+import { TargetsView, type TargetFocus } from "./views/TargetsView.tsx";
 import { TcpsView } from "./views/TcpsView.tsx";
 import { TemplatesView } from "./views/TemplatesView.tsx";
 import { WorkflowDetail } from "./views/WorkflowDetail.tsx";
@@ -261,6 +262,9 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 	// clone dialog, seeded from this one (see CreateWorkflowModal). Held by id
 	// rather than by object so the note in that dialog keeps up with the poll.
 	const [cloneSourceId, setCloneSourceId] = useState<string | null>(null);
+	// A Target to open when the Targets tab mounts, asked for from a workflow's
+	// Target links. Cleared once the operator leaves that tab.
+	const [targetFocus, setTargetFocus] = useState<TargetFocus | null>(null);
 	const [busy, setBusy] = useState(false);
 	// The step whose Abort is in flight: the broker can take ~15s to confirm the
 	// kill, so that step's button reads "Aborting…" meanwhile.
@@ -419,6 +423,7 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 	// the Workflows tab starts on the rail, not stranded on the page.
 	useEffect(() => {
 		if (view !== "workflows") setAllWorkflowsOpen(false);
+		if (view !== "targets") setTargetFocus(null);
 	}, [view]);
 
 	const showTcpCatalog = uiSettings?.showTcpCatalog ?? false;
@@ -1694,6 +1699,33 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 		});
 	};
 
+	// A workflow picked in the Targets tab opens in the Workflows view. Setting
+	// the selection alone (or a plain #/w/<id> link) would leave the operator on
+	// the Targets tab, so the view switches too.
+	const openWorkflowFromTargets = (id: string): void => {
+		setSelectedId(id);
+		setView("workflows");
+	};
+
+	// The other way: a workflow's Target links open the Targets tab on that
+	// Target, with the milestone expanded.
+	const openTargetFromWorkflow = (targetId: string, milestoneId?: string): void => {
+		setTargetFocus((prev) => ({ targetId, milestoneId: milestoneId ?? null, key: (prev?.key ?? 0) + 1 }));
+		setView("targets");
+	};
+
+	// Puts the open workflow in a milestone (or takes it out), and shows the
+	// result at once instead of waiting for the next poll.
+	const handleSaveTargetLink = async (milestoneId: string | null, order?: number): Promise<boolean> => {
+		const workflowId = selectedRef.current;
+		if (!workflowId) return false;
+		return await act("Could not change the workflow's target", async () => {
+			const workflow = await api.setWorkflowMilestone(workflowId, milestoneId, order);
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success(milestoneId ? "Saved: the workflow is in that milestone." : "Saved: the workflow is in no target now.");
+		});
+	};
+
 	return (
 		<div className={styles.app}>
 			<Header
@@ -1797,6 +1829,8 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 								onEditNote={handleEditNote}
 								onRemoveNote={handleRemoveNote}
 								onSelectWorkflow={setSelectedId}
+								onSaveTargetLink={handleSaveTargetLink}
+								onOpenTarget={openTargetFromWorkflow}
 							/>
 						) : (
 							// The "pick something" placeholder is a two-pane idea: with only
@@ -1820,6 +1854,8 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 							)
 						)}
 					</div>
+				) : displayView === "targets" ? (
+					<TargetsView workflows={workflows} onOpenWorkflow={openWorkflowFromTargets} focus={targetFocus} />
 				) : displayView === "templates" ? (
 					<TemplatesView
 						templates={templates}

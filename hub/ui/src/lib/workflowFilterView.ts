@@ -3,9 +3,14 @@ import type { ScheduleFilter } from "./scheduleView.ts";
 import {
 	type ArchiveFilter,
 	filterAndSort,
+	matchesTarget,
 	type OriginFilter,
 	STATUS_ORDER,
 	type StatusFilter,
+	TARGET_FILTER_ALL,
+	TARGET_FILTER_NONE,
+	type TargetFilter,
+	targetIdOf,
 } from "./workflowFilter.ts";
 
 /**
@@ -21,6 +26,8 @@ export interface WorkflowFilterState {
 	origin: OriginFilter;
 	archive: ArchiveFilter;
 	schedule: ScheduleFilter;
+	/** `all`, `none` (in no Target) or a Target id. */
+	target: TargetFilter;
 }
 
 /** Nothing applied: the bar reads as unfiltered. */
@@ -30,6 +37,7 @@ export const DEFAULT_FILTER_STATE: WorkflowFilterState = {
 	origin: "all",
 	archive: "active",
 	schedule: "all",
+	target: TARGET_FILTER_ALL,
 };
 
 /** The labels the toolbar, the popover and the "Showing:" chips all share. */
@@ -37,6 +45,7 @@ export const FILTER_COPY = {
 	show: { title: "Show", open: "Open", archived: "Archived" },
 	created: { title: "Created", all: "Anywhere", local: "Local", remote: "Remote" },
 	scheduling: { title: "Scheduling", all: "Any", scheduled: "Upcoming runs", runs: "Past runs" },
+	target: { title: "Target", all: "All", none: "Not in a target" },
 	statusAll: "All",
 } as const;
 
@@ -46,6 +55,8 @@ export interface FilterOptionCounts {
 	archive: Record<ArchiveFilter, number>;
 	origin: Record<OriginFilter, number>;
 	schedule: Record<ScheduleFilter, number>;
+	/** `all`, `none`, and one per Target id that has a workflow in the scope. */
+	target: { all: number; none: number; byId: Record<string, number> };
 }
 
 /**
@@ -58,12 +69,12 @@ export interface FilterOptionCounts {
  * status-scoped number would not match the list the click produces.
  */
 export function countFilterOptions(workflows: Workflow[], state: WorkflowFilterState): FilterOptionCounts {
-	const { query, status, origin, archive, schedule } = state;
+	const { query, status, origin, archive, schedule, target } = state;
 	const count = (s: StatusFilter, o: OriginFilter, a: ArchiveFilter, sch: ScheduleFilter): number =>
-		filterAndSort(workflows, query, s, o, a, sch).length;
+		filterAndSort(workflows, query, s, o, a, sch, target).length;
 
 	const byStatus = {} as Record<StatusFilter, number>;
-	const base = filterAndSort(workflows, query, "all", origin, archive, schedule);
+	const base = filterAndSort(workflows, query, "all", origin, archive, schedule, target);
 	byStatus.all = base.length;
 	for (const s of Object.keys(STATUS_ORDER) as WorkflowStatus[]) {
 		byStatus[s] = base.filter((w) => w.status === s).length;
@@ -85,10 +96,21 @@ export function countFilterOptions(workflows: Workflow[], state: WorkflowFilterS
 			scheduled: count(status, origin, archive, "scheduled"),
 			runs: count(status, origin, archive, "runs"),
 		},
+		target: countTargets(filterAndSort(workflows, query, status, origin, archive, schedule, TARGET_FILTER_ALL)),
 	};
 }
 
-export type AppliedFilterKey = "query" | "status" | "origin" | "archive" | "schedule";
+/** The Target counts over a list that every other filter has already narrowed. */
+function countTargets(scope: Workflow[]): FilterOptionCounts["target"] {
+	const byId: Record<string, number> = {};
+	for (const w of scope) {
+		const id = targetIdOf(w);
+		if (id !== null) byId[id] = (byId[id] ?? 0) + 1;
+	}
+	return { all: scope.length, none: scope.filter((w) => matchesTarget(w, TARGET_FILTER_NONE)).length, byId };
+}
+
+export type AppliedFilterKey = "query" | "status" | "origin" | "archive" | "schedule" | "target";
 
 export interface AppliedFilter {
 	key: AppliedFilterKey;
@@ -97,8 +119,11 @@ export interface AppliedFilter {
 
 const titleCase = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** One entry per non-default filter, in the order the chips are shown. */
-export function appliedFilters(state: WorkflowFilterState): AppliedFilter[] {
+/**
+ * One entry per non-default filter, in the order the chips are shown.
+ * `targetNames` names the Target of a Target filter (its id otherwise).
+ */
+export function appliedFilters(state: WorkflowFilterState, targetNames: ReadonlyMap<string, string> = new Map()): AppliedFilter[] {
 	const out: AppliedFilter[] = [];
 	const q = state.query.trim();
 	if (q !== "") out.push({ key: "query", label: `“${q}”` });
@@ -111,6 +136,15 @@ export function appliedFilters(state: WorkflowFilterState): AppliedFilter[] {
 		out.push({
 			key: "schedule",
 			label: state.schedule === "scheduled" ? FILTER_COPY.scheduling.scheduled : FILTER_COPY.scheduling.runs,
+		});
+	}
+	if (state.target !== TARGET_FILTER_ALL) {
+		out.push({
+			key: "target",
+			label:
+				state.target === TARGET_FILTER_NONE
+					? FILTER_COPY.target.none
+					: `${FILTER_COPY.target.title}: ${targetNames.get(state.target) ?? state.target}`,
 		});
 	}
 	return out;
@@ -126,6 +160,7 @@ export function filtersButtonCount(state: WorkflowFilterState, opts: { includeSt
 	if (state.archive !== "active") n++;
 	if (state.origin !== "all") n++;
 	if (state.schedule !== "all") n++;
+	if (state.target !== TARGET_FILTER_ALL) n++;
 	if (opts.includeStatus && state.status !== "all") n++;
 	return n;
 }

@@ -30,8 +30,24 @@ test("filterCatalogNavViews hides RCI when showRciCatalog is false", () => {
 
 test("filterCatalogNavViews hides both catalog tabs when both flags are false", () => {
 	const tabs = filterCatalogNavViews(false, false);
-	// Pipelines and Memory are not synced catalogs, so they stay visible when both catalogs are hidden.
-	assert.deepEqual(tabs, ["workflows", "templates", "pipelines", "memory", "settings"]);
+	// Targets, Pipelines and Memory are not synced catalogs, so they stay visible when both catalogs are hidden.
+	assert.deepEqual(tabs, ["workflows", "targets", "templates", "pipelines", "memory", "settings"]);
+});
+
+test("Targets sits right after Workflows, on desktop and in the mobile nav, whatever the catalog flags", () => {
+	assert.equal(NAV_VIEWS[0], "workflows");
+	assert.equal(NAV_VIEWS[1], "targets");
+	for (const tcp of [true, false]) {
+		for (const rci of [true, false]) {
+			const tabs = filterCatalogNavViews(tcp, rci);
+			assert.equal(tabs.indexOf("targets"), tabs.indexOf("workflows") + 1, `tcp ${tcp}, rci ${rci}`);
+		}
+	}
+	const header = fs.readFileSync(path.join(uiRoot, "src/components/Header.tsx"), "utf8");
+	assert.match(header, /targets: "Targets"/, "the tab is labelled Targets");
+	assert.match(header, /\n\ttargets: \(/, "the mobile bottom nav has an icon for it");
+	const app = fs.readFileSync(path.join(uiRoot, "src/App.tsx"), "utf8");
+	assert.match(app, /displayView === "targets" \? \(\s*<TargetsView/, "App renders the Targets view");
 });
 
 test("WorkflowDetail and TemplatesView hide TCP/RCI panels when catalog flags are off", () => {

@@ -28,6 +28,7 @@ import type {
 	Conversation,
 	ConversationPreview,
 	CreateWorkflowInput,
+	DeletedTarget,
 	DockerMountSettings,
 	DockerMountSettingsInput,
 	ModelSettings,
@@ -89,6 +90,13 @@ import type {
 	TemplateBundle,
 	TemplateImportResult,
 	TemplateInput,
+	MilestoneInput,
+	TargetArchivedFilter,
+	TargetDetail,
+	TargetInput,
+	TargetLogInput,
+	TargetReleaseInput,
+	TargetSummary,
 	Workflow,
 	WorkflowScheduleDetail,
 } from "./types.ts";
@@ -1498,4 +1506,126 @@ export async function getPipelineRunLog(runId: string, jobIndex: number): Promis
 	});
 	if (!res.ok) throw new ApiError(res.status, `request failed (${res.status})`);
 	return res.text();
+}
+
+// --- Targets (hub/targets-store.ts; docs/hub-permissions.md, "Targets") ---
+//
+// Reads are open to any signed-in caller; every write needs
+// client.targets.manage (the workflow link also takes client.workflows.manage).
+// Each write answers with the Target's whole detail, so a view can show the
+// result without a second request.
+
+const targetPath = (id: string): string => `/api/targets/${encodeURIComponent(id)}`;
+
+export async function listTargets(options: { q?: string; archived?: TargetArchivedFilter } = {}): Promise<TargetSummary[]> {
+	const params = new URLSearchParams();
+	if (options.q) params.set("q", options.q);
+	if (options.archived) params.set("archived", options.archived);
+	const query = params.toString();
+	const data = await request<{ targets: TargetSummary[] }>(`/api/targets${query ? `?${query}` : ""}`);
+	return data.targets;
+}
+
+export async function getTarget(id: string): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(targetPath(id));
+	return data.target;
+}
+
+export async function createTarget(input: TargetInput & { name: string }): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>("/api/targets", { method: "POST", admin: true, body: json(input) });
+	return data.target;
+}
+
+export async function updateTarget(id: string, input: TargetInput): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(targetPath(id), { method: "PATCH", admin: true, body: json(input) });
+	return data.target;
+}
+
+/** Deletes the Target: its workflows stay (unlinked) and its planner workflow is archived. */
+export function deleteTarget(id: string): Promise<DeletedTarget> {
+	return request<DeletedTarget>(targetPath(id), { method: "DELETE", admin: true });
+}
+
+export async function addMilestone(targetId: string, input: MilestoneInput & { title: string }): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/milestones`, {
+		method: "POST",
+		admin: true,
+		body: json(input),
+	});
+	return data.target;
+}
+
+export async function updateMilestone(targetId: string, milestoneId: string, input: MilestoneInput): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(
+		`${targetPath(targetId)}/milestones/${encodeURIComponent(milestoneId)}`,
+		{ method: "PATCH", admin: true, body: json(input) },
+	);
+	return data.target;
+}
+
+/** Deletes an empty milestone; one with workflows answers 409 `milestone_not_empty`. */
+export async function deleteMilestone(targetId: string, milestoneId: string): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(
+		`${targetPath(targetId)}/milestones/${encodeURIComponent(milestoneId)}`,
+		{ method: "DELETE", admin: true },
+	);
+	return data.target;
+}
+
+/** Puts the milestones in this order; the list must be exactly the Target's milestones. */
+export async function reorderMilestones(targetId: string, milestoneIds: string[]): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/milestones/order`, {
+		method: "PUT",
+		admin: true,
+		body: json({ milestoneIds }),
+	});
+	return data.target;
+}
+
+export async function recordTargetRelease(targetId: string, input: TargetReleaseInput): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/releases`, {
+		method: "POST",
+		admin: true,
+		body: json(input),
+	});
+	return data.target;
+}
+
+export async function addTargetLog(targetId: string, input: TargetLogInput): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/log`, {
+		method: "POST",
+		admin: true,
+		body: json(input),
+	});
+	return data.target;
+}
+
+/** Sets the Target's planner workflow, or clears it with null. */
+export async function setTargetPlanner(targetId: string, workflowId: string | null): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/planner`, {
+		method: "PUT",
+		admin: true,
+		body: json({ workflowId }),
+	});
+	return data.target;
+}
+
+export async function pauseTargetPlanner(targetId: string): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/planner/pause`, { method: "POST", admin: true });
+	return data.target;
+}
+
+export async function resumeTargetPlanner(targetId: string): Promise<TargetDetail> {
+	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/planner/resume`, { method: "POST", admin: true });
+	return data.target;
+}
+
+/** Puts a workflow in a milestone (optionally at a 1-based order), or takes it out with null. */
+export async function setWorkflowMilestone(workflowId: string, milestoneId: string | null, order?: number): Promise<Workflow> {
+	const data = await request<{ workflow: Workflow }>(`/api/workflows/${encodeURIComponent(workflowId)}/milestone`, {
+		method: "PATCH",
+		admin: true,
+		body: json(order === undefined ? { milestoneId } : { milestoneId, order }),
+	});
+	return data.workflow;
 }

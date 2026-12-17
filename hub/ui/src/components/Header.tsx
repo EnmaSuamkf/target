@@ -11,6 +11,7 @@ export type View = NavView;
 
 const VIEW_LABELS: Record<View, string> = {
 	workflows: "Workflows",
+	targets: "Targets",
 	templates: "Templates",
 	tcps: "TCP",
 	rci: "RCI",
@@ -44,6 +45,13 @@ const VIEW_ICONS: Record<View, React.ReactNode> = {
 			<circle cx="3.5" cy="6" r="1.5" />
 			<circle cx="3.5" cy="12" r="1.5" />
 			<circle cx="3.5" cy="18" r="1.5" />
+		</>
+	),
+	targets: (
+		<>
+			<circle cx="12" cy="12" r="9" />
+			<circle cx="12" cy="12" r="5" />
+			<circle cx="12" cy="12" r="1" />
 		</>
 	),
 	templates: (
