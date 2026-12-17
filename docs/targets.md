@@ -51,11 +51,20 @@ Edge rules:
   is a clone) joins a milestone only when `milestoneId` is passed.
 - **Deleting a Target** deletes its milestones, releases and log, unlinks its
   workflows (they keep existing, in no Target) and archives its planner
-  workflow (the archive flag, whatever its status).
+  workflow (the archive flag, whatever its status), unless the planner has live
+  work: a run in progress, a manual-review gate, a Failure recovery or an armed
+  schedule. That one is only unlinked, and `archivedPlannerId` is null.
 - A milestone with linked workflows cannot be deleted: `409 milestone_not_empty`.
 - A Target's planner cannot be linked to a milestone: `409 workflow_is_planner`.
   A workflow plans at most one Target (`409 workflow_is_planner`), and a workflow
   that is in a milestone cannot become a planner (`409 workflow_in_milestone`).
+  Neither can an archived workflow or the armed instance of a schedule (`400
+  invalid_target`, field `workflowId`): either would refuse every wake.
+- **Auto-archive skips the planner** of a `draft` or `active`, unarchived
+  Target: it sits `completed` between wakes, often for longer than
+  `archive_after_days`. The operator can still archive it by hand.
+- A release's `links` take only `http://` and `https://` URLs (`400
+  invalid_target`): the Targets tab renders them as links.
 - Positions stay 1..N: adding at a position moves the later ones down, deleting
   closes the gap, and a reorder must list exactly the Target's milestones.
 
@@ -219,6 +228,17 @@ the change:
 - `POST /api/targets/:id/log` with kind `operator` (the `add_target_note` tool
   with `kind: "operator"`) → a wake with reason `operator_note`.
 
+A milestone's status also moves without any workflow changing its own: a
+workflow is linked, moved, unlinked or deleted, or `skipped` is set or cleared.
+`hub/targets-store.ts` reports those changes too (`setMilestoneStatusListener`),
+and the same two rules apply: unlinking the last running workflow of a milestone
+whose others are completed makes it `done` and wakes the planner.
+
+An operator note sent through the Target MCP (`X-Target-Client: mcp`) while the
+planner is answering another operator note wakes nobody: it may be the planner's
+own, and waking on it could go on forever. It stays in the log, followed by a
+`wake` entry that says so. Notes from the Targets tab or the API always wake.
+
 Only an `active`, unarchived Target with a planner wakes it. Draft, achieved and
 abandoned Targets never do (a `fail` entry is still logged), and a Target
 without a planner has nobody to wake. Each transition is seen once, so it
@@ -242,7 +262,9 @@ lists them in `queuedWakes`. `POST …/planner/resume` delivers them in order
 before it answers. Setting a planner (`PUT …/planner`) or editing the Target
 (`PATCH`, for example back to `active`) also delivers what is pending. A wake
 that cannot be delivered (the planner is archived, say) stays first in the
-queue and the log says `wake not delivered: <reason>`.
+queue and the log says `wake not delivered: <reason>`, once for as long as the
+reason is the same. Unarchiving the planner, or cancelling its schedule,
+delivers what it was refusing.
 
 On delivery the log gets a `wake` entry: `M<n> done → planner (step <k>)`,
 `M<n> failed → planner (step <k>)` or `operator note → planner (step <k>)`.
@@ -380,7 +402,9 @@ change. Several changes between two ticks make one snapshot.
 **Deduplication.** A snapshot goes out only when the SHA-256 of its data differs
 from the last one queued. The digest is kept in memory (the fast path) and in
 `targets.reported_digest`, so an unchanged Target is not re-sent after a
-restart either. Changes that move `updated_at` (a log entry, for example) do
+restart either. The digest is written in the same transaction as the queued
+event, so a snapshot that could not be queued goes out on the next pass (a
+`target.log` row's `reported_at` works the same way). Changes that move `updated_at` (a log entry, for example) do
 change the snapshot.
 
 ### target.log

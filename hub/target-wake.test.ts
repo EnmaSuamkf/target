@@ -29,6 +29,8 @@ const {
 	forceWorkflowStatus,
 	onStepResult,
 	pauseWorkflow,
+	removeWorkflow,
+	setSchedule,
 	startWorkflow,
 	WorkflowError,
 } = await import("./workflow.ts");
@@ -45,11 +47,13 @@ const {
 	setTargetPlannerPaused,
 	setWorkflowMilestone,
 	TargetStoreError,
+	updateMilestone,
 	updateTarget,
 } = await import("./targets-store.ts");
 const {
 	deliverAllPendingWakes,
 	installTargetWakes,
+	OPERATOR_NOTE_LOOP_GUARD_MESSAGE,
 	uninstallTargetWakes,
 	WAKE_ACCEPTANCE_CRITERIA,
 	whenTargetWakesIdle,
@@ -104,12 +108,18 @@ test.after(() => {
 	fakeHook.close();
 });
 
-async function call(method: string, route: string, body?: unknown): Promise<{ status: number; json: any }> {
+async function call(
+	method: string,
+	route: string,
+	body?: unknown,
+	headers: Record<string, string> = {},
+): Promise<{ status: number; json: any }> {
 	const res = await fetch(`${baseUrl}${route}`, {
 		method,
 		headers: {
 			authorization: `Bearer ${cfg.adminToken}`,
 			...(body === undefined ? {} : { "content-type": "application/json" }),
+			...headers,
 		},
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
@@ -443,6 +453,39 @@ test("an operator note wakes the planner; a paused planner queues it; other kind
 	assert.ok(milestoneWake.description.includes("Operator notes since your last step: none"));
 });
 
+test("a planner cannot wake itself in a loop with operator notes sent through the MCP", async () => {
+	const { targetId, planner } = await activeTarget("T-loop", "sess-loop");
+	const viaMcp = { "x-target-client": "mcp" };
+	const note = (message: string, headers: Record<string, string> = {}) =>
+		call("POST", `/api/targets/${targetId}/log`, { kind: "operator", message }, headers);
+
+	// The operator's /target note, from any conversation: it wakes the planner.
+	await note("Ship it.", viaMcp);
+	assert.equal(wakeSteps(planner).length, 1);
+	const step = wakeSteps(planner)[0];
+	assert.equal(inFlight(planner)?.id, step.id);
+
+	// Sent while the planner answers that note: it may be the planner's own.
+	const own = await note("I decided to ship it.", viaMcp);
+	assert.equal(own.status, 201);
+	assert.ok(
+		own.json.target.log.some((e: any) => e.kind === "operator" && e.message === "I decided to ship it."),
+		"the note is kept in the log",
+	);
+	assert.ok(own.json.target.log.some((e: any) => e.kind === "wake" && e.message === OPERATOR_NOTE_LOOP_GUARD_MESSAGE));
+	assert.equal(listTargetWakes(targetId, "pending").length, 0);
+	await finish(step.id, "sess-loop");
+	assert.equal(wakeSteps(planner).length, 1, "no new step: the loop stops here");
+	assert.equal(getWorkflow(planner)?.status, "completed");
+
+	// The Targets tab (no MCP header) always wakes, even then; and so does the MCP once that step ended.
+	await note("And now the docs.", viaMcp);
+	assert.equal(wakeSteps(planner).length, 2);
+	await note("From the Targets tab.");
+	assert.equal(wakeSteps(planner).length, 3);
+	assert.equal(logMessages(targetId, "wake").filter((m) => m === OPERATOR_NOTE_LOOP_GUARD_MESSAGE).length, 1);
+});
+
 // --- who wakes ----------------------------------------------------------------------
 
 test("draft, achieved and abandoned targets, and a target without a planner, never wake", async () => {
@@ -475,6 +518,90 @@ test("the planner cannot be linked to a milestone (workflow_is_planner)", () => 
 });
 
 // --- boot ---------------------------------------------------------------------------
+
+test("link, delete and skip changes that end a milestone wake the planner too", async () => {
+	const { targetId, planner } = await activeTarget("T-links", "sess-links");
+	const heads = () => wakeSteps(planner).map((s) => s.description.split("\n")[0]);
+
+	// Unlinking the last running workflow leaves only completed ones: done.
+	const m1 = addMilestone(targetId, { title: "Unlink" });
+	const m1Done = member(m1.id, "M1-done");
+	const m1Running = member(m1.id, "M1-running");
+	setWorkflowStatus(m1Done, "completed");
+	setWorkflowStatus(m1Running, "running");
+	const unlinked = await call("PATCH", `/api/workflows/${m1Running}/milestone`, { milestoneId: null });
+	assert.equal(unlinked.status, 200);
+	await whenTargetWakesIdle();
+	assert.deepEqual(heads(), ['Wake: milestone 1 "Unlink" is done.']);
+	assert.ok(!wakeSteps(planner)[0].description.includes("M1-running"), "the wake lists the workflows left in it");
+
+	// Deleting it: the one left is failed, so the milestone is, with its log entry.
+	const m2 = addMilestone(targetId, { title: "Delete" });
+	const m2Failed = member(m2.id, "M2-failed");
+	const m2Running = member(m2.id, "M2-running");
+	setWorkflowStatus(m2Failed, "failed");
+	setWorkflowStatus(m2Running, "running");
+	removeWorkflow(m2Running);
+	await whenTargetWakesIdle();
+	assert.equal(heads()[1], 'Wake: milestone 2 "Delete" is failed.');
+	assert.deepEqual(logMessages(targetId, "fail"), ['M2 "Delete" failed: workflow M2-failed failed.']);
+
+	// Clearing the skip flag uncovers a milestone that is already done.
+	const m3 = addMilestone(targetId, { title: "Unskip" });
+	const m3Done = member(m3.id, "M3-done");
+	updateMilestone(targetId, m3.id, { skipped: true });
+	setWorkflowStatus(m3Done, "completed");
+	await whenTargetWakesIdle();
+	assert.equal(heads().length, 2, "a skipped milestone wakes nobody");
+	updateMilestone(targetId, m3.id, { skipped: false });
+	await whenTargetWakesIdle();
+	assert.equal(heads()[2], 'Wake: milestone 3 "Unskip" is done.');
+
+	// A change that leaves the status alone, or clears it, wakes nobody.
+	updateMilestone(targetId, m3.id, { title: "Unskip, renamed" });
+	setWorkflowMilestone(m3Done, null);
+	await whenTargetWakesIdle();
+	assert.equal(heads().length, 3);
+	assert.equal(listTargetWakes(targetId).length, 3);
+});
+
+test("a planner that refuses the wake holds it: logged once, delivered when it can take steps again", async () => {
+	const { targetId, planner } = await activeTarget("T-refused", "sess-refused");
+	const refusals = () => logMessages(targetId, "wake").filter((m) => m.startsWith("wake not delivered: "));
+
+	assert.equal((await call("POST", `/api/workflows/${planner}/archive`)).status, 200);
+	for (const title of ["One", "Two"]) {
+		const m = addMilestone(targetId, { title });
+		forceWorkflowStatus(member(m.id, `${title}-work`), "completed", silent);
+		await whenTargetWakesIdle();
+	}
+	await call("PATCH", `/api/targets/${targetId}`, { goal: "Every trigger tries again." });
+	await deliverAllPendingWakes();
+	assert.equal(listTargetWakes(targetId, "pending").length, 2);
+	assert.equal(wakeSteps(planner).length, 0);
+	assert.equal(refusals().length, 1, "the same refusal is logged once, not on every try");
+
+	const unarchived = await call("POST", `/api/workflows/${planner}/unarchive`);
+	assert.equal(unarchived.status, 200);
+	assert.equal(unarchived.json.workflow.archivedAt, null);
+	assert.deepEqual(
+		wakeSteps(planner).map((s) => s.description.split("\n")[0]),
+		['Wake: milestone 1 "One" is done.', 'Wake: milestone 2 "Two" is done.'],
+		"unarchiving it delivers what it refused, in order",
+	);
+	assert.equal(listTargetWakes(targetId, "pending").length, 0);
+
+	// The same for a planner that became the armed instance of a schedule.
+	const armed = await activeTarget("T-armed", "sess-armed");
+	setSchedule(armed.planner, { spec: { kind: "daily", time: "09:00" }, timezone: "UTC" });
+	const m = addMilestone(armed.targetId, { title: "Armed" });
+	forceWorkflowStatus(member(m.id, "Armed-work"), "completed", silent);
+	await whenTargetWakesIdle();
+	assert.equal(listTargetWakes(armed.targetId, "pending").length, 1);
+	assert.equal((await call("DELETE", `/api/workflows/${armed.planner}/schedule`)).status, 200);
+	assert.equal(listTargetWakes(armed.targetId, "pending").length, 0);
+	assert.equal(wakeSteps(armed.planner).length, 1);
+});
 
 test("pending wakes are delivered at boot; a paused planner's stay pending", async () => {
 	const { targetId, planner } = await activeTarget("T-boot", "sess-boot");

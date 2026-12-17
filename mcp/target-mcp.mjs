@@ -70,7 +70,9 @@ async function hubFetch(method, path, body) {
 			body: JSON.stringify({ error: "missing_token", message: "TARGET_ADMIN_TOKEN is not set" }),
 		};
 	}
-	const headers = { Accept: "application/json" };
+	// X-Target-Client: an agent sent this, not the operator's browser. The hub uses
+	// it to keep a planner from waking itself with its own operator notes.
+	const headers = { Accept: "application/json", "X-Target-Client": "mcp" };
 	if (body !== undefined) headers["Content-Type"] = "application/json";
 	if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
 	let res;
@@ -1688,7 +1690,7 @@ const TOOLS = [
 	{
 		name: "add_target_note",
 		description:
-			"Add an entry to a Target's log, its timeline (kind decision by default; wake, release, fail or operator otherwise). Optional milestoneId ties it to a milestone. An operator entry on an active Target with a planner wakes the planner: the hub appends a step to it and runs it.",
+			"Add an entry to a Target's log, its timeline (kind decision by default; wake, release, fail or operator otherwise). Optional milestoneId ties it to a milestone. An operator entry on an active Target with a planner wakes the planner: the hub appends a step to it and runs it. Use kind operator only for a note the operator typed in this conversation (/target note); a planner never uses it for its own notes (they are kind decision). An operator entry sent with this tool while the planner is answering another one is logged but does not wake it again (loop guard).",
 		inputSchema: {
 			type: "object",
 			properties: {

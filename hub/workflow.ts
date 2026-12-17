@@ -58,7 +58,15 @@ import {
 import { storeStandaloneReport } from "./standalone-report.ts";
 import { listWorkflowResourceSelections, setWorkflowResourceSelections } from "./rci-store.ts";
 import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store.ts";
-import { getMilestone, requireMilestoneForLink, setWorkflowMilestone } from "./targets-store.ts";
+import {
+	deleteTarget,
+	getMilestone,
+	livePlannerIds,
+	requireMilestoneForLink,
+	setWorkflowMilestone,
+	watchMilestones,
+	type Target,
+} from "./targets-store.ts";
 import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
 import {
 	atomically,
@@ -1109,6 +1117,11 @@ export function archiveWorkflow(workflowId: string, now: Date = new Date()): Wor
 				: `only a completed or failed workflow can be archived (this one is ${workflow.status})`,
 		);
 	}
+	return setArchived(workflowId, now);
+}
+
+/** Writes the archive flag and tells the listener. The caller has checked the workflow may be archived. */
+function setArchived(workflowId: string, now: Date): Workflow {
 	const changed = markWorkflowArchived(workflowId, now.toISOString());
 	const updated = getWorkflow(workflowId);
 	if (!updated) throw new WorkflowError("workflow disappeared");
@@ -1152,6 +1165,11 @@ function timestampMs(value: string | null): number {
  * the boundary is not archived). `archive_after_days` = 0 disables it. A
  * workflow whose activity timestamps can't be parsed is skipped, never
  * archived. Returns the ids it archived (empty on a repeat call).
+ *
+ * The planner of a Target that can still wake it (not archived, draft or
+ * active) is never auto-archived: it sits `completed` between wakes, often for
+ * longer than the window, and an archived planner refuses every wake. The
+ * operator can still archive it by hand.
  */
 export function autoArchive(now: Date = new Date()): string[] {
 	const { archiveAfterDays } = getArchiveSettings();
@@ -1159,8 +1177,10 @@ export function autoArchive(now: Date = new Date()): string[] {
 	const cutoffMs = now.getTime() - archiveAfterDays * DAY_MS;
 	const archivedAt = now.toISOString();
 	const archived: string[] = [];
+	const planners = livePlannerIds();
 	for (const { workflow, lastStepFinishedAt } of listArchiveCandidates()) {
 		if (!isArchivable(workflow)) continue;
+		if (planners.has(workflow.id)) continue;
 		const updatedMs = timestampMs(workflow.updatedAt);
 		if (Number.isNaN(updatedMs)) continue;
 		const finishedMs = timestampMs(lastStepFinishedAt);
@@ -1659,6 +1679,46 @@ export function renameWorkflow(workflowId: string, name: string): Workflow {
 	// that carries one, so this doubles as the rename notification.
 	reportEmit("workflow.updated", { workflowId, data: workflowReportMeta(renamed) });
 	return renamed;
+}
+
+/** What deleting a Target did (the DELETE route's answer). */
+export interface RemovedTarget {
+	target: Target;
+	/** Workflows that were in its milestones; they still exist, unlinked. */
+	unlinkedWorkflowIds: string[];
+	/** Its planner, archived now (or already archived); null when it had none or it has live work (`hasLiveWork`). */
+	archivedPlannerId: string | null;
+}
+
+/**
+ * Deletes a Target (targets-store.ts `deleteTarget`: its milestones, releases,
+ * log and wakes; its workflows unlinked) and archives its planner, telling the
+ * archive listener like every other archive. Unlike `isArchivable`, a planner
+ * that never started or is paused is archived too: its Target was the only
+ * reason it existed. One with live work stays as it is (only no longer a
+ * planner), and can be archived by hand once it ends.
+ */
+export function removeTarget(targetId: string): RemovedTarget {
+	const deleted = deleteTarget(targetId);
+	let archivedPlannerId: string | null = null;
+	const planner = deleted.plannerWorkflowId ? getWorkflow(deleted.plannerWorkflowId) : null;
+	if (planner && (planner.archivedAt !== null || !hasLiveWork(planner))) {
+		setArchived(planner.id, new Date());
+		archivedPlannerId = planner.id;
+	}
+	return { target: deleted.target, unlinkedWorkflowIds: deleted.unlinkedWorkflowIds, archivedPlannerId };
+}
+
+/**
+ * Work that archiving would hide or cut short: a run in progress (a step in
+ * flight under a paused workflow included), a manual-review gate, a Failure
+ * recovery, or a schedule's armed instance (archived workflows refuse to run,
+ * so its schedule would silently stop).
+ */
+function hasLiveWork(workflow: Workflow): boolean {
+	if (workflow.scheduleState === "armed") return true;
+	if (workflow.status === "running" || workflow.status === "waiting" || workflow.status === "recovering") return true;
+	return listSteps(workflow.id).some((s) => s.status === "queued" || s.status === "running" || s.status === "waiting");
 }
 
 /**
@@ -2197,7 +2257,9 @@ export function removeWorkflow(workflowId: string): void {
 	// way its attachments do. Done before the workflow row so a crash in between
 	// leaves a workflow to retry, not orphaned logs nobody can find.
 	deletePipelineRunsForWorkflow(workflowId);
-	deleteWorkflow(workflowId);
+	// Leaving a milestone can end it (its last running workflow gone): the
+	// milestone listener wakes the planner then (targets-store.ts `watchMilestones`).
+	watchMilestones([workflow.milestoneId], () => deleteWorkflow(workflowId));
 	// Declared in the contract from the start and never emitted, which left
 	// deleted workflows on the dashboard forever with no way to tell a removed
 	// one from an idle one.

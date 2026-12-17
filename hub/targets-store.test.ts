@@ -48,9 +48,9 @@ process.env.AWB_HOME = tmpHome;
 	legacy.close();
 }
 
-const { deleteWorkflow, getWorkflow, insertWorkflow, listWorkflows, open, setWorkflowStatus } = await import("./db.ts");
+const { deleteWorkflow, getWorkflow, insertStep, insertWorkflow, listWorkflows, open, setWorkflowStatus } = await import("./db.ts");
 const store = await import("./targets-store.ts");
-const { cloneWorkflow, createWorkflow } = await import("./workflow.ts");
+const { archiveWorkflow, cloneWorkflow, createWorkflow, removeTarget, setSchedule, setWorkflowArchiveListener } = await import("./workflow.ts");
 const {
 	addMilestone,
 	addTargetLog,
@@ -599,7 +599,7 @@ test("clone never copies the link unless a milestoneId is given; create links wh
 	assert.equal(listWorkflows().length, before);
 });
 
-test("deleting a Target unlinks its workflows and archives its planner", () => {
+test("deleting a Target unlinks its workflows and leaves its planner workflow in place", () => {
 	const target = createTarget({ name: "T-delete" });
 	const keep = createTarget({ name: "T-keep" });
 	const m1 = addMilestone(target.id, { title: "M1" });
@@ -618,7 +618,7 @@ test("deleting a Target unlinks its workflows and archives its planner", () => {
 
 	const result = deleteTarget(target.id);
 	assert.deepEqual(new Set(result.unlinkedWorkflowIds), new Set([w1, w2]));
-	assert.equal(result.archivedPlannerId, planner);
+	assert.equal(result.plannerWorkflowId, planner);
 
 	for (const id of [w1, w2]) {
 		const workflow = getWorkflow(id);
@@ -627,7 +627,7 @@ test("deleting a Target unlinks its workflows and archives its planner", () => {
 		assert.equal(workflow.milestoneOrder, null);
 		assert.equal(workflowTargetLink(id).target, null);
 	}
-	assert.ok(getWorkflow(planner)?.archivedAt, "the planner is archived");
+	assert.equal(getWorkflow(planner)?.archivedAt, null, "archiving it is removeTarget's");
 	assert.equal(workflowTargetLink(planner).plannerOf, null);
 	assert.equal(getTargetDetail(target.id), null);
 	for (const table of ["milestones", "target_releases", "target_log"]) {
@@ -642,6 +642,99 @@ test("deleting a Target unlinks its workflows and archives its planner", () => {
 	// The other Target is untouched.
 	assert.equal(getWorkflow(wKeep)?.milestoneId, keepMilestone.id);
 	assert.equal(getTargetDetail(keep.id)?.milestones.length, 1);
+});
+
+test("removeTarget archives an idle planner through the archive listener, and leaves one with live work alone", () => {
+	const archivedIds: string[] = [];
+	setWorkflowArchiveListener((workflow) => archivedIds.push(workflow.id));
+	try {
+		const removeWith = (planner: string) => {
+			const target = createTarget({ name: `T-remove-${planner}` });
+			setTargetPlanner(target.id, planner);
+			return () => removeTarget(target.id);
+		};
+		for (const status of ["draft", "completed", "failed", "paused"] as const) {
+			const planner = wf(`Idle ${status}`, status);
+			assert.equal(removeWith(planner)().archivedPlannerId, planner, `a ${status} planner is archived`);
+			assert.ok(getWorkflow(planner)?.archivedAt);
+			assert.equal(getWorkflow(planner)?.status, status, "the status is kept");
+			assert.equal(archivedIds.at(-1), planner, "the archive listener hears of it");
+		}
+		archivedIds.length = 0;
+
+		for (const status of ["running", "waiting", "recovering"] as const) {
+			const planner = wf(`Live ${status}`, status);
+			assert.equal(removeWith(planner)().archivedPlannerId, null, `a ${status} planner is not archived`);
+			assert.equal(getWorkflow(planner)?.archivedAt, null);
+			assert.equal(workflowTargetLink(planner).plannerOf, null, "it is only no longer a planner");
+		}
+
+		const inFlight = wf("Paused, step in flight", "paused");
+		const step = insertStep(inFlight, "still running");
+		open().prepare("UPDATE steps SET status = 'running' WHERE id = ?").run(step.id);
+		assert.equal(removeWith(inFlight)().archivedPlannerId, null);
+		assert.equal(getWorkflow(inFlight)?.archivedAt, null);
+
+		const armed = wf("Armed", "completed");
+		insertStep(armed, "scheduled work");
+		const remove = removeWith(armed);
+		setSchedule(armed, { spec: { kind: "daily", time: "09:00" }, timezone: "UTC" });
+		assert.equal(remove().archivedPlannerId, null);
+		assert.equal(getWorkflow(armed)?.archivedAt, null);
+		assert.equal(getWorkflow(armed)?.scheduleState, "armed", "its schedule still fires");
+		assert.deepEqual(archivedIds, [], "nothing was archived");
+	} finally {
+		setWorkflowArchiveListener(null);
+	}
+});
+
+test("a planner must be able to take a wake: an archived or schedule-armed workflow is refused", () => {
+	const target = createTarget({ name: "T-planner-refused" });
+	const archived = wf("Archived", "completed");
+	archiveWorkflow(archived);
+	const armed = wf("Armed", "completed");
+	insertStep(armed, "scheduled work");
+	setSchedule(armed, { spec: { kind: "daily", time: "09:00" }, timezone: "UTC" });
+	for (const id of [archived, armed]) {
+		const err = storeError(() => setTargetPlanner(target.id, id));
+		assert.equal(err.code, "invalid_target");
+		assert.deepEqual(err.errors?.map((e) => e.field), ["workflowId"]);
+	}
+	assert.equal(store.getTarget(target.id)?.plannerWorkflowId, null);
+});
+
+test("link and skip changes report the milestones whose derived status they changed", () => {
+	const target = createTarget({ name: "T-watch" });
+	const a = addMilestone(target.id, { title: "A" });
+	const b = addMilestone(target.id, { title: "B" });
+	const completed = wf("Completed", "completed");
+	const running = wf("Running", "running");
+	const changes: [string, string, string][] = [];
+	const titleOf = new Map([[a.id, "A"], [b.id, "B"]]);
+	store.setMilestoneStatusListener(({ milestoneId, from, to }) => {
+		changes.push([titleOf.get(milestoneId) ?? milestoneId, from, to]);
+		throw new Error("a listener's failure never undoes the change");
+	});
+	const seen = () => changes.splice(0);
+	try {
+		setWorkflowMilestone(completed, a.id);
+		assert.deepEqual(seen(), [["A", "planned", "done"]]);
+		setWorkflowMilestone(running, a.id);
+		assert.deepEqual(seen(), [["A", "done", "running"]]);
+		setWorkflowMilestone(running, a.id, 1);
+		assert.deepEqual(seen(), [], "a reorder changes no status");
+		setWorkflowMilestone(running, b.id);
+		assert.deepEqual(seen(), [["A", "running", "done"], ["B", "planned", "running"]], "a move reports both milestones");
+		setWorkflowMilestone(running, null);
+		assert.deepEqual(seen(), [["B", "running", "planned"]]);
+		updateMilestone(target.id, a.id, { skipped: true });
+		updateMilestone(target.id, a.id, { title: "A2" });
+		updateMilestone(target.id, a.id, { skipped: false });
+		assert.deepEqual(seen(), [["A", "done", "skipped"], ["A", "skipped", "done"]]);
+		assert.equal(getWorkflow(completed)?.milestoneId, a.id);
+	} finally {
+		store.setMilestoneStatusListener(null);
+	}
 });
 
 // --- Releases, log, planner pause -----------------------------------------
@@ -688,6 +781,22 @@ test("releases are recorded per milestone and show on it", () => {
 	detail = getTargetDetail(target.id);
 	assert.equal(detail?.milestones[0].release?.id, second.id, "the milestone shows its latest release");
 	assert.deepEqual(detail?.releases.map((r) => r.version), ["v0.1.1", "v0.1.0"], "newest first");
+});
+
+test("a release's links take only http and https URLs", () => {
+	const target = createTarget({ name: "T-links" });
+	const m = addMilestone(target.id, { title: "M1" });
+	for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "vscode://x/y", "example.com/pr/1"]) {
+		const err = storeError(() => recordTargetRelease(target.id, { milestoneId: m.id, version: "v1", links: [{ label: "PR", url }] }));
+		assert.equal(err.code, "invalid_target", url);
+		assert.deepEqual(err.errors?.map((e) => e.field), ["links[0]"], url);
+	}
+	assert.equal(store.listTargetReleases(target.id).length, 0);
+	const links = [
+		{ label: "PR", url: "https://example.com/pr/1" },
+		{ label: "Local", url: "HTTP://127.0.0.1:8893/x" },
+	];
+	assert.deepEqual(recordTargetRelease(target.id, { milestoneId: m.id, version: "v1", links }).links, links);
 });
 
 test("the log is newest first, capped, and validates its kind", () => {

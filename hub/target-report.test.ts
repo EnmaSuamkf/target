@@ -460,6 +460,33 @@ test("target.log: one per log row with the message cut to 500, never sent twice"
 	assert.equal(snapshotsOf(target.id).length, 1);
 });
 
+test("a snapshot or log entry that could not be queued is not marked as sent: the next pass sends it", () => {
+	const { target, m1 } = reportedTarget("Queue down");
+	addTargetLog(target.id, { kind: "decision", message: "kept for later", milestoneId: m1.id });
+	const marks = () => ({
+		digest: open().prepare("SELECT reported_digest AS d FROM targets WHERE id = ?").get(target.id)?.d,
+		unreported: open().prepare("SELECT COUNT(*) AS n FROM target_log WHERE target_id = ? AND reported_at IS NULL").get(target.id)?.n,
+	});
+	const before = marks();
+	assert.equal(before.unreported, 1);
+	open().exec("CREATE TRIGGER queue_down BEFORE INSERT ON report_events BEGIN SELECT RAISE(ABORT, 'queue down'); END");
+	try {
+		assert.deepEqual(reportTargets(), { snapshots: 0, logs: 0 }, "the pass reports what it queued, and never throws");
+		assert.deepEqual(marks(), before, "nothing is marked as sent");
+	} finally {
+		open().exec("DROP TRIGGER queue_down");
+	}
+	assert.equal(snapshotsOf(target.id).length, 0);
+
+	reportTargets();
+	assert.equal(snapshotsOf(target.id).length, 1, "the snapshot goes out once the queue takes it");
+	assert.deepEqual(
+		logsOf(target.id).map((e) => e.data.message),
+		["kept for later"],
+	);
+	assert.equal(marks().unreported, 0);
+});
+
 test("target.removed when a Target is deleted; its workflows are re-announced with no Target", async () => {
 	const { target, m1 } = reportedTarget("Removed");
 	const linked = makeWorkflow("in removed");

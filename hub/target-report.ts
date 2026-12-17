@@ -27,14 +27,18 @@
  * digest of its data, kept twice like `reportPlan`'s: in memory (the fast path,
  * no write when nothing changed) and in `targets.reported_digest` (so a restart
  * does not re-send every unchanged Target). A log entry is marked
- * `reported_at` once queued. Nothing is read or marked while reporting is off,
+ * `reported_at` once queued. Both markers are written in the same transaction
+ * as the queue insert, which goes through `enqueueReportEvent` (it throws)
+ * rather than `emit` (which swallows a failed insert): a snapshot or entry that
+ * could not be queued is never recorded as sent, and the next pass retries it.
+ * Nothing is read or marked while reporting is off,
  * so turning it on later sends what was missed. The decision to emit is the
  * effective report config's (`loadEffectiveReportConfig`): a device-linked hub
  * reports to its server, an unlinked one to its legacy URL.
  */
 import * as crypto from "node:crypto";
 import type { ReportConfig } from "./config.ts";
-import { atomically } from "./db.ts";
+import { atomically, enqueueReportEvent } from "./db.ts";
 import { loadEffectiveReportConfig } from "./remote-config.ts";
 import { emit } from "./reporter.ts";
 import {
@@ -183,20 +187,20 @@ export function reportTargets(config: ReportConfig = loadEffectiveReportConfig()
 	}
 	for (const source of sources) {
 		try {
-			if (reportSnapshot(source, config)) summary.snapshots++;
+			if (reportSnapshot(source)) summary.snapshots++;
 		} catch {
 			// Best-effort, like every report hook: the next pass tries again.
 		}
 	}
 	try {
-		summary.logs = reportLogEntries(config);
+		summary.logs = reportLogEntries();
 	} catch {
 		// Same: the entries stay unreported and go out next pass.
 	}
 	return summary;
 }
 
-function reportSnapshot(source: TargetReportSource, config: ReportConfig): boolean {
+function reportSnapshot(source: TargetReportSource): boolean {
 	const targetId = source.target.id;
 	const snapshot = buildTargetSnapshot(source);
 	const digest = snapshotDigest(snapshot);
@@ -206,19 +210,19 @@ function reportSnapshot(source: TargetReportSource, config: ReportConfig): boole
 		return false;
 	}
 	atomically(() => {
-		emit("target.snapshot", { workflowId: null, sessionId: null, data: snapshot }, config);
+		enqueueReportEvent({ kind: "target.snapshot", workflowId: null, sessionId: null, data: snapshot });
 		setTargetReportedDigest(targetId, digest);
 	});
 	lastDigest.set(targetId, digest);
 	return true;
 }
 
-function reportLogEntries(config: ReportConfig): number {
+function reportLogEntries(): number {
 	const entries = unreportedTargetLog(REPORT_LOG_ROWS_PER_PASS);
 	if (entries.length === 0) return 0;
 	atomically(() => {
 		for (const entry of entries) {
-			emit("target.log", { workflowId: null, sessionId: null, data: buildTargetLogEvent(entry) }, config);
+			enqueueReportEvent({ kind: "target.log", workflowId: null, sessionId: null, data: buildTargetLogEvent(entry) });
 		}
 		markTargetLogReported(entries.map((e) => e.id));
 	});
@@ -227,7 +231,7 @@ function reportLogEntries(config: ReportConfig): number {
 
 /**
  * Tells the server a Target was deleted (`target.removed`). Called by the
- * delete route right after `deleteTarget`. A no-op while reporting is off.
+ * delete route right after `removeTarget`. A no-op while reporting is off.
  */
 export function reportTargetRemoved(targetId: string, config: ReportConfig = loadEffectiveReportConfig()): void {
 	lastDigest.delete(targetId);

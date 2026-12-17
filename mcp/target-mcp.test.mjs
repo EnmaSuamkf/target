@@ -137,7 +137,7 @@ async function withHub(respond, run) {
 		});
 		req.on("end", () => {
 			const body = raw ? JSON.parse(raw) : undefined;
-			captured.push({ method: req.method, url: req.url, body, auth: req.headers.authorization });
+			captured.push({ method: req.method, url: req.url, body, auth: req.headers.authorization, client: req.headers["x-target-client"] });
 			const { status = 200, payload } = respond({ method: req.method, url: req.url, body }) ?? {};
 			res.writeHead(status, { "content-type": "application/json" });
 			res.end(JSON.stringify(payload ?? {}));
@@ -948,6 +948,8 @@ test("each Targets tool sends its method, path and body to the hub", async () =>
 				assert.equal(sent.url, url, `${name} path`);
 				assert.deepEqual(sent.body, body, `${name} body`);
 				assert.equal(sent.auth, "Bearer test-admin-token");
+				// How the hub tells an agent's operator note from the operator's own (loop guard, hub/target-wake.ts).
+				assert.equal(sent.client, "mcp", `${name} says it comes from the MCP`);
 			}
 		},
 	);

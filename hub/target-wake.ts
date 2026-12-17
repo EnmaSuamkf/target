@@ -22,6 +22,10 @@
  * transition is seen exactly once, so one transition queues one wake; a
  * milestone that goes done → running → done again wakes twice.
  *
+ * Link and skip changes move a milestone's derived status too (a running
+ * workflow unlinked or deleted, the skip flag cleared): targets-store.ts tells
+ * `setMilestoneStatusListener`'s listener, and the same rule applies.
+ *
  * Wakes are durable: each is a `target_wakes` row, `pending` until a planner
  * step carries it. The row is written synchronously with the transition (inside
  * whatever transaction the engine is in); delivery happens afterwards, one
@@ -40,13 +44,17 @@ import {
 	getTargetWake,
 	insertTargetWake,
 	latestMilestoneRelease,
+	listTargetLog,
 	listTargetWakes,
 	markTargetWakeDelivered,
 	milestoneWorkflowStatuses,
 	operatorNotesSince,
 	recordTargetLog,
+	setMilestoneStatusListener,
 	targetsWithPendingWakes,
 	type Milestone,
+	type MilestoneStatus,
+	type MilestoneStatusChange,
 	type Target,
 	type TargetLogEntry,
 	type TargetWake,
@@ -81,12 +89,14 @@ let runtime: WakeRuntime | null = null;
 export function installTargetWakes(cfg: HubConfig, log: Logger): void {
 	runtime = { cfg, log };
 	setWorkflowStatusListener(onWorkflowStatusChange);
+	setMilestoneStatusListener(onMilestoneStatusChange);
 }
 
 /** Turns wakes off again (tests). Pending rows stay pending. */
 export function uninstallTargetWakes(): void {
 	runtime = null;
 	setWorkflowStatusListener(null);
+	setMilestoneStatusListener(null);
 }
 
 /** Whether this Target wakes its planner at all: active, not archived, with a planner. */
@@ -123,6 +133,34 @@ function milestoneTransition(workflowId: string, from: WorkflowStatus): void {
 		milestone.skipped,
 		workflows.map((w) => (w.id === workflowId ? from : w.status)),
 	);
+	milestoneChanged(milestone, before, after, workflows);
+}
+
+/**
+ * The milestone listener (targets-store.ts `watchMilestones`): a link or skip
+ * change moved a milestone's derived status. Never throws into the store.
+ */
+export function onMilestoneStatusChange(change: MilestoneStatusChange): void {
+	try {
+		const milestone = getMilestone(change.milestoneId);
+		if (!milestone) return;
+		milestoneChanged(milestone, change.from, change.to, milestoneWorkflowStatuses(milestone.id));
+	} catch (err) {
+		runtime?.log(`target wake check for milestone ${change.milestoneId} failed: ${String(err)}`, "warning");
+	}
+}
+
+/**
+ * A milestone's derived status went from `before` to `after`: one that
+ * becomes done or failed writes its `fail` entry (when failed) and wakes the
+ * planner of an active Target, whatever moved it.
+ */
+function milestoneChanged(
+	milestone: Milestone,
+	before: MilestoneStatus,
+	after: MilestoneStatus,
+	workflows: readonly { id: string; name: string; status: WorkflowStatus }[],
+): void {
 	if (before === after || (after !== "done" && after !== "failed")) return;
 	const target = getTarget(milestone.targetId);
 	if (!target) return;
@@ -160,11 +198,26 @@ function milestoneTransition(workflowId: string, from: WorkflowStatus): void {
  * operator note, or its Target does not wake its planner. The wake carries the
  * entry's own time, so the note and its wake can be told apart from notes that
  * never woke anybody (see `operatorNotesLine`).
+ *
+ * `viaMcp`: the note came through the Target MCP, so an agent sent it: the
+ * operator's own (`/target note`), or the planner itself. One sent while the
+ * planner is answering an operator note may be the planner's, and waking it
+ * again could go on forever, so it wakes nobody: it stays in the log, followed
+ * by an entry that says so. A note from the UI or the API is always the
+ * operator's and always wakes.
  */
-export function queueOperatorNoteWake(targetId: string, entry: TargetLogEntry): TargetWake | null {
+export function queueOperatorNoteWake(
+	targetId: string,
+	entry: TargetLogEntry,
+	{ viaMcp = false }: { viaMcp?: boolean } = {},
+): TargetWake | null {
 	if (entry.kind !== "operator") return null;
 	const target = getTarget(targetId);
 	if (!target || !wakesPlanner(target)) return null;
+	if (viaMcp && answeringOperatorNote(target)) {
+		recordTargetLog(targetId, entry.milestoneId, "wake", OPERATOR_NOTE_LOOP_GUARD_MESSAGE);
+		return null;
+	}
 	return atomically(() => {
 		const wake = insertTargetWake({
 			targetId,
@@ -176,6 +229,18 @@ export function queueOperatorNoteWake(targetId: string, entry: TargetLogEntry): 
 		if (target.plannerPaused) recordTargetLog(targetId, entry.milestoneId, "wake", queuedMessage(wake, null));
 		return wake;
 	});
+}
+
+/** The log entry of an operator note that did not wake the planner (see `answeringOperatorNote`). */
+export const OPERATOR_NOTE_LOOP_GUARD_MESSAGE =
+	"operator note did not wake the planner: it came through the MCP while the planner was answering an operator note (loop guard); send it again once that step ends, or from the Targets tab";
+
+/** Whether the planner is running (or about to run) the step an operator note woke it for. */
+function answeringOperatorNote(target: Target): boolean {
+	if (!target.plannerWorkflowId) return false;
+	const current = listSteps(target.plannerWorkflowId).find((s) => s.status === "running" || s.status === "queued");
+	if (!current) return false;
+	return listTargetWakes(target.id).some((w) => w.reason === "operator_note" && w.plannerStepId === current.id);
 }
 
 // --- Text ------------------------------------------------------------------
@@ -328,9 +393,13 @@ async function drain(targetId: string, rt: WakeRuntime): Promise<number> {
 				continue;
 			}
 			// Not appended at all: it stays pending, in front of the queue, for the
-			// next delivery (a later wake, a resume, the next boot).
+			// next delivery (a later wake, a resume, an unarchive, the next boot).
+			// A refusal that does not clear on its own (an archived or
+			// schedule-armed planner) comes back on every try: the log says it once.
 			rt.log(`target ${targetId}: wake not delivered: ${reason}`, "warning");
-			recordTargetLog(targetId, wake.milestoneId, "wake", `wake not delivered: ${reason}`);
+			const message = `wake not delivered: ${reason}`;
+			const last = listTargetLog(targetId).find((e) => e.kind === "wake");
+			if (last?.message !== message) recordTargetLog(targetId, wake.milestoneId, "wake", message);
 			return delivered;
 		}
 	}

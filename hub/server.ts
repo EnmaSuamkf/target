@@ -299,7 +299,6 @@ import {
 	addTargetLog,
 	createTarget,
 	deleteMilestone,
-	deleteTarget,
 	getMilestone,
 	getTargetDetail,
 	listTargets,
@@ -382,6 +381,7 @@ import {
 	pauseWorkflow,
 	reconcileContextStep,
 	removeStep,
+	removeTarget,
 	removeWorkflow,
 	renameWorkflow,
 	reportWorkflowMeta,
@@ -1463,6 +1463,15 @@ async function deliverWakes(cfg: HubConfig, log: Logger, targetId: string): Prom
 	} catch (err) {
 		log(`target ${targetId}: wake delivery failed: ${String(err)}`, "warning");
 	}
+}
+
+/**
+ * After a workflow can take steps again (unarchived, its schedule cancelled):
+ * when it is a Target's planner, the wakes it was refusing go to it now.
+ */
+async function deliverHeldWakes(cfg: HubConfig, log: Logger, workflowId: string): Promise<void> {
+	const planned = workflowTargetLink(workflowId).plannerOf;
+	if (planned) await deliverWakes(cfg, log, planned.id);
 }
 
 function sendTargetError(res: http.ServerResponse, err: unknown): void {
@@ -3288,7 +3297,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		if (!parts[3] && req.method === "DELETE") {
 			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
 			try {
-				const deleted = deleteTarget(targetId);
+				const deleted = removeTarget(targetId);
 				// The report server drops it, and learns its workflows are in no Target now.
 				reportTargetRemoved(targetId);
 				for (const id of deleted.unlinkedWorkflowIds) reportWorkflowMeta(id);
@@ -3400,7 +3409,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					const entry = addTargetLog(targetId, { kind: body.kind, message: body.message, milestoneId: body.milestoneId });
 					// An operator note wakes the planner (target-wake.ts); the answer
 					// waits for the delivery, like Start waits for its dispatch.
-					if (queueOperatorNoteWake(targetId, entry)) await deliverWakes(cfg, log, targetId);
+					const viaMcp = req.headers["x-target-client"] === "mcp";
+					if (queueOperatorNoteWake(targetId, entry, { viaMcp })) await deliverWakes(cfg, log, targetId);
 					const { targetId: _targetId, ...publicEntry } = entry;
 					sendJson(res, 201, { entry: publicEntry, target: getTargetDetail(targetId) });
 				} catch (err) {
@@ -6203,17 +6213,20 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 404, { error: "unknown_workflow" });
 			return;
 		}
-		try {
-			const workflow = parts[3] === "archive" ? archiveWorkflow(workflowId) : unarchiveWorkflow(workflowId);
-			log(`workflow ${workflowId} ${parts[3]}d`);
-			sendJson(res, 200, { workflow: publicWorkflow(workflow) });
-		} catch (err) {
-			if (err instanceof WorkflowNotArchivableError) {
-				sendJson(res, 409, { error: "not_archivable", message: err.message });
-				return;
+		(async () => {
+			try {
+				const workflow = parts[3] === "archive" ? archiveWorkflow(workflowId) : unarchiveWorkflow(workflowId);
+				log(`workflow ${workflowId} ${parts[3]}d`);
+				if (parts[3] === "unarchive") await deliverHeldWakes(cfg, log, workflowId);
+				sendJson(res, 200, { workflow: publicWorkflow(getWorkflow(workflowId) ?? workflow) });
+			} catch (err) {
+				if (err instanceof WorkflowNotArchivableError) {
+					sendJson(res, 409, { error: "not_archivable", message: err.message });
+					return;
+				}
+				sendWorkflowError(res, err);
 			}
-			sendWorkflowError(res, err);
-		}
+		})();
 		return;
 	}
 
@@ -6286,7 +6299,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 							? dismissMissed(workflowId)
 							: await runMissedNow(workflowId, cfg, log);
 				log(`workflow ${workflowId} schedule ${action}`);
-				respond(workflow);
+				if (action === "cancel") await deliverHeldWakes(cfg, log, workflowId);
+				respond(getWorkflow(workflow.id) ?? workflow);
 			} catch (err) {
 				sendScheduleError(res, err);
 			}

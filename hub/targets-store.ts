@@ -21,8 +21,8 @@
  *    row) and renumbers the milestone's remaining workflows;
  *  - a clone never inherits the link; it joins a milestone only when one is
  *    named for it (workflow.ts `createWorkflow`/`cloneWorkflow`);
- *  - deleting a Target unlinks its workflows (they keep existing) and archives
- *    its planner workflow;
+ *  - deleting a Target unlinks its workflows (they keep existing); workflow.ts
+ *    `removeTarget` then archives its planner, unless it has live work;
  *  - a milestone with linked workflows cannot be deleted (`milestone_not_empty`);
  *  - a Target's planner workflow cannot be linked to a milestone
  *    (`workflow_is_planner`).
@@ -36,7 +36,6 @@ import type { DatabaseSync } from "node:sqlite";
 import {
 	atomically,
 	getWorkflow,
-	markWorkflowArchived,
 	open,
 	renumberMilestoneWorkflows,
 	stepProgress,
@@ -716,6 +715,85 @@ function renumberMilestones(targetId: string, orderedIds?: readonly string[]): v
 	ids.forEach((id, index) => update.run(index + 1, id));
 }
 
+// --- Milestone status changes ----------------------------------------------
+
+/**
+ * A milestone whose derived status changed because of a link or skip change
+ * (not a workflow's own status transition: workflow.ts's status listener
+ * reports those).
+ */
+export interface MilestoneStatusChange {
+	milestoneId: string;
+	from: MilestoneStatus;
+	to: MilestoneStatus;
+}
+
+export type MilestoneStatusListener = (change: MilestoneStatusChange) => void;
+let milestoneListener: MilestoneStatusListener | null = null;
+
+/**
+ * Registers the one listener told when a milestone's derived status changes
+ * through its links or its skip flag: a workflow linked, moved or unlinked, a
+ * linked workflow deleted, `skipped` set or cleared. target-wake.ts wakes the
+ * planner from it, as it does for status transitions, so a milestone that
+ * becomes done because its last running workflow was unlinked still wakes it.
+ * Called after the change is committed. `null` removes it.
+ */
+export function setMilestoneStatusListener(listener: MilestoneStatusListener | null): void {
+	milestoneListener = listener;
+}
+
+/**
+ * Runs `change` and tells the listener about every milestone in
+ * `milestoneIds` whose derived status it changed. A milestone that no longer
+ * exists afterwards is not reported. A throwing listener never undoes the
+ * change.
+ */
+export function watchMilestones<T>(milestoneIds: readonly (string | null | undefined)[], change: () => T): T {
+	ensureTargetsSchema();
+	const ids = [...new Set(milestoneIds.filter((id): id is string => typeof id === "string" && id !== ""))];
+	if (!milestoneListener || ids.length === 0) return change();
+	const before = milestoneStatuses(ids);
+	const result = change();
+	const after = milestoneStatuses(ids);
+	for (const [milestoneId, from] of before) {
+		const to = after.get(milestoneId);
+		if (to === undefined || to === from) continue;
+		try {
+			milestoneListener?.({ milestoneId, from, to });
+		} catch {
+			// The listener logs its own failures; the change stands.
+		}
+	}
+	return result;
+}
+
+function milestoneStatuses(ids: readonly string[]): Map<string, MilestoneStatus> {
+	const linked = linkedWorkflows(ids);
+	const statuses = new Map<string, MilestoneStatus>();
+	for (const id of ids) {
+		const milestone = readMilestone(id);
+		if (milestone) statuses.set(id, statusOf(milestone, linked));
+	}
+	return statuses;
+}
+
+/**
+ * Planner workflows of the Targets that can still wake them: not archived,
+ * `draft` or `active`. workflow.ts `autoArchive` leaves these alone: a planner
+ * sits `completed` between wakes, sometimes for longer than the archive window.
+ */
+export function livePlannerIds(): Set<string> {
+	ensureTargetsSchema();
+	const rows = open()
+		.prepare(
+			`SELECT planner_workflow_id AS id FROM targets
+			 WHERE planner_workflow_id IS NOT NULL AND archived_at IS NULL AND status IN ('draft', 'active')`,
+		)
+		.all() as { id: string }[];
+	return new Set(rows.map((r) => String(r.id)));
+}
+
 /** The Target whose planner `workflowId` is, if any. */
 function plannerTargetOf(workflowId: string): Target | null {
 	const row = open().prepare("SELECT * FROM targets WHERE planner_workflow_id = ? LIMIT 1").get(workflowId);
@@ -792,14 +870,15 @@ export interface DeletedTarget {
 	target: Target;
 	/** Workflows that were in its milestones; they still exist, unlinked. */
 	unlinkedWorkflowIds: string[];
-	/** Its planner workflow, now archived; null when it had none (or it no longer exists). */
-	archivedPlannerId: string | null;
+	/** Its planner workflow, which still exists; null when it had none (or it no longer exists). */
+	plannerWorkflowId: string | null;
 }
 
 /**
  * Deletes a Target with its milestones, releases and log. Its workflows are
- * unlinked, not deleted, and its planner workflow is archived (the flag only:
- * whatever its status, it stops showing up as live work).
+ * unlinked, not deleted. Its planner is left as it is: archiving it is
+ * workflow.ts `removeTarget`'s, which knows the archive listener and spares a
+ * planner with live work.
  */
 export function deleteTarget(id: string): DeletedTarget {
 	ensureTargetsSchema();
@@ -826,12 +905,8 @@ export function deleteTarget(id: string): DeletedTarget {
 		database.prepare("DELETE FROM target_wakes WHERE target_id = ?").run(id);
 		database.prepare("DELETE FROM milestones WHERE target_id = ?").run(id);
 		database.prepare("DELETE FROM targets WHERE id = ?").run(id);
-		let archivedPlannerId: string | null = null;
-		if (target.plannerWorkflowId && getWorkflow(target.plannerWorkflowId)) {
-			markWorkflowArchived(target.plannerWorkflowId, at);
-			archivedPlannerId = target.plannerWorkflowId;
-		}
-		return { target, unlinkedWorkflowIds: unlinked, archivedPlannerId };
+		const plannerWorkflowId = target.plannerWorkflowId && getWorkflow(target.plannerWorkflowId) ? target.plannerWorkflowId : null;
+		return { target, unlinkedWorkflowIds: unlinked, plannerWorkflowId };
 	});
 }
 
@@ -841,6 +916,9 @@ export function deleteTarget(id: string): DeletedTarget {
  * Sets (or clears, with null) a Target's planner workflow. A workflow plans at
  * most one Target (`workflow_is_planner`) and a planner sits outside every
  * milestone, so a workflow that is in one is refused (`workflow_in_milestone`).
+ * A planner must be able to take the steps a wake appends, so an archived
+ * workflow or a schedule's armed instance is refused too (`invalid_target`):
+ * either would refuse every wake and hold its Target's queue.
  */
 export function setTargetPlanner(targetId: string, workflowId: string | null): Target {
 	ensureTargetsSchema();
@@ -852,6 +930,12 @@ export function setTargetPlanner(targetId: string, workflowId: string | null): T
 		const workflow = getWorkflow(workflowId);
 		if (!workflow) throw new TargetStoreError("unknown_workflow");
 		if (workflow.milestoneId) throw new TargetStoreError("workflow_in_milestone");
+		if (workflow.archivedAt !== null) {
+			throw invalid([{ field: "workflowId", message: "is archived: unarchive it first, or a wake could not run on it" }]);
+		}
+		if (workflow.scheduleState === "armed") {
+			throw invalid([{ field: "workflowId", message: "is the armed instance of a schedule: cancel its schedule first, or a wake could not run on it" }]);
+		}
 		const other = plannerTargetOf(workflowId);
 		if (other && other.id !== targetId) throw new TargetStoreError("workflow_is_planner");
 	}
@@ -954,10 +1038,12 @@ export function updateMilestone(targetId: string, milestoneId: string, input: Mi
 	}
 	if (sets.length === 0) return milestone;
 	const at = now();
-	open()
-		.prepare(`UPDATE milestones SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
-		.run(...params, at, milestone.id);
-	touchTarget(targetId, at);
+	watchMilestones([milestone.id], () => {
+		open()
+			.prepare(`UPDATE milestones SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
+			.run(...params, at, milestone.id);
+		touchTarget(targetId, at);
+	});
 	return readMilestone(milestone.id) as Milestone;
 }
 
@@ -1058,21 +1144,24 @@ export function setWorkflowMilestone(workflowId: string, milestoneId: string | n
 	const previousMilestone = previous ? readMilestone(previous) : null;
 	if (milestoneId === null) {
 		if (previous) {
-			withTransaction(() => {
-				const at = now();
-				open()
-					.prepare("UPDATE workflows SET milestone_id = NULL, milestone_order = NULL, updated_at = ? WHERE id = ?")
-					.run(at, workflowId);
-				renumberMilestoneWorkflows(previous);
-				if (previousMilestone) touchTarget(previousMilestone.targetId, at);
-			});
+			watchMilestones([previous], () =>
+				withTransaction(() => {
+					const at = now();
+					open()
+						.prepare("UPDATE workflows SET milestone_id = NULL, milestone_order = NULL, updated_at = ? WHERE id = ?")
+						.run(at, workflowId);
+					renumberMilestoneWorkflows(previous);
+					if (previousMilestone) touchTarget(previousMilestone.targetId, at);
+				}),
+			);
 		}
 		return workflowTargetLink(workflowId);
 	}
 	const milestone = requireMilestoneForLink(milestoneId);
 	if (plannerTargetOf(workflowId)) throw new TargetStoreError("workflow_is_planner");
 	if (previous === milestone.id && position === undefined) return workflowTargetLink(workflowId);
-	withTransaction(() => {
+	const watched = previous && previous !== milestone.id ? [previous, milestone.id] : [milestone.id];
+	watchMilestones(watched, () => withTransaction(() => {
 		const database = open();
 		const at = now();
 		const siblings = (
@@ -1097,7 +1186,7 @@ export function setWorkflowMilestone(workflowId: string, milestoneId: string | n
 			}
 		}
 		touchTarget(milestone.targetId, at);
-	});
+	}));
 	return workflowTargetLink(workflowId);
 }
 
@@ -1205,6 +1294,9 @@ export function recordTargetRelease(targetId: string, input: ReleaseInput): Targ
 				const label = entry && typeof entry === "object" && typeof entry.label === "string" ? entry.label.trim() : "";
 				if (url === "" || url.length > MAX_URL || label.length > MAX_NAME) {
 					errors.push({ field: `links[${i}]`, message: "needs a url (and an optional label)" });
+				} else if (!isWebUrl(url)) {
+					// The Targets tab renders it as a link, on a page that holds the admin token.
+					errors.push({ field: `links[${i}]`, message: "url must be an http:// or https:// address" });
 				} else {
 					links.push({ label: label || url, url });
 				}
@@ -1226,6 +1318,15 @@ export function recordTargetRelease(targetId: string, input: ReleaseInput): Targ
 		touchTarget(targetId, at);
 	});
 	return rowToRelease(open().prepare("SELECT * FROM target_releases WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+function isWebUrl(value: string): boolean {
+	try {
+		const { protocol } = new URL(value);
+		return protocol === "http:" || protocol === "https:";
+	} catch {
+		return false;
+	}
 }
 
 export function listTargetReleases(targetId: string): TargetRelease[] {
