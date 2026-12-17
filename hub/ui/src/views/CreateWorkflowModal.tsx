@@ -30,6 +30,7 @@ import { Field } from "../components/Field.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { PrivilegeConfirm } from "../components/PrivilegeConfirm.tsx";
 import { usePermissions, requires } from "../hooks/usePermissions.ts";
+import { useTargetDetail, useTargetList } from "../hooks/useTargets.ts";
 import { isUsableCopy, templateOptionLabel } from "../lib/catalogCopy.ts";
 import { needsCopilotToken, tokenInfoLine, tokenSubmitBlock } from "../lib/copilotToken.ts";
 import { prettyPath, relativeTime, truncate } from "../lib/format.ts";
@@ -289,6 +290,16 @@ export function CreateWorkflowModal({
 	const [acceptPrivileges, setAcceptPrivileges] = useState(false);
 	const [defaultDockerMounts, setDefaultDockerMounts] = useState<string[]>([]);
 	const [dockerMounts, setDockerMounts] = useState<string[]>([]);
+	// Targets: a new workflow may join a milestone (optional); a clone joins the
+	// source's milestone only when asked, because scheduled runs are clones too.
+	const [targetId, setTargetId] = useState("");
+	const [milestoneId, setMilestoneId] = useState("");
+	const [sameMilestone, setSameMilestone] = useState(false);
+	const { targets } = useTargetList(open && !cloning);
+	const { detail: chosenTarget } = useTargetDetail(open && !cloning && targetId !== "" ? targetId : null);
+	const targetMilestones = chosenTarget?.milestones ?? [];
+	// A Target picked without choosing a milestone proposes its first one.
+	const chosenMilestoneId = milestoneId !== "" ? milestoneId : (targetMilestones[0]?.id ?? "");
 
 	// Fresh form on every open — or, in clone mode, one seeded from the workflow
 	// being copied, so the dialog opens showing what the clone WOULD be and every
@@ -315,6 +326,9 @@ export function CreateWorkflowModal({
 				: "",
 		);
 		setTemplateId("");
+		setTargetId("");
+		setMilestoneId("");
+		setSameMilestone(false);
 		setAcceptRisk(false);
 		setBrowsing(false);
 		setLoadingRunners(true);
@@ -590,6 +604,8 @@ export function CreateWorkflowModal({
 		!unusableConversation &&
 		(!bypass || acceptRisk) &&
 		(privilegeRefusal === null || acceptPrivileges) &&
+		// A Target was picked: it needs a milestone to put the workflow in.
+		(targetId === "" || chosenMilestoneId !== "") &&
 		!saving &&
 		canCreate;
 
@@ -625,6 +641,8 @@ export function CreateWorkflowModal({
 					...(sandbox === "docker" ? { dockerMounts } : {}),
 					permissionMode,
 					...(bypass || privilegeRefusal ? { acceptBypassRisk: true } : {}),
+					// Only when ticked: the source's milestone is never inherited.
+					...(sameMilestone && source.milestone ? { milestoneId: source.milestone.id } : {}),
 				};
 				const refused = await onClone(input);
 				if (refused) showRefusal(refused);
@@ -639,6 +657,7 @@ export function CreateWorkflowModal({
 			if (permissionMode) input.permissionMode = permissionMode;
 			if (model) input.model = model;
 			if (templateId) input.templateId = templateId;
+			if (targetId !== "" && chosenMilestoneId !== "") input.milestoneId = chosenMilestoneId;
 			if (conversation) {
 				input.conversation = { runner: conversation.runner, sessionId: conversation.sessionId };
 				// Only with a conversation to say it in: a note alone is ignored by the
@@ -1103,6 +1122,69 @@ export function CreateWorkflowModal({
 							</select>
 						)}
 					</Field>
+				)}
+
+				{/* Optional: the Targets milestone the new workflow joins (last in it). */}
+				{!cloning && (
+					<div className={styles.targetRow}>
+						<Field label="Target" hint="Optional — the workflow joins a milestone of this target.">
+							{(props) => (
+								<select
+									{...props}
+									className="select"
+									value={targetId}
+									onChange={(ev) => {
+										setTargetId(ev.target.value);
+										setMilestoneId("");
+									}}
+								>
+									<option value="">No target</option>
+									{targets.map((t) => (
+										<option key={t.id} value={t.id}>
+											{t.name}
+										</option>
+									))}
+								</select>
+							)}
+						</Field>
+						<Field
+							label="Milestone"
+							{...(targetId !== "" && chosenTarget && targetMilestones.length === 0
+								? { error: "This target has no milestones yet. Add one in the Targets tab." }
+								: {})}
+						>
+							{(props) => (
+								<select
+									{...props}
+									className="select"
+									value={targetId === "" ? "" : chosenMilestoneId}
+									disabled={targetId === "" || targetMilestones.length === 0}
+									onChange={(ev) => setMilestoneId(ev.target.value)}
+								>
+									{targetId === "" || targetMilestones.length === 0 ? (
+										<option value="">—</option>
+									) : (
+										targetMilestones.map((m) => (
+											<option key={m.id} value={m.id}>
+												M{m.position} · {m.title}
+											</option>
+										))
+									)}
+								</select>
+							)}
+						</Field>
+					</div>
+				)}
+
+				{/* A clone is in no milestone unless asked: scheduled runs are clones too. */}
+				{source?.milestone && source.target && (
+					<label className={styles.sameMilestone}>
+						<input type="checkbox" checked={sameMilestone} onChange={(ev) => setSameMilestone(ev.target.checked)} />
+						<span>
+							<strong>Add to the same milestone</strong> — {source.target.name} › M{source.milestone.position} ·{" "}
+							{source.milestone.title}, last in it.
+						</span>
+					</label>
 				)}
 
 				{privilegeRefusal && (

@@ -22,6 +22,12 @@ const STANDALONE_FIELDS = ["standaloneRunner", "standaloneModel", "standalonePer
 const WORKFLOW_STATUSES = ["draft", "paused", "completed", "failed"];
 const ARCHIVED_FILTERS = ["exclude", "include", "only"];
 const STEP_STATUSES = ["pending", "done", "failed"];
+/** Targets (hub/targets-store.ts). A paused planner is a flag, not a status. */
+const TARGET_STATUSES = ["draft", "active", "achieved", "abandoned"];
+const MILESTONE_CREATORS = ["operator", "planner"];
+const TARGET_LOG_KINDS = ["wake", "decision", "release", "fail", "operator"];
+/** The Target fields create_target and update_target send, as given (the hub validates them). */
+const TARGET_TEXT_FIELDS = ["name", "goal", "doneCriteria", "instructions", "releaseTagPattern"];
 
 /**
  * The hub request `add_step_note` makes. Every note added through this tool is
@@ -64,7 +70,9 @@ async function hubFetch(method, path, body) {
 			body: JSON.stringify({ error: "missing_token", message: "TARGET_ADMIN_TOKEN is not set" }),
 		};
 	}
-	const headers = { Accept: "application/json" };
+	// X-Target-Client: an agent sent this, not the operator's browser. The hub uses
+	// it to keep a planner from waking itself with its own operator notes.
+	const headers = { Accept: "application/json", "X-Target-Client": "mcp" };
 	if (body !== undefined) headers["Content-Type"] = "application/json";
 	if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
 	let res;
@@ -210,6 +218,8 @@ function createWorkflowBody(a) {
 			sessionId: pickString(a.conversation, "sessionId", true),
 		};
 	}
+	const milestoneId = pickString(a, "milestoneId");
+	if (milestoneId) body.milestoneId = milestoneId;
 	return body;
 }
 
@@ -225,8 +235,28 @@ function cloneWorkflowBody(a) {
 		recoveryModel: a.recoveryModel !== undefined ? (a.recoveryModel === null ? "" : String(a.recoveryModel)) : undefined,
 		permissionMode: a.permissionMode !== undefined ? String(a.permissionMode) : undefined,
 		acceptBypassRisk: a.acceptBypassRisk === true ? true : undefined,
+		// Never inherited: the clone joins a milestone only when one is named.
+		milestoneId: a.milestoneId ? String(a.milestoneId) : undefined,
 	});
 }
+
+/** create_target / update_target: only the fields given, as given. */
+function targetFieldsBody(a) {
+	const body = {};
+	for (const key of TARGET_TEXT_FIELDS) {
+		if (a[key] !== undefined) body[key] = a[key] === null ? "" : String(a[key]);
+	}
+	if (a.workdirs !== undefined) body.workdirs = a.workdirs;
+	return body;
+}
+
+const TARGET_FIELD_SCHEMAS = {
+	goal: { type: "string", description: "What the Target achieves" },
+	doneCriteria: { type: "string", description: "How to check it is done" },
+	instructions: { type: "string", description: "Free text: tools, agents, limits to follow" },
+	workdirs: { type: "array", items: { type: "string" }, description: "Directories the Target works in" },
+	releaseTagPattern: { type: "string", description: "Release tag pattern, e.g. app-v0.N.0" },
+};
 
 /** How every tool that can end in an escalating step words `acceptBypassRisk`. */
 const ASK_FIRST =
@@ -511,6 +541,10 @@ const TOOLS = [
 					},
 					required: ["runner", "sessionId"],
 				},
+				milestoneId: {
+					type: "string",
+					description: "Targets milestone the new workflow joins (last in it); see get_target",
+				},
 			},
 			required: ["name"],
 			additionalProperties: false,
@@ -543,6 +577,10 @@ const TOOLS = [
 					type: "boolean",
 					description: `The operator's yes to permissionMode bypassPermissions, and to every standalone step that asks for more privileges than the clone has. ${ASK_FIRST}`,
 				},
+				milestoneId: {
+					type: "string",
+					description: "Targets milestone the clone joins. Omit it and the clone is in no milestone (the source's is never copied)",
+				},
 			},
 			required: ["workflowId"],
 			additionalProperties: false,
@@ -555,6 +593,7 @@ const TOOLS = [
 			const body = omitUndefined({
 				recoveryModel: a.recoveryModel !== undefined ? (a.recoveryModel === null ? "" : String(a.recoveryModel)) : undefined,
 				acceptBypassRisk: a.acceptBypassRisk === true ? true : undefined,
+				milestoneId: a.milestoneId ? String(a.milestoneId) : undefined,
 			});
 			return hubJson("POST", `/api/workflows/${id}/clone`, Object.keys(body).length > 0 ? body : undefined);
 		},
@@ -1428,6 +1467,293 @@ const TOOLS = [
 			const { pipelineId, ...body } = a;
 			return hubJson("PUT", `/api/pipelines/${enc(pipelineId)}`, body);
 		},
+	},
+	// --- Targets (hub/targets-store.ts): a goal with ordered milestones 1..N,
+	// each grouping workflows. There is deliberately no delete_target: deleting
+	// a Target is the operator's, in the hub UI.
+	{
+		name: "list_targets",
+		description:
+			"List Targets with their progress: status, milestones done of total, each milestone's status and the current one. Optional q filters by name or goal. Changes nothing.",
+		inputSchema: {
+			type: "object",
+			properties: { q: { type: "string", description: "Filter by name or goal (case-insensitive)" } },
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			const q = pickString(a, "q");
+			return hubJson("GET", `/api/targets${q ? `?q=${enc(q)}` : ""}`);
+		},
+	},
+	{
+		name: "get_target",
+		description:
+			"Get one Target: goal, done criteria, instructions, planner, milestones (each with its status, workflows and release), releases and its log, newest first. Changes nothing.",
+		inputSchema: {
+			type: "object",
+			properties: { targetId: { type: "string" } },
+			required: ["targetId"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("GET", `/api/targets/${enc(pickString(a, "targetId", true))}`),
+	},
+	{
+		name: "create_target",
+		description: "Create a Target (status draft, no milestones yet). Add its milestones with add_milestone.",
+		inputSchema: {
+			type: "object",
+			properties: { name: { type: "string" }, ...TARGET_FIELD_SCHEMAS },
+			required: ["name"],
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			pickString(a, "name", true);
+			return hubJson("POST", "/api/targets", targetFieldsBody(a));
+		},
+	},
+	{
+		name: "update_target",
+		description:
+			"Edit a Target's name, goal, done criteria, instructions, workdirs or release tag pattern. Only the fields you send change.",
+		inputSchema: {
+			type: "object",
+			properties: { targetId: { type: "string" }, name: { type: "string" }, ...TARGET_FIELD_SCHEMAS },
+			required: ["targetId"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("PATCH", `/api/targets/${enc(pickString(a, "targetId", true))}`, targetFieldsBody(a)),
+	},
+	{
+		name: "set_target_status",
+		description:
+			"Set a Target's status: draft, active, achieved or abandoned. Pausing the planner is pause_target_planner, not a status. Deleting a Target is the operator's (hub UI).",
+		inputSchema: {
+			type: "object",
+			properties: { targetId: { type: "string" }, status: { type: "string", enum: TARGET_STATUSES } },
+			required: ["targetId", "status"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson("PATCH", `/api/targets/${enc(pickString(a, "targetId", true))}`, { status: pickString(a, "status", true) }),
+	},
+	{
+		name: "add_milestone",
+		description:
+			"Add a milestone to a Target: at the end, or at position (1-based; the ones from there move down). createdBy is planner when the planner adds it.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				targetId: { type: "string" },
+				title: { type: "string" },
+				description: { type: "string" },
+				position: { type: "integer", minimum: 1 },
+				createdBy: { type: "string", enum: MILESTONE_CREATORS, description: "Default operator" },
+			},
+			required: ["targetId", "title"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson(
+				"POST",
+				`/api/targets/${enc(pickString(a, "targetId", true))}/milestones`,
+				omitUndefined({
+					title: pickString(a, "title", true),
+					description: pickString(a, "description"),
+					position: a.position === undefined || a.position === null ? undefined : a.position,
+					createdBy: pickString(a, "createdBy"),
+				}),
+			),
+	},
+	{
+		name: "update_milestone",
+		description:
+			"Edit a milestone's title or description, or skip it (skipped true) or bring it back (false). Its status otherwise follows its workflows.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				targetId: { type: "string" },
+				milestoneId: { type: "string" },
+				title: { type: "string" },
+				description: { type: "string" },
+				skipped: { type: "boolean" },
+			},
+			required: ["targetId", "milestoneId"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson(
+				"PATCH",
+				`/api/targets/${enc(pickString(a, "targetId", true))}/milestones/${enc(pickString(a, "milestoneId", true))}`,
+				omitUndefined({
+					title: pickString(a, "title"),
+					description: pickString(a, "description"),
+					skipped: typeof a.skipped === "boolean" ? a.skipped : undefined,
+				}),
+			),
+	},
+	{
+		name: "move_milestone",
+		description: "Move a milestone one place up or down in its Target (reorders the milestones). At either end it changes nothing.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				targetId: { type: "string" },
+				milestoneId: { type: "string" },
+				direction: { type: "string", enum: ["up", "down"] },
+			},
+			required: ["targetId", "milestoneId", "direction"],
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			const targetId = pickString(a, "targetId", true);
+			const milestoneId = pickString(a, "milestoneId", true);
+			if (a.direction !== "up" && a.direction !== "down") return errorText("direction must be up or down", "invalid_direction");
+			// The hub reorders by the full list (PUT …/milestones/order), so read the
+			// current order, swap the neighbours and send it back.
+			const r = await hubFetch("GET", `/api/targets/${enc(targetId)}`);
+			if (!r.ok) return resultFromFetch(r);
+			const target = JSON.parse(r.body || "{}").target ?? {};
+			const ids = (target.milestones ?? []).map((m) => m.id);
+			const index = ids.indexOf(milestoneId);
+			if (index === -1) return errorText({ error: "unknown_milestone", milestoneId }, "unknown_milestone");
+			const other = a.direction === "up" ? index - 1 : index + 1;
+			if (other < 0 || other >= ids.length) {
+				return textResult({ moved: false, reason: `already ${a.direction === "up" ? "first" : "last"}`, target });
+			}
+			[ids[index], ids[other]] = [ids[other], ids[index]];
+			return hubJson("PUT", `/api/targets/${enc(targetId)}/milestones/order`, { milestoneIds: ids });
+		},
+	},
+	{
+		name: "set_workflow_milestone",
+		description:
+			"Put a workflow in a Target's milestone (optionally at order, 1-based) or take it out with milestoneId null. A Target's planner cannot be in a milestone.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				workflowId: { type: "string" },
+				milestoneId: { type: ["string", "null"], description: "The milestone, or null to take the workflow out" },
+				order: { type: "integer", minimum: 1, description: "Its place among the milestone's workflows; default last" },
+			},
+			required: ["workflowId", "milestoneId"],
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			const workflowId = pickString(a, "workflowId", true);
+			if (!("milestoneId" in a)) throw new Error("missing_milestoneId (send null to take the workflow out)");
+			const milestoneId = a.milestoneId === null || a.milestoneId === "" ? null : String(a.milestoneId);
+			return hubJson(
+				"PATCH",
+				`/api/workflows/${enc(workflowId)}/milestone`,
+				omitUndefined({ milestoneId, order: a.order === undefined || a.order === null ? undefined : a.order }),
+			);
+		},
+	},
+	{
+		name: "record_target_release",
+		description:
+			"Record a milestone's release: version, tag, notes and links [{label, url}] (PRs, tags). Also adds a release entry to the Target's log.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				targetId: { type: "string" },
+				milestoneId: { type: "string" },
+				version: { type: "string", description: "e.g. v0.2.0" },
+				tag: { type: "string" },
+				notes: { type: "string" },
+				links: {
+					type: "array",
+					items: {
+						type: "object",
+						properties: { label: { type: "string" }, url: { type: "string" } },
+						required: ["url"],
+						additionalProperties: false,
+					},
+				},
+			},
+			required: ["targetId", "milestoneId", "version"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson(
+				"POST",
+				`/api/targets/${enc(pickString(a, "targetId", true))}/releases`,
+				omitUndefined({
+					milestoneId: pickString(a, "milestoneId", true),
+					version: pickString(a, "version", true),
+					tag: pickString(a, "tag"),
+					notes: pickString(a, "notes"),
+					links: a.links === undefined || a.links === null ? undefined : a.links,
+				}),
+			),
+	},
+	{
+		name: "add_target_note",
+		description:
+			"Add an entry to a Target's log, its timeline (kind decision by default; wake, release, fail or operator otherwise). Optional milestoneId ties it to a milestone. An operator entry on an active Target with a planner wakes the planner: the hub appends a step to it and runs it. Use kind operator only for a note the operator typed in this conversation (/target note); a planner never uses it for its own notes (they are kind decision). An operator entry sent with this tool while the planner is answering another one is logged but does not wake it again (loop guard).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				targetId: { type: "string" },
+				message: { type: "string" },
+				kind: { type: "string", enum: TARGET_LOG_KINDS, description: "Default decision" },
+				milestoneId: { type: "string" },
+			},
+			required: ["targetId", "message"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson(
+				"POST",
+				`/api/targets/${enc(pickString(a, "targetId", true))}/log`,
+				omitUndefined({
+					kind: pickString(a, "kind") ?? "decision",
+					message: pickString(a, "message", true),
+					milestoneId: pickString(a, "milestoneId"),
+				}),
+			),
+	},
+	{
+		name: "set_target_planner",
+		description:
+			"Set a Target's planner workflow, or clear it with workflowId null. The planner is in no milestone and plans one Target only.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				targetId: { type: "string" },
+				workflowId: { type: ["string", "null"], description: "The planner workflow, or null to clear it" },
+			},
+			required: ["targetId", "workflowId"],
+			additionalProperties: false,
+		},
+		run: async (a) => {
+			const targetId = pickString(a, "targetId", true);
+			if (!("workflowId" in a)) throw new Error("missing_workflowId (send null to clear the planner)");
+			const workflowId = a.workflowId === null || a.workflowId === "" ? null : String(a.workflowId);
+			return hubJson("PUT", `/api/targets/${enc(targetId)}/planner`, { workflowId });
+		},
+	},
+	{
+		name: "pause_target_planner",
+		description: "Pause a Target's planner. The Target shows as paused; its status does not change. While paused, wakes (a milestone done or failed, an operator note) are queued and the planner gets no step.",
+		inputSchema: {
+			type: "object",
+			properties: { targetId: { type: "string" } },
+			required: ["targetId"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("POST", `/api/targets/${enc(pickString(a, "targetId", true))}/planner/pause`),
+	},
+	{
+		name: "resume_target_planner",
+		description: "Resume a Target's paused planner. The wakes queued while it was paused are delivered, in order.",
+		inputSchema: {
+			type: "object",
+			properties: { targetId: { type: "string" } },
+			required: ["targetId"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("POST", `/api/targets/${enc(pickString(a, "targetId", true))}/planner/resume`),
 	},
 	{
 		name: "read_memory",

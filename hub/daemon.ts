@@ -18,6 +18,8 @@ import { emitHeartbeat, flush } from "./reporter.ts";
 import { startScheduler } from "./scheduler.ts";
 import { initSyncStateCache, runSyncTick } from "./sync.ts";
 import { createServer } from "./server.ts";
+import { reportTargets } from "./target-report.ts";
+import { deliverAllPendingWakes, installTargetWakes } from "./target-wake.ts";
 import { retryRemoteDisconnect } from "./device-link-client.ts";
 import {
 	announceWorkflows,
@@ -70,6 +72,10 @@ export function startHub(): void {
 	} catch (err) {
 		log(`tcp token redaction setup failed: ${String(err)}`, "warning");
 	}
+	// Targets: from here on, a milestone that becomes done or failed wakes its
+	// Target's planner (target-wake.ts). Installed before the restart checks
+	// below, which can fail a workflow — and with it a milestone.
+	installTargetWakes(cfg, log);
 	// Existing copilot docker workflows pick up the token the hub resolves now
 	// (best effort; every dispatch refreshes it again).
 	try {
@@ -97,6 +103,13 @@ export function startHub(): void {
 	server.listen(cfg.port, cfg.host, () => {
 		log(`target hub v${TARGET_VERSION} listening on http://${cfg.host}:${cfg.port}`);
 		log("admin token is kept in the hub config file and is not written to this log");
+		// Wakes the previous process queued but never delivered (it stopped first).
+		// Once listening: the planner's run calls back into this server.
+		void deliverAllPendingWakes()
+			.then((delivered) => {
+				if (delivered > 0) log(`delivered ${delivered} pending target wake(s) left by the previous run`);
+			})
+			.catch((err) => log(`pending target wake delivery failed: ${String(err)}`, "warning"));
 	});
 	void retryRemoteDisconnect().catch(() => {});
 	const cleanupRetry = setInterval(() => {
@@ -166,6 +179,13 @@ export function startHub(): void {
 			} catch (err) {
 				log(`workflow announce failed: ${String(err)}`, "warning");
 			}
+		}
+		// Targets whose snapshot changed and log entries not sent yet (target-report.ts),
+		// queued right before the flush so they leave on this tick.
+		try {
+			reportTargets(current);
+		} catch (err) {
+			log(`target report failed: ${String(err)}`, "warning");
 		}
 		try {
 			emitHeartbeat({ workflowsTotal: listWorkflows().length, uptimeMs: Date.now() - startedAt }, current);

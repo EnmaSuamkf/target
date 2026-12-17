@@ -109,7 +109,8 @@ test("the rail and the All workflows page both go through the archive-aware filt
 	const list = read("src/views/WorkflowList.tsx");
 	const hookCalls = list.match(/useWorkflowFilters\(workflows\)/g) ?? [];
 	assert.equal(hookCalls.length, 2, "rail and page should each own their filter state");
-	assert.match(list, /filterAndSort\(workflows, query, filter, originFilter, archive\)/);
+	// The Target filter (Targets) rides as filterAndSort's last argument; the schedule one is applied outside.
+	assert.match(list, /filterAndSort\(workflows, query, filter, originFilter, archive, "all", targetFilter\)/);
 	// The Archived choice is the "Show" radio section of the Filters popover.
 	const popover = read("src/views/WorkflowFilters.tsx");
 	assert.match(popover, /<FilterSection<ArchiveFilter>[\s\S]*value: "archived", label: show\.archived/);

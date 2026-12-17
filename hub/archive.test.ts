@@ -56,6 +56,7 @@ const {
 	WorkflowError,
 	WorkflowNotArchivableError,
 } = await import("./workflow.ts");
+const { createTarget, setTargetPlanner, updateTarget } = await import("./targets-store.ts");
 
 type Status = "draft" | "running" | "paused" | "waiting" | "completed" | "failed";
 
@@ -255,6 +256,33 @@ test("autoArchive never archives old non-archivable workflows", () => {
 		assert.ok(!archived.includes(id));
 		assert.equal(archivedAt(id), null);
 	}
+});
+
+test("autoArchive leaves the planner of a draft or active Target alone; the operator can still archive it", () => {
+	saveArchiveSettings({ archiveAfterDays: 30 });
+	const planned = (name: string, status: "draft" | "active" | "achieved" | "abandoned") => {
+		const planner = makeWorkflow("completed");
+		const target = createTarget({ name, status });
+		setTargetPlanner(target.id, planner);
+		return { planner, targetId: target.id };
+	};
+	const draft = planned("sweep draft", "draft");
+	const active = planned("sweep active", "active");
+	const achieved = planned("sweep achieved", "achieved");
+	const abandoned = planned("sweep abandoned", "abandoned");
+	const filed = planned("sweep filed", "active");
+	updateTarget(filed.targetId, { archived: true });
+	for (const { planner } of [draft, active, achieved, abandoned, filed]) setUpdatedAt(planner, daysAgo(100));
+
+	const swept = autoArchive(NOW);
+	for (const { planner } of [draft, active]) {
+		assert.ok(!swept.includes(planner));
+		assert.equal(archivedAt(planner), null, "its Target can still wake it");
+	}
+	for (const { planner } of [achieved, abandoned, filed]) assert.ok(swept.includes(planner), "nobody wakes it any more");
+
+	archiveWorkflow(active.planner, NOW);
+	assert.equal(archivedAt(active.planner), NOW.toISOString());
 });
 
 test("autoArchive compares SQLite-style datetimes as UTC", () => {

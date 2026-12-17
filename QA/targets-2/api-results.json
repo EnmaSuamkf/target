@@ -1,0 +1,714 @@
+{
+  "generatedAt": "2026-12-17T10:43:31.744Z",
+  "hub": "http://127.0.0.1:8993",
+  "qaHome": "/tmp/target-qa-8993",
+  "targetDir": "/home/lenovo/Documentos/target",
+  "model": "claude-haiku-5-5",
+  "planned": 8,
+  "passed": 8,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Wake on done",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 102348,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/settings/models",
+          "status": 200,
+          "excerpt": "{\"settings\":{\"runners\":{\"claude\":{\"models\":[{\"id\":\"opus\",\"label\":\"opus\",\"source\":\"seed\",\"enabled\":true,\"contextWindow\":1000000,\"defaultWindow\":1000000,\"windowOverridden\":false},{\"id\":\"sonnet\",\"label\":… (14862 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/settings/models",
+          "status": 200,
+          "excerpt": "{\"settings\":{\"runners\":{\"claude\":{\"models\":[{\"id\":\"opus\",\"label\":\"opus\",\"source\":\"seed\",\"enabled\":true,\"contextWindow\":1000000,\"defaultWindow\":1000000,\"windowOverridden\":false},{\"id\":\"sonnet\",\"label\":… (15059 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets",
+          "status": 201,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (388 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target… (1015 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/context",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target… (1339 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"3aec3f03-e3a4-4aa6-800b-308a1c8bb3a6\",\"workflowId\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (985 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/planner",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (477 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/start",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/targ… (1399 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/milestones",
+          "status": 201,
+          "excerpt": "{\"milestone\":{\"id\":\"ce662f9b-f568-4825-a636-6d5a28614794\",\"position\":1,\"title\":\"QA-M1\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},\"target… (852 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"8e6d6f1e-89a3-4811-95dc-b840cb5684b9\",\"name\":\"QA-M1-c1\",\"agentName\":\"qa-m1-c1-8e6d6f1e\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1148 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/8e6d6f1e-89a3-4811-95dc-b840cb5684b9/context",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"8e6d6f1e-89a3-4811-95dc-b840cb5684b9\",\"name\":\"QA-M1-c1\",\"agentName\":\"qa-m1-c1-8e6d6f1e\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1472 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/8e6d6f1e-89a3-4811-95dc-b840cb5684b9/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"fc1f3845-e015-4288-874a-6d564e30eb2e\",\"workflowId\":\"8e6d6f1e-89a3-4811-95dc-b840cb5684b9\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (983 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/8e6d6f1e-89a3-4811-95dc-b840cb5684b9/start",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"8e6d6f1e-89a3-4811-95dc-b840cb5684b9\",\"name\":\"QA-M1-c1\",\"agentName\":\"qa-m1-c1-8e6d6f1e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993… (1476 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (992 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/steps/7f28eb3d-11f1-44dd-9488-bff0dbe8d645/abort",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (1477 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (5727 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (5727 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "planner after its first step",
+          "value": "{\"status\":\"completed\",\"steps\":[{\"id\":\"3aec3f03-e3a4-4aa6-800b-308a1c8bb3a6\",\"n\":1,\"status\":\"done\",\"selected\":false,\"head\":\"Reply with the word READY\"}]}"
+        },
+        {
+          "label": "wake step",
+          "value": "{\"status\":\"running\",\"selected\":true,\"text\":\"Wake: milestone 1 \\\"QA-M1\\\" is done.\\nWorkflows: QA-M1-c1 — completed, 1/1 steps\\nRelease recorded: none\\nOperator notes since your last step: none\\nDecide the next move (planner context, point 3) and act on it.\"}"
+        },
+        {
+          "label": "log",
+          "value": "[{\"id\":\"0b82ae38-13b0-4f9d-9644-3fac40c7f357\",\"milestoneId\":\"ce662f9b-f568-4825-a636-6d5a28614794\",\"kind\":\"wake\",\"message\":\"M1 done → planner (step 2)\",\"createdAt\":\"2026-12-17T10:41:44.597Z\"}]"
+        }
+      ],
+      "details": {
+        "model": "added claude-haiku-5-5 as a custom claude model id (restored at the end)",
+        "plannerSettled": {
+          "settled": true,
+          "status": "failed",
+          "actions": [
+            "abort step 2 → 200"
+          ]
+        },
+        "wakeRowsM1": [
+          {
+            "reason": "milestone_done",
+            "status": "delivered",
+            "planner_step_id": "7f28eb3d-11f1-44dd-9488-bff0dbe8d645"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Wake on failure",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 27389,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/milestones",
+          "status": 201,
+          "excerpt": "{\"milestone\":{\"id\":\"d5826c90-8294-437b-a752-0650ed4184a9\",\"position\":2,\"title\":\"QA-M2\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},\"target… (1363 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"2c601a17-e25d-43f6-bf21-d0406f8d6de9\",\"name\":\"QA-M2-c2\",\"agentName\":\"qa-m2-c2-2c601a17\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1142 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/2c601a17-e25d-43f6-bf21-d0406f8d6de9/context",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"2c601a17-e25d-43f6-bf21-d0406f8d6de9\",\"name\":\"QA-M2-c2\",\"agentName\":\"qa-m2-c2-2c601a17\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1466 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/2c601a17-e25d-43f6-bf21-d0406f8d6de9/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"97a1d5c4-6fd6-45cf-b01a-fe89b684b479\",\"workflowId\":\"2c601a17-e25d-43f6-bf21-d0406f8d6de9\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (983 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/2c601a17-e25d-43f6-bf21-d0406f8d6de9/start",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"2c601a17-e25d-43f6-bf21-d0406f8d6de9\",\"name\":\"QA-M2-c2\",\"agentName\":\"qa-m2-c2-2c601a17\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993… (1470 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (1717 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/steps/6cc47d8f-a599-4982-9469-a7bad6388847/abort",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (1477 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (7398 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "wake step",
+          "value": "{\"status\":\"running\",\"text\":\"Wake: milestone 2 \\\"QA-M2\\\" is failed.\\nWorkflows: QA-M2-c2 — failed, 0/1 steps\\nRelease recorded: none\\nOperator notes since your last step: none\\nDecide the next move (planner context, point 3) and act on it.\"}"
+        },
+        {
+          "label": "log",
+          "value": "[{\"id\":\"47116759-563c-46d4-adb0-525bfcd35aa5\",\"milestoneId\":\"d5826c90-8294-437b-a752-0650ed4184a9\",\"kind\":\"wake\",\"message\":\"M2 failed → planner (step 3)\",\"createdAt\":\"2026-12-17T10:43:10.409Z\"},{\"id\":\"7036ddf2-1d84-4c14-9ba9-fe7b861dad36\",\"milestoneId\":\"d5826c90-8294-437b-a752-0650ed4184a9\",\"kind\":\"fail\",\"message\":\"M2 \\\"QA-M2\\\" failed: workflow QA-M2-c2 failed.\",\"createdAt\":\"2026-12-17T10:43:10.402Z\"},{\"id\":\"0b82ae38-13b0-4f9d-9644-3fac40c7f357\",\"milestoneId\":\"ce662f9b-f568-4825-a636-6d5a28614794\",\"kind\":\"wake\",\"message\":\"M1 done → planner (step 2)\",\"createdAt\":\"2026-12-17T10:41:44.597Z\"}]"
+        }
+      ],
+      "details": {
+        "plannerSettled": {
+          "settled": true,
+          "status": "failed",
+          "actions": [
+            "abort step 3 → 200"
+          ]
+        }
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Pause and resume",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 7206,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/milestones",
+          "status": 201,
+          "excerpt": "{\"milestone\":{\"id\":\"4ef78a47-d5c1-470d-a89f-3570d8e069fc\",\"position\":3,\"title\":\"QA-M3\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},\"target… (2088 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"0743c1b7-b874-455e-839c-eed85a031af8\",\"name\":\"QA-M3-c3\",\"agentName\":\"qa-m3-c3-0743c1b7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1142 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/0743c1b7-b874-455e-839c-eed85a031af8/context",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"0743c1b7-b874-455e-839c-eed85a031af8\",\"name\":\"QA-M3-c3\",\"agentName\":\"qa-m3-c3-0743c1b7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1466 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/0743c1b7-b874-455e-839c-eed85a031af8/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"dceabf26-2c01-4fb7-a162-2f55a6ba26c4\",\"workflowId\":\"0743c1b7-b874-455e-839c-eed85a031af8\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (983 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (7398 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/planner/pause",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"paused\",\"plannerPaused\":true,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"rel… (2034 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/0743c1b7-b874-455e-839c-eed85a031af8/status",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"0743c1b7-b874-455e-839c-eed85a031af8\",\"name\":\"QA-M3-c3\",\"agentName\":\"qa-m3-c3-0743c1b7\",\"status\":\"completed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-89… (1490 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (7398 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/planner/resume",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (2454 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/steps/f457fbe5-1df1-4ada-8aa8-dae9f2421d90/abort",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (1477 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (9062 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "while paused",
+          "value": "{\"queuedWakes\":[{\"id\":\"01635bf9-9575-4298-8990-0c93edd2936d\",\"milestoneId\":\"4ef78a47-d5c1-470d-a89f-3570d8e069fc\",\"reason\":\"milestone_done\",\"summary\":\"Wake: milestone 3 \\\"QA-M3\\\" is done.\",\"createdAt\":\"2026-12-17T10:43:15.443Z\"}],\"displayStatus\":\"paused\"}"
+        },
+        {
+          "label": "after resume",
+          "value": "{\"step\":{\"id\":\"f457fbe5-1df1-4ada-8aa8-dae9f2421d90\",\"n\":4,\"status\":\"queued\",\"selected\":true,\"head\":\"Wake: milestone 3 \\\"QA-M3\\\" is done.\"}}"
+        }
+      ],
+      "details": {
+        "plannerSettled": {
+          "settled": true,
+          "status": "failed",
+          "actions": [
+            "abort step 4 → 200"
+          ]
+        }
+      }
+    },
+    {
+      "id": "C4",
+      "title": "Operator note",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2156,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75/log",
+          "status": 201,
+          "excerpt": "{\"entry\":{\"id\":\"370de175-35db-44ba-a933-a99c5978f56f\",\"milestoneId\":null,\"kind\":\"operator\",\"message\":\"QA-note c4\",\"createdAt\":\"2026-12-17T10:43:22.607Z\"},\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075… (2915 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"1055e032-9ac6-4a55-bc54-4ec075048d75\",\"name\":\"QA-T-c1\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (2762 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/steps/42538139-7577-4965-b6b4-965f8e6df0cc/abort",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (1477 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (10639 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "wake step",
+          "value": "{\"status\":\"queued\",\"text\":\"Wake: operator note on target \\\"QA-T-c1\\\".\\nNote: QA-note c4\\nDecide the next move (planner context, point 3) and act on it.\"}"
+        }
+      ],
+      "details": {
+        "plannerSettled": {
+          "settled": true,
+          "status": "failed",
+          "actions": [
+            "abort step 5 → 200"
+          ]
+        }
+      }
+    },
+    {
+      "id": "C5",
+      "title": "No restart, no duplicates",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 10,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"016fea95-8785-4482-b0af-33cd88db4a85\",\"name\":\"QA-PLANNER-c1\",\"agentName\":\"qa-planner-c1-016fea95\",\"status\":\"failed\",\"lastSessionId\":\"22979d8e-8393-4cd8-9c11-9ef61ec99514\",\"adoptedSe… (10639 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/8e6d6f1e-89a3-4811-95dc-b840cb5684b9/start",
+          "status": 400,
+          "excerpt": "{\"error\":\"workflow is completed — use restart instead\"}"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "start on a completed workflow",
+          "value": "{\"error\":\"workflow is completed — use restart instead\"}"
+        }
+      ],
+      "details": {
+        "plannerSteps": [
+          {
+            "id": "3aec3f03-e3a4-4aa6-800b-308a1c8bb3a6",
+            "n": 1,
+            "status": "done",
+            "selected": false,
+            "head": "Reply with the word READY"
+          },
+          {
+            "id": "7f28eb3d-11f1-44dd-9488-bff0dbe8d645",
+            "n": 2,
+            "status": "failed",
+            "selected": false,
+            "head": "Wake: milestone 1 \"QA-M1\" is done."
+          },
+          {
+            "id": "6cc47d8f-a599-4982-9469-a7bad6388847",
+            "n": 3,
+            "status": "failed",
+            "selected": false,
+            "head": "Wake: milestone 2 \"QA-M2\" is failed."
+          },
+          {
+            "id": "f457fbe5-1df1-4ada-8aa8-dae9f2421d90",
+            "n": 4,
+            "status": "failed",
+            "selected": false,
+            "head": "Wake: milestone 3 \"QA-M3\" is done."
+          },
+          {
+            "id": "42538139-7577-4965-b6b4-965f8e6df0cc",
+            "n": 5,
+            "status": "failed",
+            "selected": true,
+            "head": "Wake: operator note on target \"QA-T-c1\"."
+          }
+        ]
+      }
+    },
+    {
+      "id": "C6",
+      "title": "Who wakes",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 5074,
+      "requests": [
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85/milestone",
+          "status": 409,
+          "excerpt": "{\"error\":\"workflow_is_planner\"}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets",
+          "status": 201,
+          "excerpt": "{\"target\":{\"id\":\"aff39599-6488-487b-b085-ac450905e957\",\"name\":\"QA-T-c6\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"rele… (386 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"8569cca7-3758-415b-bc9c-76da7455d15a\",\"name\":\"QA-PLANNER-c6\",\"agentName\":\"qa-planner-c6-8569cca7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target… (1015 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/8569cca7-3758-415b-bc9c-76da7455d15a/context",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"8569cca7-3758-415b-bc9c-76da7455d15a\",\"name\":\"QA-PLANNER-c6\",\"agentName\":\"qa-planner-c6-8569cca7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target… (1339 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/8569cca7-3758-415b-bc9c-76da7455d15a/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"e05ba23d-25e6-44f2-9bc9-488b20a760c0\",\"workflowId\":\"8569cca7-3758-415b-bc9c-76da7455d15a\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (985 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/targets/aff39599-6488-487b-b085-ac450905e957/planner",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"aff39599-6488-487b-b085-ac450905e957\",\"name\":\"QA-T-c6\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"rele… (475 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets/aff39599-6488-487b-b085-ac450905e957/milestones",
+          "status": 201,
+          "excerpt": "{\"milestone\":{\"id\":\"8ffebf8b-e6b8-4230-b118-eae20f1649bf\",\"position\":1,\"title\":\"QA-M1-c6\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},\"tar… (852 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"22bb1ac5-0847-4175-b5a0-17b330ffde6c\",\"name\":\"QA-M1-c6\",\"agentName\":\"qa-m1-c6-22bb1ac5\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1151 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/workflows/22bb1ac5-0847-4175-b5a0-17b330ffde6c/context",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"22bb1ac5-0847-4175-b5a0-17b330ffde6c\",\"name\":\"QA-M1-c6\",\"agentName\":\"qa-m1-c6-22bb1ac5\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1475 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/22bb1ac5-0847-4175-b5a0-17b330ffde6c/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"56510f6c-3def-49fb-af7d-e5ce8214cd2e\",\"workflowId\":\"22bb1ac5-0847-4175-b5a0-17b330ffde6c\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (983 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/22bb1ac5-0847-4175-b5a0-17b330ffde6c/status",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"22bb1ac5-0847-4175-b5a0-17b330ffde6c\",\"name\":\"QA-M1-c6\",\"agentName\":\"qa-m1-c6-22bb1ac5\",\"status\":\"completed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-89… (1499 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/targets/aff39599-6488-487b-b085-ac450905e957",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"aff39599-6488-487b-b085-ac450905e957\",\"name\":\"QA-T-c6\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"rele… (799 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/8569cca7-3758-415b-bc9c-76da7455d15a",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"8569cca7-3758-415b-bc9c-76da7455d15a\",\"name\":\"QA-PLANNER-c6\",\"agentName\":\"qa-planner-c6-8569cca7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target… (3643 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "draft target",
+          "value": "{\"milestones\":[[\"QA-M1-c6\",\"done\"]],\"log\":[]}"
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C7",
+      "title": "Skills v15",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1841,
+      "requests": [
+        {
+          "method": "MCP",
+          "path": "tools/list",
+          "status": "ok",
+          "excerpt": "102 tools"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "sync-skills --dry-run",
+          "value": "skills claude: synced → /tmp/target-qa-8993/home/.claude/skills/build-workflow/SKILL.md\nskills claude: synced → /tmp/target-qa-8993/home/.claude/skills/create-workflow/SKILL.md\nskills claude: synced → /tmp/target-qa-8993/home/.claude/skills/target/SKILL.md\nskills claude: synced → /tmp/target-qa-8993/home/.claude/skills/target-workflows/SKILL.md\nskills free-code: skipped → /tmp/target-qa-8993/home/.free-code/skills (runner_not_installed)\nskills cursor: synced → /tmp/target-qa-8993/home/.cursor/skills/build-workflow/SKILL.md\nskills cursor: synced → /tmp/target-qa-8993/home/.cursor/skills/create-… (1486 chars)"
+        }
+      ],
+      "details": {
+        "toolsNamedBySkill": [
+          "add_milestone",
+          "add_step",
+          "add_target_note",
+          "create_target",
+          "create_workflow",
+          "get_target",
+          "get_workflow",
+          "hub_health",
+          "list_dirs",
+          "list_pipelines",
+          "list_runners",
+          "list_targets",
+          "list_templates",
+          "list_workflows",
+          "move_milestone",
+          "pause_target_planner",
+          "read_memory",
+          "record_target_release",
+          "reopen_step",
+          "resume_target_planner",
+          "set_conversation_context",
+          "set_target_planner",
+          "set_target_status",
+          "set_workflow_milestone",
+          "start_workflow",
+          "update_milestone"
+        ]
+      }
+    },
+    {
+      "id": "C8",
+      "title": "build-workflow text",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 0,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "checks": {
+          "milestoneId at creation": true,
+          "ClickUp optional for planner programs": true,
+          "autonomous mode": true,
+          "no questions in autonomous mode": true,
+          "never acceptBypassRisk": true,
+          "run-command forbidden": true,
+          "release step with record_target_release": true,
+          "version v0.<N>.0": true,
+          "tags only through a tag pipeline": true,
+          "the tag pipeline named in the memory's Roles section": true,
+          "the tag pending note": true
+        }
+      }
+    }
+  ],
+  "durationMs": 146114,
+  "preclean": {
+    "targetsDeleted": [],
+    "workflowsDeleted": []
+  },
+  "cleanup": {
+    "targetsDeleted": [
+      "QA-T-c6",
+      "QA-T-c1"
+    ],
+    "workflowsDeleted": [
+      "QA-M1-c6",
+      "QA-PLANNER-c6",
+      "QA-M3-c3",
+      "QA-M2-c2",
+      "QA-M1-c1",
+      "QA-PLANNER-c1"
+    ],
+    "kept": [],
+    "settled": [
+      "QA-M1-c6: completed",
+      "QA-PLANNER-c6: draft",
+      "QA-M3-c3: completed",
+      "QA-M2-c2: failed",
+      "QA-M1-c1: completed",
+      "QA-PLANNER-c1: failed"
+    ],
+    "errors": [],
+    "targetsLeft": [],
+    "workflowsLeft": [],
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/targets?archived=include",
+        "status": 200,
+        "excerpt": "{\"targets\":[{\"id\":\"aff39599-6488-487b-b085-ac450905e957\",\"name\":\"QA-T-c6\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"plannerWorkflowId\":\"8569cca7-3758-415b-bc9c-76da7455d15a\",\"mil… (785 chars)"
+      },
+      {
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "status": 200,
+        "excerpt": "{\"workflows\":[{\"id\":\"22bb1ac5-0847-4175-b5a0-17b330ffde6c\",\"name\":\"QA-M1-c6\",\"agentName\":\"qa-m1-c6-22bb1ac5\",\"status\":\"completed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-… (8772 chars)"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/targets/aff39599-6488-487b-b085-ac450905e957",
+        "status": 200,
+        "excerpt": "{\"ok\":true,\"unlinkedWorkflowIds\":[\"22bb1ac5-0847-4175-b5a0-17b330ffde6c\"],\"archivedPlannerId\":\"8569cca7-3758-415b-bc9c-76da7455d15a\"}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/targets/1055e032-9ac6-4a55-bc54-4ec075048d75",
+        "status": 200,
+        "excerpt": "{\"ok\":true,\"unlinkedWorkflowIds\":[\"8e6d6f1e-89a3-4811-95dc-b840cb5684b9\",\"2c601a17-e25d-43f6-bf21-d0406f8d6de9\",\"0743c1b7-b874-455e-839c-eed85a031af8\"],\"archivedPlannerId\":\"016fea95-8785-4482-b0af-33c… (211 chars)"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/22bb1ac5-0847-4175-b5a0-17b330ffde6c",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/8569cca7-3758-415b-bc9c-76da7455d15a",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/0743c1b7-b874-455e-839c-eed85a031af8",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/2c601a17-e25d-43f6-bf21-d0406f8d6de9",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/8e6d6f1e-89a3-4811-95dc-b840cb5684b9",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/016fea95-8785-4482-b0af-33cd88db4a85",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/targets?archived=include",
+        "status": 200,
+        "excerpt": "{\"targets\":[]}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "status": 200,
+        "excerpt": "{\"workflows\":[]}"
+      }
+    ]
+  },
+  "modelSettings": "model settings restored",
+  "keptForC9": null
+}

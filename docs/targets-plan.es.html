@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Targets en Target</title>
+<meta name="claude:search" content="Propuesta de diseño para añadir Targets al hub de The Target Project: un objetivo con milestones ordenados, cada uno cubierto por uno o varios workflows, y un workflow planner que el hub despierta al terminar cada milestone. Incluye un mock interactivo de la UI (lista de Targets, detalle con milestones, cómo se ve el Target y el milestone desde la card y el encabezado de un workflow, y diagramas de quién hace qué y cómo el hub despierta al planner) y el modelo de datos, API, MCP, skill /target y fases.">
+<style>
+:root{color-scheme:light;--g50:#f8fafc;--g100:#f1f5f9;--g200:#e2e8f0;--g300:#cbd5e1;--g400:#94a3b8;--g500:#64748b;--g600:#475569;--g700:#334155;--g800:#1e293b;--g900:#0f172a;--a50:#eef2ff;--a100:#e0e7ff;--a200:#c7d2fe;--a500:#6366f1;--a600:#4f46e5;--a700:#4338ca;--ok50:#ecfdf5;--ok200:#a7f3d0;--ok500:#10b981;--ok700:#047857;--wa50:#fffbeb;--wa200:#fde68a;--wa700:#b45309;--at50:#fff7ed;--at200:#fed7aa;--at700:#c2410c;--er50:#fef2f2;--er200:#fecaca;--er600:#dc2626;--er700:#b91c1c;--in50:#eff6ff;--in200:#bfdbfe;--in700:#1d4ed8;--vi50:#f5f3ff;--vi200:#ddd6fe;--vi700:#6d28d9;--sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;--mono:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--g50);color:var(--g900);font:16px/1.55 var(--sans);overflow-x:clip}
+a{color:var(--a600)}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;margin:.2em 0 .35em;letter-spacing:-.02em}
+h2{font-size:clamp(24px,2.6vw,30px);line-height:1.15;margin:0 0 .5em;letter-spacing:-.01em}
+h3{font-size:18px;margin:1.4em 0 .4em}
+p,li{max-width:72ch}
+code{font-family:var(--mono);font-size:.88em;background:var(--g100);padding:.1em .35em;border-radius:5px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--g900);color:#e2e8f0;padding:14px 16px;border-radius:10px;font:13px/1.5 var(--mono)}
+pre code{background:none;padding:0;color:inherit}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:#fff;border-bottom:1px solid var(--g200)}
+.brand{display:flex;gap:10px;align-items:center;font-weight:700;color:var(--g700);font-size:15px}
+.lead{font-size:18px;color:var(--g700);max-width:70ch}
+.todo{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--a50);color:var(--a700);border:1px solid var(--a200);border-radius:999px;padding:6px 14px;font-size:14px;font-weight:600}
+.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(4vw,16px);background:#fff;border-bottom:1px solid var(--g200);position:sticky;top:0;z-index:5}
+.scroll a{flex:none;text-decoration:none;color:var(--g600);font-size:14px;padding:6px 12px;border-radius:8px}
+.scroll a:hover{background:var(--a50);color:var(--a700)}
+.alt{background:#fff;border-block:1px solid var(--g200)}
+.note{font-size:13px;color:var(--g500)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
+.dec{background:#fff;border:1px solid var(--g200);border-radius:10px;padding:14px 16px}
+.dec b{display:block;font-size:13px;color:var(--g500);font-weight:600}
+.dec span{display:block;font-size:17px;font-weight:700;margin:2px 0 4px}
+.dec p{margin:0;font-size:14px;color:var(--g600)}
+.loop{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;counter-reset:s;margin-top:16px}
+.loop div{background:var(--a50);border:1px solid var(--a200);border-radius:10px;padding:12px 14px;font-size:14px}
+.loop div strong{display:block;color:var(--a700);font-size:15px}
+.loop div.back{background:var(--ok50);border-color:var(--ok200)}
+.loop div.back strong{color:var(--ok700)}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--g200);vertical-align:top}
+th{font-size:12px;color:var(--g500);font-weight:600;background:var(--g50)}
+.tw{overflow-x:auto;border:1px solid var(--g200);border-radius:10px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:22px}
+.phase{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:start;padding:14px 0;border-top:1px solid var(--g200)}
+.phase b{font-size:28px;color:var(--a600);line-height:1}
+.phase h3{margin:0}
+.phase ul{margin:.3em 0 0;padding-left:1.1em}
+/* ---- mock ---- */
+.frame{background:var(--g50);border:1px solid var(--g300);border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,.12),0 4px 8px rgba(15,23,42,.06);overflow:hidden;font-size:14px}
+.chrome{display:flex;gap:6px;align-items:center;padding:8px 12px;background:var(--g100);border-bottom:1px solid var(--g200);font:12px var(--mono);color:var(--g500)}
+.chrome i{width:10px;height:10px;border-radius:50%;background:var(--g300);display:inline-block}
+.chrome span{margin-left:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.hd{display:flex;align-items:center;gap:14px;padding:10px 16px;background:#fff;border-bottom:1px solid var(--g200);flex-wrap:wrap}
+.hd .logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px}
+.tabs{display:flex;gap:2px;flex-wrap:wrap}
+.tab{border:0;background:none;font:inherit;color:var(--g600);padding:6px 11px;border-radius:7px;cursor:pointer;min-height:34px}
+.tab.on{background:var(--a50);color:var(--a700)}
+.tab:focus-visible,.btn:focus-visible,.row:focus-visible,.lc:focus-visible{outline:2px solid var(--a500);outline-offset:2px}
+.hd .me{margin-left:auto;display:flex;gap:8px;align-items:center;color:var(--g500);font-size:13px}
+.body{padding:14px;display:grid;gap:14px}
+.two{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:14px}
+.pn{background:#fff;border:1px solid var(--g200);border-radius:10px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.pn>.ph{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--g200);flex-wrap:wrap}
+.pn>.ph h4{margin:0;font-size:15px}
+.cnt{font-size:12px;background:var(--g100);color:var(--g500);border-radius:999px;padding:1px 8px}
+.btn{font:inherit;font-size:13px;border:1px solid var(--g300);background:#fff;color:var(--g700);border-radius:7px;padding:5px 11px;cursor:pointer;min-height:32px}
+.btn:hover{background:var(--g50)}
+.btn.pr{background:var(--a600);border-color:var(--a600);color:#fff}
+.btn.pr:hover{background:var(--a700)}
+.btn.gh{border-color:transparent;background:none;color:var(--a600)}
+.btn.sm{font-size:12px;padding:3px 8px;min-height:28px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.in,.sel{font:inherit;font-size:16px;border:1px solid var(--g300);border-radius:7px;padding:6px 10px;background:#fff;color:var(--g900);width:100%}
+.lc{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--g100);background:none;font:inherit;padding:11px 14px;cursor:pointer;color:inherit}
+.lc:hover{background:var(--g50)}
+.lc.on{background:var(--a50)}
+.lc .nm{font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.lc .mt{font-size:12px;color:var(--g500);margin-top:3px}
+.bd{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;border:1px solid;white-space:nowrap;text-transform:capitalize}
+.b-draft,.b-planned,.b-ready,.b-skipped{background:var(--g100);border-color:var(--g200);color:var(--g600)}
+.b-running,.b-active{background:var(--in50);border-color:var(--in200);color:var(--in700)}
+.b-paused,.b-retrying{background:var(--wa50);border-color:var(--wa200);color:var(--wa700)}
+.b-waiting{background:var(--at50);border-color:var(--at200);color:var(--at700)}
+.b-done,.b-completed,.b-achieved{background:var(--ok50);border-color:var(--ok200);color:var(--ok700)}
+.b-failed{background:var(--er50);border-color:var(--er200);color:var(--er700)}
+.b-recovering,.b-planner{background:var(--vi50);border-color:var(--vi200);color:var(--vi700)}
+.new{outline:2px dashed var(--a500);outline-offset:3px;border-radius:8px;position:relative}
+.new::after{content:"nuevo";position:absolute;top:-11px;right:8px;background:var(--a600);color:#fff;font-size:11px;font-weight:700;border-radius:999px;padding:0 7px;line-height:18px}
+.dt{padding:16px;display:grid;gap:16px}
+.dt h3{margin:0;font-size:22px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px 18px;margin:0}
+.facts dt{font-size:12px;color:var(--g500)}
+.facts dd{margin:0;font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.goal{background:var(--g50);border:1px solid var(--g200);border-radius:10px;padding:12px 14px;display:grid;gap:8px}
+.goal p{margin:0;font-size:14px}
+.goal b{font-size:12px;color:var(--g500);display:block}
+.seg{display:flex;gap:4px;height:10px}
+.seg i{flex:1;border-radius:3px;background:var(--g200)}
+.seg i.done{background:var(--ok500)}.seg i.running{background:#3b82f6}.seg i.failed{background:var(--er600)}.seg i.waiting{background:#f97316}
+.ms{border:1px solid var(--g200);border-radius:10px;overflow:hidden}
+.ms+.ms{margin-top:8px}
+.row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;cursor:pointer;background:#fff;width:100%;border:0;font:inherit;text-align:left;color:inherit}
+.row:hover{background:var(--g50)}
+.num{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px;background:var(--g100);color:var(--g600)}
+.num.done{background:var(--ok50);color:var(--ok700)}.num.running{background:var(--in50);color:var(--in700)}.num.failed{background:var(--er50);color:var(--er700)}
+.row .t{font-weight:700}
+.row .s{font-size:12px;color:var(--g500)}
+.wfs{border-top:1px solid var(--g200);background:var(--g50);padding:8px 12px 10px 56px;display:grid;gap:6px}
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;background:#fff;border:1px solid var(--g200);border-radius:8px;padding:7px 10px}
+.wf a{font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wf small{color:var(--g500);font-size:12px}
+.msa{display:flex;gap:6px;flex-wrap:wrap;padding-top:2px}
+.log{display:grid;gap:0}
+.log div{display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--g100);font-size:13px}
+.log div:first-child{border-top:0}
+.log time{color:var(--g400);font:12px var(--mono)}
+.log .k{font-weight:700;margin-right:4px}
+.k-wake{color:var(--vi700)}.k-decision{color:var(--a700)}.k-release{color:var(--ok700)}.k-fail{color:var(--er700)}.k-operator{color:var(--at700)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:10px;padding:12px}
+.card{border:1px solid var(--g200);border-radius:10px;padding:11px 12px;background:#fff;cursor:pointer;text-align:left;font:inherit;color:inherit;display:grid;gap:6px}
+.card.on{border-color:var(--a500);background:var(--a50)}
+.card .nm{font-weight:700;font-size:14px;line-height:1.25}
+.card .bd{flex:none}
+.bar{height:6px;background:var(--g200);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok500)}
+.chip{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--a700);background:var(--a50);border:1px solid var(--a200);border-radius:999px;padding:1px 8px;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.demo{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--g900);color:#e2e8f0;font-size:13px}
+.demo .btn{background:#fff}
+.demo b{color:#fff}
+.ov{position:fixed;inset:0;background:rgba(15,23,42,.45);display:grid;place-items:center;padding:16px;z-index:50}
+.dlg{background:#fff;border-radius:12px;padding:18px;width:min(460px,100%);display:grid;gap:12px;box-shadow:0 12px 32px rgba(15,23,42,.2)}
+.dlg h4{margin:0;font-size:17px}
+.dlg label{font-size:13px;color:var(--g600);display:grid;gap:4px}
+.pick{max-height:220px;overflow:auto;border:1px solid var(--g200);border-radius:8px}
+.pick button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--g100);background:#fff;padding:9px 10px;font:inherit;font-size:13px;cursor:pointer}
+.pick button:hover{background:var(--a50)}
+.toast{position:fixed;right:16px;bottom:16px;background:var(--g900);color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:60;max-width:min(380px,calc(100vw - 32px))}
+.empty{padding:40px 16px;text-align:center;color:var(--g500)}
+.link-ed{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px;align-items:end}
+/* workflow card + detail header, copied from the real hub UI */
+.rcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,255px),1fr));gap:12px}
+.rc{display:grid;gap:8px;align-content:start;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid var(--g200);border-radius:10px;padding:14px 16px;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.rc:hover{border-color:var(--g300)}
+.rc.on{border-color:var(--a500);background:var(--a50)}
+.rc:focus-visible{outline:2px solid var(--a500);outline-offset:2px}
+.rc .rt{display:flex;gap:8px;justify-content:space-between;align-items:start}
+.rc .rn{font-weight:700;font-size:15px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rc .bd{flex:none}
+.rb{height:8px;background:var(--g200);border-radius:999px;overflow:hidden}
+.rb i{display:block;height:100%;background:var(--ok500);border-radius:999px}
+.rb i.running{background:var(--a500)}.rb i.failed{background:var(--er600)}
+.rs{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--g500)}.rs b{color:var(--g900)}
+.ra,.rd{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ra{color:var(--g600)}.rd{color:var(--g400)}
+.nc{display:block;margin-top:4px}
+.tchip{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 7px;align-items:start;font-size:13px;color:var(--a700);background:#fff;border:1px solid var(--a200);border-radius:8px;padding:6px 9px;white-space:nowrap}
+.tchip svg{margin-top:3px}.tchip .tx{display:grid;line-height:1.35}.tchip .tx b,.tchip .tx span{overflow:hidden;text-overflow:ellipsis}.tchip .tx span{color:var(--g600)}
+.tchip .pos{color:var(--g500);font-variant-numeric:tabular-nums;align-self:end}
+.tchip.pl{color:var(--vi700);border-color:var(--vi200)}
+.rh{background:#fff;border:1px solid var(--g200);border-radius:10px;padding:20px;display:grid;gap:12px}
+.rht{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.rht h3{margin:0;font-size:22px;line-height:1.25}
+.rid{color:var(--g500);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.rf{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px 20px;margin:4px 0 0}
+.rf dt{font-size:12px;color:var(--g500)}.rf dd{margin:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgt{background:var(--a50);border:1px solid var(--a200);border-radius:10px;padding:12px 14px;display:grid;gap:8px}
+.tgt.none{background:var(--g50);border-color:var(--g200)}.tgt.pl{background:var(--vi50);border-color:var(--vi200)}
+.tgt .tl{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px}
+.tgt .lbl{font-size:12px;color:var(--g500);font-weight:600}
+.crumb{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:16px;font-weight:700}
+.crumb a{text-decoration:none;display:inline-flex;gap:6px;align-items:center}.crumb .sep{color:var(--g400);font-weight:400}
+.sib{display:flex;gap:6px;flex-wrap:wrap}
+.sib a{display:inline-flex;gap:6px;align-items:center;font-size:13px;text-decoration:none;color:var(--g700);background:#fff;border:1px solid var(--g200);border-radius:999px;padding:4px 10px;min-height:30px}
+.sib a::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--g300)}
+.sib a.s-completed::before{background:var(--ok500)}.sib a.s-running::before{background:#3b82f6}.sib a.s-failed::before{background:var(--er600)}
+.sib a.me{border-color:var(--a500);color:var(--a700);font-weight:700}
+.rest{font-size:13px;color:var(--g400);border-top:1px solid var(--g200);padding-top:10px;margin:0;max-width:none}
+.vs{display:inline-flex;gap:2px;background:var(--g100);border:1px solid var(--g200);border-radius:10px;padding:3px;flex-wrap:wrap;margin:0 0 12px}
+.vs button{border:0;background:none;font:inherit;font-size:14px;color:var(--g600);padding:7px 14px;border-radius:7px;cursor:pointer;min-height:40px}
+.vs button.on{background:#fff;color:var(--a700);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.vs button:focus-visible{outline:2px solid var(--a500);outline-offset:2px}
+.why{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin-top:14px}
+.why div{font-size:14px;color:var(--g700);border-left:3px solid var(--a200);padding:2px 0 2px 12px}
+.why b{display:block;color:var(--g900)}
+.fig{margin:18px 0 0;background:#fff;border:1px solid var(--g200);border-radius:12px;padding:16px}
+.sx{overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto;min-width:860px;color:var(--g800)}
+.fig figcaption{font-size:14px;color:var(--g600);margin-top:10px;max-width:90ch}
+.fig figcaption b{color:var(--g900)}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}.wfs{padding-left:12px}.wf{grid-template-columns:minmax(0,1fr) auto}.wf small{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top band">
+  <div class="wrap">
+    <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="#4f46e5" stroke-width="2"/><circle cx="12" cy="12" r="6" fill="none" stroke="#4f46e5" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="#4f46e5"/></svg>The Target Project · propuesta</div>
+    <h1>Targets: objetivos con milestones y un planner que el hub despierta</h1>
+    <p class="lead">Un <b>Target</b> es un objetivo con milestones ordenados. Cada milestone agrupa uno o varios workflows y termina cuando todos terminan. Un <b>workflow planner</b> crea los workflows del siguiente milestone, y el hub lo despierta cada vez que uno termina o falla. Abajo tienes el mock de la UI para probar, y después todo lo que hay que construir en el hub, el MCP, el skill <code>/target</code> y el reporte a target-server.</p>
+    <div class="todo">
+      <span class="pill">Para decidir: revisa el mock y las 8 decisiones</span>
+      <span class="pill">Después: aprobar la fase 1 (modelo + UI, sin planner)</span>
+    </div>
+  </div>
+</header>
+<nav class="scroll" aria-label="Secciones">
+  <a href="#mock">Mock</a><a href="#workflow">Desde el workflow</a><a href="#decisiones">Decisiones</a><a href="#ciclo">El ciclo</a><a href="#modelo">Modelo de datos</a><a href="#api">API y MCP</a><a href="#planner">Planner</a><a href="#skill">Skill /target</a><a href="#servidor">Servidor</a><a href="#archivos">Archivos</a><a href="#fases">Fases y riesgos</a>
+</nav>
+
+<section class="band" id="mock">
+  <div class="wrap">
+    <h2>El mock: pruébalo</h2>
+    <p>Haz clic en los Targets, abre un milestone, entra en un workflow y cámbiale el Target. La barra negra simula lo que hace el hub cuando termina un workflow, para que veas el ciclo completo. Lo marcado con borde punteado es nuevo en la UI.</p>
+    <p class="note">Datos de ejemplo, basados en los nombres de tus workflows de LFC AI Planner. Los milestones y los resultados son inventados.</p>
+    <div class="frame" id="app"></div>
+  </div>
+</section>
+
+<section class="band alt" id="workflow">
+  <div class="wrap" id="wsec">
+    <h2>Desde el workflow: a qué Target y milestone pertenece</h2>
+    <p>Un workflow muestra su Target en dos lugares: en su card de la lista y en el encabezado del detalle. Las dos vistas copian tu UI actual, y lo nuevo es lo que va con borde punteado. El nombre del Target y el del milestone son enlaces: el primero abre el Target y el segundo lo abre con ese milestone desplegado.</p>
+    <h3>En la lista: una línea más en la card</h3>
+    <p class="note">Va debajo de la carpeta y dice Target › milestone, con la posición del workflow dentro del milestone a la derecha (4/4). Un workflow sin Target se ve como hoy. El planner tiene su propia línea, en violeta. Haz clic en una card para ver su encabezado abajo.</p>
+    <div id="wcards"></div>
+    <h3>En el detalle: un bloque Target debajo de los datos</h3>
+    <div class="vs" id="wvs" role="group" aria-label="Variante del encabezado"></div>
+    <div id="whead"></div>
+    <div class="why">
+      <div><b>Vinculado</b>Muestra el Target, el milestone con su estado, la posición del workflow y sus hermanos del mismo milestone: haz clic en uno para saltar a él.</div>
+      <div><b>Cambiando</b>Se elige el Target, el milestone y la posición. Al guardar, el milestone viejo y el nuevo recalculan su estado. Si el planner está activo, recibe una nota.</div>
+      <div><b>Sin Target</b>Un botón "Add to a target". Así se vinculan a mano los workflows que ya existían (decisión 7).</div>
+      <div><b>Planner</b>No pertenece a ningún milestone: enlaza al Target que planifica.</div>
+    </div>
+    <p class="note">El mismo par Target + milestone aparece, opcional, en el formulario New workflow. Al clonar se ofrece "Add to the same milestone", desmarcado por defecto, porque las ejecuciones programadas también son clones.</p>
+  </div>
+</section>
+
+<section class="band" id="decisiones">
+  <div class="wrap">
+    <h2>Las 8 decisiones que tomaste</h2>
+    <div class="grid" id="decs"></div>
+  </div>
+</section>
+
+<section class="band alt" id="ciclo">
+  <div class="wrap">
+    <h2>El ciclo: planificar, ejecutar, despertar, replanificar</h2>
+    <p>El estado vive en el hub (el Target), no en la conversación del planner. Cada vez que el planner despierta relee el Target y la memoria. Así no depende de lo que recuerde de pasos anteriores, ni de la compactación.</p>
+    <div class="loop" id="loop"></div>
+  </div>
+</section>
+
+<section class="band" id="modelo">
+  <div class="wrap">
+    <h2>Modelo de datos: tres tablas nuevas y una columna en workflows</h2>
+    <p>Sigue el patrón de <code>tcp-store.ts</code> y <code>rci-store.ts</code>: un store propio con <code>ensureTargetsSchema()</code>, que crea las tablas de forma idempotente, y la columna nueva en <code>workflows</code> con <code>addWorkflowColumn</code> (<code>hub/db.ts:898</code>). En la UI se llama "Targets". En el código uso <code>targets</code> y <code>milestones</code>, en un archivo <code>targets-store.ts</code>, para no chocar con <code>targetDir()</code> ni con los <code>TARGET_*</code>.</p>
+    <div class="tw"><table>
+      <thead><tr><th>Tabla / columna</th><th>Campos</th><th>Notas</th></tr></thead>
+      <tbody>
+        <tr><td><code>targets</code></td><td>id, name, goal, done_criteria, instructions, workdirs (JSON), release_tag_pattern, status (draft · active · paused · achieved · abandoned), planner_workflow_id, planner_paused, created_at, updated_at, archived_at</td><td><code>instructions</code> es el texto libre de herramientas (decisión 5). Lo demás sale de la memoria.</td></tr>
+        <tr><td><code>milestones</code></td><td>id, target_id, position, title, description, created_by (operator · planner), skipped, created_at, updated_at</td><td>El estado no se guarda: se calcula de sus workflows. Solo "skipped" es manual.</td></tr>
+        <tr><td><code>target_releases</code></td><td>id, target_id, milestone_id, version, tag, notes, links (JSON: PRs y tags), created_at</td><td>Un release por milestone (decisión 6). Lo escribe el paso de release o el planner con <code>record_target_release</code>.</td></tr>
+        <tr><td><code>target_log</code></td><td>id, target_id, milestone_id, kind (wake · decision · release · fail · operator), message, created_at</td><td>La línea de tiempo del detalle y del servidor.</td></tr>
+        <tr><td><code>workflows.milestone_id</code> + <code>milestone_order</code></td><td>nullable, con índice</td><td>Un workflow pertenece a un milestone como máximo. El Target se obtiene a partir del milestone.</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Estado calculado de un milestone</h3>
+    <div class="tw"><table>
+      <thead><tr><th>Si sus workflows…</th><th>el milestone está</th></tr></thead>
+      <tbody>
+        <tr><td>no hay ninguno</td><td><span class="bd b-planned">planned</span></td></tr>
+        <tr><td>hay alguno y ninguno empezó</td><td><span class="bd b-ready">ready</span></td></tr>
+        <tr><td>alguno corre, reintenta o se recupera</td><td><span class="bd b-running">running</span></td></tr>
+        <tr><td>alguno espera una revisión manual</td><td><span class="bd b-waiting">waiting</span></td></tr>
+        <tr><td>alguno falló del todo y ninguno corre</td><td><span class="bd b-failed">failed</span> → despierta al planner</td></tr>
+        <tr><td>todos completed (al menos uno)</td><td><span class="bd b-done">done</span> → despierta al planner</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Reglas de borde</h3>
+    <ul>
+      <li><b>Clonar no copia el vínculo.</b> Las ejecuciones programadas son clones (<code>cloneScheduledInstance</code>, <code>hub/workflow.ts:920</code>). Si copiara el vínculo, cada ejecución se sumaría al milestone. Si quieres el clon dentro del milestone, pasa <code>milestoneId</code> al clonar (UI y MCP).</li>
+      <li><b>Borrar un workflow lo desvincula</b> y el milestone vuelve a calcular su estado. Borrar un Target desvincula sus workflows (no los borra) y archiva el planner.</li>
+      <li><b>Solo se vincula lo nuevo</b> (decisión 7): <code>build-workflow</code> y <code>/target</code> vinculan al crear. Los workflows que ya existen se vinculan a mano desde su detalle.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band alt" id="api">
+  <div class="wrap">
+    <h2>API del hub, MCP y permisos</h2>
+    <div class="cols">
+      <div>
+        <h3>HTTP (hub/server.ts, mismo estilo que /api/pipelines)</h3>
+        <div class="tw"><table><tbody>
+          <tr><td><code>GET /api/targets</code></td><td>lista con progreso (nunca se bloquea por permiso)</td></tr>
+          <tr><td><code>POST /api/targets</code></td><td>crear</td></tr>
+          <tr><td><code>GET /api/targets/:id</code></td><td>detalle: milestones, workflows, releases, log</td></tr>
+          <tr><td><code>PATCH|DELETE /api/targets/:id</code></td><td>editar, estado, borrar</td></tr>
+          <tr><td><code>POST /api/targets/:id/milestones</code></td><td>añadir (position opcional)</td></tr>
+          <tr><td><code>PATCH|DELETE …/milestones/:mid</code></td><td>editar, skip, borrar si está vacío</td></tr>
+          <tr><td><code>PUT …/milestones/order</code></td><td>reordenar</td></tr>
+          <tr><td><code>POST …/releases</code> · <code>POST …/log</code></td><td>release y nota (la nota del operador despierta al planner)</td></tr>
+          <tr><td><code>POST …/planner/pause|resume</code></td><td>las wakes se encolan mientras está en pausa</td></tr>
+          <tr><td><code>PATCH /api/workflows/:id/milestone</code></td><td><code>{ milestoneId | null, order? }</code></td></tr>
+        </tbody></table></div>
+        <p class="note"><code>publicWorkflow</code> (<code>hub/server.ts:816</code>) añade <code>target: {id, name}</code> y <code>milestone: {id, position, title}</code>, así la lista y el detalle no necesitan otra llamada.</p>
+      </div>
+      <div>
+        <h3>MCP (mcp/target-mcp.mjs)</h3>
+        <p><code>list_targets</code>, <code>get_target</code>, <code>create_target</code>, <code>update_target</code>, <code>set_target_status</code>, <code>add_milestone</code>, <code>update_milestone</code>, <code>move_milestone</code>, <code>set_workflow_milestone</code>, <code>record_target_release</code>, <code>add_target_note</code>, <code>set_target_planner</code>, <code>pause_target_planner</code>, <code>resume_target_planner</code>. <code>create_workflow</code> y <code>clone_workflow</code> aceptan <code>milestoneId</code>. Igual que con los pipelines, no hay <code>delete_target</code> por MCP: borrar es cosa del operador.</p>
+        <h3>Permisos</h3>
+        <p>Nuevo <code>client.targets.manage</code> en el catálogo del servidor (mismo camino que <code>client.memory.edit</code>). Las lecturas nunca se bloquean. En un hub sin vincular no cambia nada. <b>Orden de despliegue:</b> primero el servidor; si no, un hub en modo enforced niega la edición porque el permiso aún no existe.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="planner">
+  <div class="wrap">
+    <h2>El planner: un workflow que el hub despierta</h2>
+    <div class="cols">
+      <div>
+        <p>Es un workflow normal, con el agente y modelo que elijas (claude, codex o cualquier runner). Su contexto es el "charter" del Target. La diferencia está en el motor: cuando un milestone pasa a <b>done</b> o <b>failed</b>, el hub le <b>añade un paso</b> con el mensaje de wake y lo <b>vuelve a correr</b>, sin <i>start over</i>.</p>
+        <p>Hoy eso no se puede: <code>startWorkflow</code> rechaza un workflow <code>completed</code> o <code>failed</code> y pide <code>restart</code>, que reinicia todo (<code>hub/workflow.ts:3521</code>). La fase 2 añade <code>appendAndRun(workflowId, step)</code>, interno al hub: agrega el paso, lo selecciona, pasa el workflow a <code>running</code> y llama a <code>advance</code>. La sesión sigue siendo la misma. Si el planner está corriendo, el paso queda en cola detrás del actual. Si está en pausa, la wake se guarda y se entrega al reanudar.</p>
+        <p><b>Totalmente autónomo</b> (decisión 4): no hay límites propios del Target. Los frenos son la memoria (por ejemplo, <code>run-command</code> solo con tu aprobación), el texto de instrucciones del Target y el botón de pausa. El coste acumulado se ve en el Target, para que no sea una sorpresa. Consecuencia: el merge y el tag de cada milestone ocurren sin aprobación, salvo que las instrucciones digan lo contrario.</p>
+      </div>
+      <div>
+        <h3>El paso que el hub añade</h3>
+<pre><code>Wake: milestone 3 "Live status" is done.
+Workflows: LFC AI Planner live status 1/4 · core — completed, 22/22;
+  2/4 · shop — completed, 27/27; 3/4 · core — completed, 15/15;
+  4/4 · shop — completed, 30/30.
+Release recorded: v0.3.0 (lfc-ai-planner-v0.3.0 in core and shop).
+Operator notes since your last step: none.
+Decide the next move (planner context, point 3) and act on it.</code></pre>
+        <p class="note">Criterio de aceptación del paso: el Target cambió como corresponde (el siguiente milestone tiene workflows vinculados y arrancados, o el que falló tiene un plan de recuperación corriendo, o el Target pasó a achieved) y quedó una nota <code>decision</code>. El judge lo verifica como cualquier otro paso.</p>
+      </div>
+    </div>
+
+    <h3 id="wake">Quién hace qué, y qué es "despertar" al planner</h3>
+    <p>El planner <b>no crea el Target</b>. Lo crea <code>/target</code> contigo, una sola vez: el Target, sus primeros milestones y el workflow planner, que deja arrancado. Desde ahí, el planner mueve el plan: crea los workflows de cada milestone, los vincula y los arranca. No escribe código, eso lo hacen los workflows de los milestones. Tampoco está siempre corriendo. Es un workflow, y cada paso suyo es una ejecución corta del CLI que retoma su sesión. "Despertarlo" quiere decir que el hub le añade un paso y lo relanza.</p>
+
+    <figure class="fig">
+      <div class="sx"><svg viewBox="0 0 980 240" role="img" aria-label="Quién hace qué: tú con /target creas el Target y el planner una sola vez; el planner crea y arranca los workflows de cada milestone y ajusta milestones y releases; esos workflows escriben el código; el hub observa sus estados y despierta al planner.">
+        <defs><marker id="ah0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+        <g font-size="12" fill="currentColor" text-anchor="middle">
+          <rect x="10" y="20" width="200" height="70" rx="10" fill="#fff" stroke="#94a3b8"/>
+          <text x="110" y="49" font-weight="700" font-size="13">Tú + /target</text>
+          <text x="110" y="67" fill="#475569">tu sesión, una sola vez</text>
+          <rect x="300" y="20" width="200" height="70" rx="10" fill="#fff" stroke="#94a3b8"/>
+          <text x="400" y="49" font-weight="700" font-size="13">Target</text>
+          <text x="400" y="67" fill="#475569">objetivo + milestones</text>
+          <rect x="300" y="150" width="200" height="70" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+          <text x="400" y="179" font-weight="700" font-size="13" fill="#4338ca">Workflow planner</text>
+          <text x="400" y="197" fill="#4338ca">un agente que solo planifica</text>
+          <rect x="620" y="20" width="220" height="70" rx="10" fill="#fff" stroke="#94a3b8"/>
+          <text x="730" y="49" font-weight="700" font-size="13">Hub</text>
+          <text x="730" y="67" fill="#475569">observa estados, despierta</text>
+          <rect x="620" y="150" width="220" height="70" rx="10" fill="#fff" stroke="#94a3b8"/>
+          <text x="730" y="179" font-weight="700" font-size="13">Workflows de M1, M2…</text>
+          <text x="730" y="197" fill="#475569">código, QA, PR y release</text>
+        </g>
+        <g fill="none" stroke="currentColor" stroke-width="1.5">
+          <line x1="210" y1="55" x2="297" y2="55" marker-end="url(#ah0)"/>
+          <polyline points="110,90 110,185 297,185" marker-end="url(#ah0)"/>
+          <line x1="500" y1="185" x2="617" y2="185" marker-end="url(#ah0)"/>
+          <line x1="730" y1="150" x2="730" y2="93" marker-end="url(#ah0)"/>
+          <line x1="620" y1="80" x2="503" y2="158" marker-end="url(#ah0)"/>
+          <line x1="400" y1="150" x2="400" y2="93" marker-end="url(#ah0)"/>
+        </g>
+        <g font-size="12" fill="currentColor">
+          <text x="254" y="48" text-anchor="middle">crea</text>
+          <text x="204" y="177" text-anchor="middle">crea y arranca</text>
+          <text x="559" y="177" text-anchor="middle">crea y arranca</text>
+          <text x="738" y="125">cambian de estado</text>
+          <text x="548" y="104" text-anchor="end" fill="#4338ca" font-weight="700">despierta</text>
+          <text x="392" y="125" text-anchor="end">ajusta milestones y releases</text>
+        </g>
+      </svg></div>
+      <figcaption><b>1. Quién hace qué.</b> <code>/target</code> crea, contigo y una sola vez, el Target con sus primeros milestones, y crea y arranca el workflow planner. El planner no crea el Target. En cada paso decide el siguiente movimiento: crea los workflows del milestone que toca, vinculados con <code>milestoneId</code>, y los arranca. También suma o reordena milestones y registra releases. Los workflows de los milestones escriben el código, y el hub observa sus estados y despierta al planner.</figcaption>
+    </figure>
+
+    <figure class="fig">
+      <div class="sx"><svg viewBox="0 0 980 260" role="img" aria-label="Línea de tiempo: el planner solo corre durante sus pasos; entre pasos queda completed, sin proceso ni tokens. Cada fin de milestone o nota del operador hace que el hub le añada un paso y lo relance.">
+        <defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+        <rect x="0" y="15" width="980" height="70" fill="#f8fafc"/>
+        <rect x="0" y="95" width="980" height="70" fill="#ffffff"/>
+        <rect x="0" y="175" width="980" height="70" fill="#f8fafc"/>
+        <g font-size="12" fill="currentColor">
+          <text x="12" y="54" font-weight="700">Planner</text>
+          <text x="12" y="134" font-weight="700">Hub</text>
+          <text x="12" y="206" font-weight="700">Workflows de</text>
+          <text x="12" y="222" font-weight="700">los milestones</text>
+        </g>
+        <g stroke="#94a3b8" stroke-width="2" stroke-dasharray="5 5">
+          <line x1="240" y1="50" x2="410" y2="50"/><line x1="485" y1="50" x2="640" y2="50"/><line x1="715" y1="50" x2="840" y2="50"/><line x1="915" y1="50" x2="975" y2="50"/>
+        </g>
+        <text x="325" y="29" font-size="12" text-anchor="middle" fill="#64748b">completed · sin proceso · 0 tokens</text>
+        <g fill="#4f46e5"><rect x="160" y="35" width="80" height="30" rx="6"/><rect x="410" y="35" width="75" height="30" rx="6"/><rect x="640" y="35" width="75" height="30" rx="6"/><rect x="840" y="35" width="75" height="30" rx="6"/></g>
+        <g font-size="12" font-weight="700" fill="#fff" text-anchor="middle"><text x="200" y="54">paso 1</text><text x="447" y="54">paso 2</text><text x="677" y="54">paso 3</text><text x="877" y="54">paso 4</text></g>
+        <g fill="#e2e8f0"><rect x="245" y="195" width="175" height="30" rx="6"/><rect x="490" y="195" width="160" height="30" rx="6"/><rect x="720" y="195" width="255" height="30" rx="6"/></g>
+        <g font-size="12" fill="currentColor" text-anchor="middle"><text x="332" y="214">M1 · 1 workflow</text><text x="570" y="214">M2 · 1 workflow</text><text x="847" y="214">M3 · 4 workflows…</text></g>
+        <g fill="currentColor"><circle cx="170" cy="130" r="6"/><circle cx="420" cy="130" r="6"/><circle cx="650" cy="130" r="6"/><circle cx="850" cy="130" r="6"/></g>
+        <g font-size="12" fill="currentColor"><text x="160" y="134" text-anchor="end">/target</text><text x="430" y="134">M1 done</text><text x="660" y="134">M2 done</text><text x="860" y="134">nota del operador</text></g>
+        <g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)">
+          <line x1="170" y1="123" x2="170" y2="68"/><line x1="420" y1="123" x2="420" y2="68"/><line x1="650" y1="123" x2="650" y2="68"/><line x1="850" y1="123" x2="850" y2="68"/>
+          <line x1="243" y1="67" x2="243" y2="192"/><line x1="488" y1="67" x2="488" y2="192"/><line x1="718" y1="67" x2="718" y2="192"/>
+          <line x1="420" y1="194" x2="420" y2="139"/><line x1="650" y1="194" x2="650" y2="139"/>
+        </g>
+        <g font-size="12" fill="currentColor"><text x="413" y="100" text-anchor="end">el hub añade un paso</text><text x="250" y="158">crea y arranca</text><text x="413" y="176" text-anchor="end">termina</text></g>
+      </svg></div>
+      <figcaption><b>2. El planner solo existe mientras corre un paso.</b> <code>/target</code> lo arranca con el paso 1 (planificar y lanzar M1). Después, cada vez que un milestone termina o le mandas una nota, el hub le añade un paso y lo relanza. Entre un paso y otro queda <code>completed</code>, sin ningún proceso vivo y sin gastar tokens. Nadie vigila consultando: el hub ve el cambio de estado porque los workflows corren dentro de él.</figcaption>
+    </figure>
+
+    <figure class="fig">
+      <div class="sx"><svg viewBox="0 0 980 140" role="img" aria-label="Cómo encuentra el hub al planner: del workflow al milestone por milestone_id, del milestone al Target por target_id, y del Target al workflow planner por planner_workflow_id.">
+        <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+        <g stroke="#94a3b8" fill="#fff"><rect x="10" y="45" width="190" height="56" rx="10"/><rect x="265" y="45" width="190" height="56" rx="10"/><rect x="520" y="45" width="190" height="56" rx="10"/></g>
+        <rect x="775" y="45" width="195" height="56" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+        <g font-size="12" fill="currentColor" text-anchor="middle">
+          <text x="105" y="68" font-weight="700">workflow</text><text x="105" y="86">«live status 4/4»</text>
+          <text x="360" y="68" font-weight="700">milestone M3</text><text x="360" y="86">«Live status»</text>
+          <text x="615" y="68" font-weight="700">Target</text><text x="615" y="86">«LFC AI Planner»</text>
+          <text x="872" y="68" font-weight="700" fill="#4338ca">workflow planner</text><text x="872" y="86" fill="#4338ca">«LFC AI Planner · planner»</text>
+          <text x="232" y="36">milestone_id</text><text x="487" y="36">target_id</text><text x="742" y="36">planner_workflow_id</text>
+          <text x="742" y="126" fill="#64748b">lo graba /target al crearlo (set_target_planner)</text>
+        </g>
+        <g stroke="currentColor" stroke-width="1.5" marker-end="url(#ah2)"><line x1="200" y1="73" x2="262" y2="73"/><line x1="455" y1="73" x2="517" y2="73"/><line x1="710" y1="73" x2="772" y2="73"/></g>
+      </svg></div>
+      <figcaption><b>3. Cómo sabe el hub cuál es el planner.</b> Cada workflow guarda su <code>milestone_id</code>, cada milestone su <code>target_id</code>, y el Target el <code>planner_workflow_id</code> que <code>/target</code> grabó al crearlo. El hub sigue esa cadena, nunca adivina por el nombre. Un Target sin planner (creado a mano en la UI) no despierta a nadie hasta que le pongas uno.</figcaption>
+    </figure>
+
+    <figure class="fig">
+      <div class="sx"><svg viewBox="0 0 1000 370" role="img" aria-label="Una wake paso a paso: el workflow de M3 pasa a completed; el hub recalcula M3, busca el planner y le añade un paso; appendAndRun lo relanza; el hook lanza el CLI con --resume; el agente lee el Target, crea y arranca M4; el judge verifica y el planner vuelve a completed.">
+        <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+        <rect x="0" y="10" width="1000" height="80" fill="#f8fafc"/><rect x="0" y="100" width="1000" height="80" fill="#ffffff"/><rect x="0" y="190" width="1000" height="80" fill="#f8fafc"/><rect x="0" y="280" width="1000" height="80" fill="#ffffff"/>
+        <g font-size="12" font-weight="700" fill="currentColor"><text x="12" y="54">Workflows</text><text x="12" y="144">Hub (motor)</text><text x="12" y="234">Planner</text><text x="12" y="324">Agente del</text><text x="12" y="340">planner (CLI)</text></g>
+        <g fill="#fff" stroke="#cbd5e1">
+          <rect x="145" y="27" width="130" height="46" rx="8"/><rect x="145" y="117" width="130" height="46" rx="8"/><rect x="295" y="117" width="130" height="46" rx="8"/>
+          <rect x="445" y="207" width="130" height="46" rx="8"/><rect x="595" y="297" width="130" height="46" rx="8"/><rect x="745" y="297" width="130" height="46" rx="8"/>
+          <rect x="745" y="27" width="130" height="46" rx="8"/><rect x="875" y="207" width="120" height="46" rx="8"/>
+        </g>
+        <rect x="445" y="117" width="130" height="46" rx="8" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+        <g font-size="12" fill="currentColor" text-anchor="middle">
+          <text x="210" y="47" font-weight="700">«live status 4/4»</text><text x="210" y="63" font-size="11.5" fill="#475569">pasa a completed</text>
+          <text x="210" y="137" font-weight="700">recalcula M3</text><text x="210" y="153" font-size="11.5" fill="#475569">queda done</text>
+          <text x="360" y="137" font-weight="700">busca el planner</text><text x="360" y="153" font-size="11.5" fill="#475569">planner_workflow_id</text>
+          <text x="510" y="137" font-weight="700" fill="#4338ca">añade un paso</text><text x="510" y="153" font-size="11.5" fill="#4338ca">«Wake: M3 done»</text>
+          <text x="510" y="227" font-weight="700">appendAndRun</text><text x="510" y="243" font-size="11.5" fill="#475569">completed → running</text>
+          <text x="660" y="317" font-weight="700">CLI con --resume</text><text x="660" y="333" font-size="11.5" fill="#475569">relee el Target</text>
+          <text x="810" y="317" font-weight="700">create_workflow</text><text x="810" y="333" font-size="11.5" fill="#475569">+ start de M4</text>
+          <text x="810" y="47" font-weight="700">«checkout 1/2»</text><text x="810" y="63" font-size="11.5" fill="#475569">M4 · running</text>
+          <text x="935" y="227" font-weight="700">judge ✓</text><text x="935" y="243" font-size="11.5" fill="#475569">completed otra vez</text>
+        </g>
+        <g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah3)">
+          <line x1="210" y1="73" x2="210" y2="114"/><line x1="275" y1="140" x2="292" y2="140"/><line x1="425" y1="140" x2="442" y2="140"/>
+          <line x1="510" y1="163" x2="510" y2="204"/><polyline points="575,230 660,230 660,294"/><line x1="725" y1="320" x2="742" y2="320"/>
+          <line x1="790" y1="297" x2="790" y2="76"/><polyline points="875,320 935,320 935,256"/>
+        </g>
+        <g font-size="12" fill="currentColor"><text x="218" y="98">cambia de estado</text><text x="518" y="188">lo relanza</text><text x="582" y="222">el hook lanza el CLI</text><text x="796" y="188">arranca M4</text><text x="929" y="287" text-anchor="end">resultado</text></g>
+      </svg></div>
+      <figcaption><b>4. Una wake, paso a paso.</b> El último workflow de M3 pasa a <code>completed</code>. El hub recalcula el milestone, sigue la cadena del dibujo 3 hasta el planner y le añade un paso con el mensaje de wake. <code>appendAndRun</code> lo relanza sin reiniciarlo: si el planner ya estaba corriendo, el paso queda en cola detrás del actual, y si lo pausaste, la wake se guarda hasta que lo reanudes. El hook lanza el CLI retomando la sesión. El agente relee el Target y la memoria, crea y arranca los workflows de M4, y el judge verifica el paso. El planner vuelve a <code>completed</code> hasta el próximo evento.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band alt" id="skill">
+  <div class="wrap">
+    <h2>El skill /target</h2>
+    <div class="cols">
+      <div>
+        <p>El skill está en <code>skills/target/SKILL.md</code> desde la fase 2 (antes era un borrador en <code>docs/</code>, porque todo lo que está en <code>skills/</code> se copia a cada harness y sus tools todavía no existían), con <code>TARGET_SKILL_VERSION</code> 15.</p>
+        <ul>
+          <li><b>/target</b>: entrevista de una pregunta por vez, con ejemplos (objetivo, criterio de hecho verificable, carpetas, instrucciones libres, agente del planner, patrón de tags y primeros milestones). Después crea el Target, los milestones y el planner, y lo arranca.</li>
+          <li><b>/target status</b>, <b>note</b>, <b>link</b>, <b>pause</b>, <b>resume</b>.</li>
+          <li>Funciona en cualquier harness con el MCP de Target. Una vez creado, puedes cerrar la sesión: desde ahí el hub mueve el ciclo.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Cambios en build-workflow</h3>
+        <ul>
+          <li>Acepta <code>targetId</code> + <code>milestoneId</code> y vincula cada workflow al crearlo (<code>create_workflow</code> con <code>milestoneId</code>).</li>
+          <li><b>Modo autónomo:</b> cuando lo usa el planner, no pregunta nada al operador. Las respuestas salen del contexto del Target y de la memoria.</li>
+          <li>El último workflow del milestone termina con el paso de release: merge en orden, tag y <code>record_target_release</code>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="servidor">
+  <div class="wrap">
+    <h2>Reporte a target-server (solo lectura)</h2>
+    <p>Hoy no existe ningún push de catálogo del hub al servidor. Pero <code>/ingest</code> guarda cualquier <code>kind</code> sin validarlo, así que los Targets viajan como eventos nuevos. Un servidor viejo los guarda y los ignora, sin romperse. El mock del servidor y su protocolo están en <code>target-server/docs/targets-dashboard.es.html</code>.</p>
+    <div class="tw"><table>
+      <thead><tr><th>Evento</th><th>Cuándo</th><th>Contenido</th></tr></thead>
+      <tbody>
+        <tr><td><code>target.snapshot</code></td><td>en cada cambio (deduplicado por digest, como <code>workflow.plan</code>)</td><td>id, name, status, goal y done_criteria (hasta 600 caracteres), planner, milestones con estado y workflow_ids, releases. Las instrucciones no se mandan.</td></tr>
+        <tr><td><code>target.log</code></td><td>por cada entrada del log</td><td>target_id, milestone_id, kind, message (hasta 500)</td></tr>
+        <tr><td><code>target.removed</code></td><td>al borrar</td><td>target_id</td></tr>
+        <tr><td><code>workflow.updated</code></td><td>ya existe</td><td>se suman <code>target_id</code> y <code>milestone_id</code>. Cambia el digest, así que el próximo arranque re-anuncia todo una vez.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">Bug previo que conviene arreglar de paso: <code>reportPlan</code> decide con <code>loadReportConfig()</code> (legacy) y no con <code>loadEffectiveReportConfig()</code> (<code>hub/workflow.ts:3954</code>). En un hub vinculado solo por device link, sin URL legacy, <code>workflow.plan</code> no se emite. En tu hub funciona porque tienes la URL legacy activa. Los eventos de Target usan la config efectiva desde el principio.</p>
+  </div>
+</section>
+
+<section class="band alt" id="archivos">
+  <div class="wrap">
+    <h2>Qué se toca, archivo por archivo</h2>
+    <div class="tw"><table>
+      <thead><tr><th>Archivo</th><th>Cambio</th></tr></thead>
+      <tbody id="files"></tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="band" id="fases">
+  <div class="wrap">
+    <h2>Fases, riesgos y hallazgos</h2>
+    <div class="phase"><b>1</b><div><h3>Targets a mano: modelo, API, MCP y UI</h3><ul><li>Tablas, store, rutas, tools MCP, pestaña Targets, vínculo desde el workflow, chip y filtro en la lista.</li><li>Sin planner: ya sirve para ordenar programas como LFC AI Planner.</li><li>Tests: <code>targets-store.test.ts</code>, <code>targets-routes.test.ts</code>, actualizar <code>ui-catalog-nav.test.ts</code> (la lista de pestañas cambia).</li></ul></div></div>
+    <div class="phase"><b>2</b><div><h3>El planner y /target</h3><ul><li><code>appendAndRun</code>, detección del cambio de estado del milestone y wakes con cola y pausa.</li><li>Skill <code>/target</code> en <code>skills/</code>, modo autónomo y vínculo en <code>build-workflow</code>, paso de release.</li><li>Test de punta a punta con el broker real (memoria <i>hub-e2e-real-awb</i>): un Target de 2 milestones con haiku.</li></ul></div></div>
+    <div class="phase"><b>3</b><div><h3>target-server</h3><ul><li>Primero el permiso <code>client.targets.manage</code> y las lecturas. Después los eventos del hub.</li><li>Pestaña Targets de solo lectura, chip de Target en Activity y retención del último snapshot.</li></ul></div></div>
+    <h3>Riesgos</h3>
+    <ul>
+      <li><b>Autonomía total:</b> un milestone que falla en bucle sigue gastando. Mitigación: el coste acumulado y las replanificaciones se ven en el Target, y Pausa corta las wakes. Si se vuelve un problema, se añaden límites como opción.</li>
+      <li><b>Criterio de hecho vago:</b> el planner itera para siempre o declara victoria antes de tiempo. <code>/target</code> rechaza criterios que no se puedan comprobar.</li>
+      <li><b>Wake perdida si el hub se cae</b> justo al cambiar el estado: al arrancar, el hub recalcula los milestones y entrega las wakes pendientes (se guarda la última entregada por milestone).</li>
+    </ul>
+    <h3>Hallazgos de la investigación (previos, fuera de alcance)</h3>
+    <ul>
+      <li><code>reportPlan</code> usa la config legacy (ver Servidor).</li>
+      <li><code>deleteWorkflow</code> (<code>hub/db.ts:1855</code>) no borra las filas de <code>workflow_tcps</code> ni de <code>workflow_resource_sets</code>, que quedan huérfanas. El vínculo a milestone no debe repetir el error.</li>
+      <li>Un link <code>#/w/&lt;id&gt;</code> desde otra vista no cambia la pestaña (<code>App.tsx:517</code>). El link de Target → workflow tiene que llamar también a <code>setView("workflows")</code>.</li>
+    </ul>
+  </div>
+</section>
+
+<script>
+{
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const H=window.claude?.hot;
+
+const DECS=[
+ ['Milestone ↔ workflows','Varios por milestone','Un milestone agrupa N workflows (p. ej. uno por módulo, como hace build-workflow) y termina cuando todos terminan.'],
+ ['Quién planifica','Rolling','/target propone el plan; solo el siguiente milestone se detalla. El planner suma, reordena o descarta los demás; tú también, desde la UI.'],
+ ['Al terminar un milestone','Despierta al planner','El hub le añade un paso al workflow planner, tanto si el milestone terminó bien como si falló.'],
+ ['Autonomía','Totalmente autónomo','Sin límites propios del Target. Frenos: memoria, instrucciones del Target y el botón Pausa.'],
+ ['Herramientas','Memoria + texto libre','Por defecto manda la memoria de Target; el Target guarda en texto libre lo que cambia. No se valida.'],
+ ['Releases','Uno por milestone','Merge de los PRs del milestone y tag (lfc-ai-planner-v0.3.0). El Target muestra el historial.'],
+ ['Integración','Solo vincular lo nuevo','build-workflow y /target vinculan al crear; los workflows viejos, a mano desde su detalle.'],
+ ['target-server','Solo lectura','El hub reporta Targets por /ingest; el servidor los muestra. Se edita solo en el hub.']];
+document.getElementById('decs').innerHTML=DECS.map((d,i)=>`<div class="dec"><b>${i+1}. ${esc(d[0])}</b><span>${esc(d[1])}</span><p>${esc(d[2])}</p></div>`).join('');
+
+const LOOP=[['/target','Entrevista: objetivo, criterio de hecho, carpetas, instrucciones, planner, tags y milestones.'],['Target + planner','El hub guarda el Target. El planner es un workflow más, con su agente.'],['Milestone N','El planner crea sus workflows (build-workflow en modo autónomo), los vincula y arranca el primero.'],['Release','El último workflow mergea los PRs, pone el tag y registra el release.'],['Wake','El hub ve el milestone done o failed y le añade un paso al planner.'],['Replanificar','El planner relee el Target y la memoria y decide: siguiente milestone, recuperar, dividir o achieved.']];
+document.getElementById('loop').innerHTML=LOOP.map((s,i)=>`<div class="${i>3?'back':''}"><strong>${esc(s[0])}</strong>${esc(s[1])}</div>`).join('');
+
+const FILES=[
+ ['hub/db.ts','Columnas milestone_id y milestone_order en workflows (addWorkflowColumn), en el tipo Workflow y en rowToWorkflow; deleteWorkflow limpia el vínculo.'],
+ ['hub/targets-store.ts (nuevo)','Tablas, CRUD, estado calculado, TargetStoreError (patrón PipelineStoreError), snapshot para el reporte.'],
+ ['hub/server.ts','Rutas /api/targets/*, PATCH /api/workflows/:id/milestone, publicWorkflow con target y milestone, permiso client.targets.manage.'],
+ ['hub/workflow.ts','Hook al cambiar el estado: recalcula el milestone y, si pasa a done o failed, despierta al planner. appendAndRun. Clonar no copia el vínculo. workflowReportMeta con target_id y milestone_id. reportPlan pasa a la config efectiva.'],
+ ['hub/reporter.ts','Eventos target.snapshot, target.log y target.removed, deduplicados por digest.'],
+ ['mcp/target-mcp.mjs','14 tools nuevas; milestoneId en create_workflow y clone_workflow; tests en target-mcp.test.mjs.'],
+ ['hub/ui/src/lib/catalogNav.ts + Header.tsx','Vista "targets" después de workflows, con su etiqueta e icono.'],
+ ['hub/ui/src/views/TargetsView.tsx (nuevo)','Lista y detalle como PipelinesView: milestones, workflows, releases, log, pausa del planner, diálogos de milestone y de vínculo.'],
+ ['hub/ui/src/components/TargetFact.tsx (nuevo)','Dato "Target" en el encabezado de WorkflowDetail, con Change (patrón WorkflowModelFact).'],
+ ['hub/ui/src/views/WorkflowList.tsx + lib/workflowFilter*.ts','Chip de Target en la tarjeta y filtro Target en el popover (cambia la firma de filterAndSort).'],
+ ['hub/ui/src/api/client.ts + types.ts','Tipos Target, Milestone y TargetRelease, y sus funciones.'],
+ ['skills/target/SKILL.md (fase 2)','Desde el borrador de docs/ (ya borrado); TARGET_SKILL_VERSION pasa a 15.'],
+ ['skills/build-workflow/SKILL.md','targetId y milestoneId, modo autónomo y paso de release que registra el release.'],
+ ['docs/targets.md (nuevo)','Documentación de referencia, como docs/pipelines.md.']];
+document.getElementById('files').innerHTML=FILES.map(f=>`<tr><td><code>${esc(f[0])}</code></td><td>${esc(f[1])}</td></tr>`).join('');
+
+/* ---------------- mock state ---------------- */
+const seed=()=>({tab:'targets',sel:'t1',open:{m3:true},wf:'w6',editLink:false,dlg:null,q:'',tf:'all',sim:0,queue:[],wv:'linked',swf:'w6',
+ targets:[
+  {id:'t1',name:'LFC AI Planner',status:'active',paused:false,goal:'Que el chat AI Planner de la tienda ayude a armar una fiesta completa: menú de cuenta, carrito sincronizado y estado en vivo.',done:'Los flujos funcionan en shop y core; lint, test y build en verde; QA de navegador a 390 y 1440 px; un release por milestone.',instr:'claude sonnet para dev, codex para la revisión del PR. Sin Docker. Nunca tocar el módulo de pagos.',tag:'lfc-ai-planner-v0.N.0',planner:'w0',cost:41.8},
+  {id:'t2',name:'Hub i18n (ES/EN)',status:'achieved',paused:false,goal:'La UI del hub disponible en español e inglés.',done:'Todas las vistas traducidas, test de claves faltantes en verde.',instr:'Lo que dice la memoria.',tag:'i18n-v0.N.0',planner:'w20',cost:12.4},
+  {id:'t3',name:'Shop checkout v2',status:'draft',paused:false,goal:'Checkout en un paso con retiro en tienda.',done:'Por definir con /target.',instr:'',tag:'checkout-v0.N.0',planner:null,cost:0}],
+ ms:[
+  {id:'m1',t:'t1',title:'Account menu',desc:'Menú de cuenta en el chat',by:'operator',rel:'v0.1.0'},
+  {id:'m2',t:'t1',title:'Cart sync',desc:'Carrito sincronizado con el backend',by:'operator',rel:'v0.2.0'},
+  {id:'m3',t:'t1',title:'Live status',desc:'Texto de estado junto a los puntos y ayudas de QA',by:'planner',rel:null},
+  {id:'m4',t:'t1',title:'Checkout handoff',desc:'',by:'planner',rel:null},
+  {id:'m21',t:'t2',title:'Strings catalog',desc:'',by:'operator',rel:'v0.1.0'},
+  {id:'m22',t:'t2',title:'All views translated',desc:'',by:'planner',rel:'v0.2.0'},
+  {id:'m31',t:'t3',title:'One-step form',desc:'',by:'operator',rel:null},
+  {id:'m32',t:'t3',title:'Store pickup',desc:'',by:'operator',rel:null}],
+ wfs:[
+  {id:'w0',name:'LFC AI Planner · planner',status:'completed',d:6,n:6,ms:null,planner:'t1',dir:'~/Documentos/laFeriaDelCotillon',agent:'claude · opus 5.5'},
+  {id:'w1',name:'LFC AI Planner account menu 1/1 · shop',status:'completed',d:26,n:26,ms:'m1',dir:'~/Documentos/laFeriaDelCotillon/shop',agent:'claude · sonnet 5.5'},
+  {id:'w2',name:'LFC AI Planner cart sync 1/1 · shop',status:'completed',d:28,n:28,ms:'m2',dir:'~/Documentos/laFeriaDelCotillon/shop',agent:'claude · sonnet 5.5'},
+  {id:'w3',name:'LFC AI Planner live status 1/4 · core',status:'completed',d:22,n:22,ms:'m3',dir:'~/Documentos/laFeriaDelCotillon/core',agent:'claude · sonnet 5.5'},
+  {id:'w4',name:'LFC AI Planner live status 2/4 · shop',status:'completed',d:27,n:27,ms:'m3',dir:'~/Documentos/laFeriaDelCotillon/shop',agent:'claude · sonnet 5.5'},
+  {id:'w5',name:'LFC AI Planner live status 3/4 · core',status:'completed',d:15,n:15,ms:'m3',dir:'~/Documentos/laFeriaDelCotillon/core',agent:'claude · sonnet 5.5'},
+  {id:'w6',name:'LFC AI Planner live status 4/4 · shop',status:'running',d:18,n:30,ms:'m3',dir:'~/Documentos/laFeriaDelCotillon/shop',agent:'claude · haiku 5.5'},
+  {id:'w20',name:'Hub i18n · planner',status:'completed',d:4,n:4,ms:null,planner:'t2',dir:'~/Documentos/target',agent:'codex · gpt-5'},
+  {id:'w21',name:'i18n strings catalog 1/1 · hub',status:'completed',d:14,n:14,ms:'m21',dir:'~/Documentos/target',agent:'codex · gpt-5'},
+  {id:'w22',name:'i18n views 1/2 · hub ui',status:'completed',d:19,n:19,ms:'m22',dir:'~/Documentos/target',agent:'codex · gpt-5'},
+  {id:'w23',name:'i18n views 2/2 · landing',status:'completed',d:12,n:12,ms:'m22',dir:'~/Documentos/target',agent:'codex · gpt-5'},
+  {id:'w30',name:'Release notes 2026-12',status:'completed',d:5,n:5,ms:null,dir:'~/Documentos/target',agent:'claude · haiku 5.5'},
+  {id:'w31',name:'Shop checkout spike',status:'draft',d:0,n:7,ms:null,dir:'~/Documentos/laFeriaDelCotillon/shop',agent:'claude · sonnet 5.5'}],
+ log:{t1:[['12 dic','decision',null,'Plan inicial: 4 milestones. Solo M1 detallado.'],['13 dic','release','m1','v0.1.0 · lfc-ai-planner-v0.1.0 en shop'],['13 dic','wake','m1','M1 done → planner (paso 3)'],['13 dic','decision','m2','M2 con un solo workflow: el carrito vive solo en shop.'],['14 dic','release','m2','v0.2.0 · lfc-ai-planner-v0.2.0 en shop'],['14 dic','wake','m2','M2 done → planner (paso 5)'],['15 dic','decision','m3','Añado "Live status" antes de checkout: el QA de M2 mostró que el usuario no sabe si el chat sigue trabajando. 4 workflows: core y shop.']],
+  t2:[['30 nov','decision',null,'2 milestones.'],['2 dic','release','m22','v0.2.0'],['2 dic','decision',null,'Criterio de hecho comprobado: test de claves faltantes verde. Target achieved.']],t3:[]}
+});
+let S;
+const T=id=>S.targets.find(t=>t.id===id);
+const W=id=>S.wfs.find(w=>w.id===id);
+const msOf=t=>S.ms.filter(m=>m.t===t);
+const wfsOf=m=>S.wfs.filter(w=>w.ms===m);
+const msStatus=m=>{if(m.skip)return'skipped';const w=wfsOf(m.id);if(!w.length)return'planned';if(w.some(x=>x.status==='failed')&&!w.some(x=>x.status==='running'))return'failed';if(w.every(x=>x.status==='completed'))return'done';if(w.some(x=>x.status==='waiting'))return'waiting';if(w.some(x=>['running','retrying','recovering'].includes(x.status)))return'running';if(w.every(x=>x.status==='draft'))return'ready';return'running'};
+const prog=t=>{const m=msOf(t).filter(x=>!x.skip);const d=m.filter(x=>msStatus(x)==='done').length;const cur=m.find(x=>msStatus(x)!=='done');return{m,d,cur}};
+const bd=s=>`<span class="bd b-${esc(s)}">${esc(s)}</span>`;
+const logo=`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="#4f46e5" stroke-width="2"/><circle cx="12" cy="12" r="6" fill="none" stroke="#4f46e5" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="#4f46e5"/></svg>`;
+const now=()=>{const d=new Date();return d.toLocaleDateString('es',{day:'numeric',month:'short'}).replace('.','')};
+const addLog=(t,k,m,msg)=>S.log[t].push([now(),k,m,msg]);
+let toastT;
+const toast=m=>{S.toast=m;render();clearTimeout(toastT);toastT=setTimeout(()=>{S.toast='';render()},2600)};
+
+function header(){
+ const tabs=[['workflows','Workflows'],['targets','Targets'],['templates','Templates'],['pipelines','Pipelines'],['memory','Memory'],['settings','Settings']];
+ return `<div class="chrome"><i></i><i></i><i></i><span>127.0.0.1:8893${S.tab==='workflows'&&S.wf?'/#/w/'+esc(S.wf):''}</span></div>
+ <div class="hd"><div class="logo">${logo}The Target Project</div><div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab ${S.tab===k?'on':''} ${k==='targets'?'new':''}" data-tab="${k}" role="tab" aria-selected="${S.tab===k}">${l}</button>`).join('')}</div><div class="me"><span class="bd b-done" style="text-transform:none">Token set</span>operator</div></div>`;
+}
+function demo(){
+ const steps=['Simular: termina «live status 4/4»','Simular: el planner decide (M4)','Simular: falla un workflow de M4','Simular: el planner recupera M4'];
+ const lbl=S.sim<steps.length?steps[S.sim]:'Reiniciar demo';
+ return `<div class="demo"><b>Demo del ciclo</b><span>${['Estado inicial: M3 corriendo.','M3 done, release v0.3.0 y planner despertado.','El planner creó M4 y sumó M5.','M4 failed: planner despertado.','M4 recuperado y corriendo.'][Math.min(S.sim,4)]}</span><button class="btn sm" id="sim">${lbl}</button>${S.queue.length?`<span>Wakes en cola: ${S.queue.length}</span>`:''}</div>`;
+}
+function targetsView(){
+ const list=S.targets.filter(t=>!S.q||t.name.toLowerCase().includes(S.q.toLowerCase()));
+ const left=`<aside class="pn"><div class="ph"><h4>Targets</h4><span class="cnt">${S.targets.length}</span><span style="margin-left:auto"></span><button class="btn pr sm" data-act="newTarget">New</button></div>
+ <div style="padding:10px 14px"><input class="in" id="tq" placeholder="Search targets…" value="${esc(S.q)}" aria-label="Search targets"></div>
+ ${list.map(t=>{const p=prog(t.id);return `<button class="lc ${S.sel===t.id?'on':''}" data-sel="${t.id}"><div class="nm">${esc(t.name)} ${bd(t.paused?'paused':t.status)}</div><div class="mt">${p.d} de ${p.m.length} milestones${p.cur&&t.status!=='achieved'?' · M'+(p.m.indexOf(p.cur)+1)+' '+esc(p.cur.title):''}</div><div class="seg" style="margin-top:7px">${p.m.map(m=>`<i class="${msStatus(m)}"></i>`).join('')}</div></button>`}).join('')||'<div class="empty">No hay Targets con ese nombre.</div>'}</aside>`;
+ return `<div class="two">${left}<section class="pn new">${detail(T(S.sel))}</section></div>`;
+}
+function detail(t){
+ if(!t)return'<div class="empty">Elige un Target.</div>';
+ const ms=msOf(t.id),p=prog(t.id),pl=t.planner&&W(t.planner);
+ const rel=ms.filter(m=>m.rel);
+ return `<div class="dt">
+ <div><h3>${esc(t.name)} ${bd(t.paused?'paused':t.status)}</h3>
+ <div class="acts" style="margin-top:10px">${pl?`<button class="btn" data-act="pause">${t.paused?'Resume planner':'Pause planner'}</button>`:`<button class="btn pr" data-act="attach">Create planner with /target</button>`}<button class="btn" data-act="addMs">Add milestone</button><button class="btn" data-act="edit">Edit goal</button><button class="btn gh">Archive</button></div></div>
+ <dl class="facts"><div><dt>Planner</dt><dd>${pl?`<a href="#mock" data-open="${pl.id}">${esc(pl.name)}</a> ${bd(pl.status)}`:'—'}</dd></div><div><dt>Agent</dt><dd>${pl?esc(pl.agent):'—'}</dd></div><div><dt>Progress</dt><dd>${p.d} / ${p.m.length} milestones</dd></div><div><dt>Est. cost</dt><dd>$${t.cost.toFixed(2)}</dd></div><div><dt>Release tags</dt><dd><code>${esc(t.tag)}</code></dd></div></dl>
+ <div class="goal"><div><b>Goal</b><p>${esc(t.goal)}</p></div><div><b>Done when</b><p>${esc(t.done)}</p></div><div><b>Instructions (on top of the memory)</b><p>${esc(t.instr||'—')}</p></div></div>
+ <div><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b>Milestones</b><span class="note">el plan puede crecer: el planner suma milestones</span></div>
+ ${ms.map((m,i)=>msRow(m,i,ms.length)).join('')}</div>
+ <div class="cols" style="gap:16px"><div><b>Releases</b>${rel.length?`<div class="log" style="margin-top:6px">${rel.map(m=>`<div><time>M${ms.indexOf(m)+1}</time><span><span class="k k-release">${esc(m.rel)}</span>${esc(t.tag.replace('v0.N.0',m.rel))} · ${esc(m.title)}</span></div>`).join('')}</div>`:'<p class="note">Todavía ninguno.</p>'}</div>
+ <div><b>Planner log</b><div class="log" style="margin-top:6px">${S.log[t.id].slice().reverse().map(l=>`<div><time>${esc(l[0])}</time><span><span class="k k-${esc(l[1])}">${esc(l[1])}</span>${esc(l[3])}</span></div>`).join('')||'<p class="note">Vacío.</p>'}</div></div></div>
+ </div>`;
+}
+function msRow(m,i,n){
+ const st=msStatus(m),w=wfsOf(m.id),open=S.open[m.id];
+ const d=w.filter(x=>x.status==='completed').length;
+ return `<div class="ms"><button class="row" data-ms="${m.id}" aria-expanded="${!!open}"><span class="num ${st}">${i+1}</span><span><span class="t">${esc(m.title)}</span> ${bd(st)}${m.rel?` <span class="bd b-done" style="text-transform:none">${esc(m.rel)}</span>`:''}<br><span class="s">${w.length?`${d}/${w.length} workflows`:'sin workflows'} · creado por ${m.by==='planner'?'el planner':'ti'}${m.desc?' · '+esc(m.desc):''}</span></span><span class="s">${open?'▾':'▸'}</span></button>
+ ${open?`<div class="wfs">${w.map(x=>`<div class="wf"><a href="#mock" data-open="${x.id}">${esc(x.name)}</a><small>${x.d}/${x.n} steps</small>${bd(x.status)}</div>`).join('')}
+ <div class="msa"><button class="btn sm" data-link="${m.id}">Link workflow</button><button class="btn sm" data-up="${m.id}" ${i===0?'disabled':''}>Move up</button><button class="btn sm" data-down="${m.id}" ${i===n-1?'disabled':''}>Move down</button>${!w.length?`<button class="btn sm" data-skip="${m.id}">${m.skip?'Unskip':'Skip'}</button>`:''}</div></div>`:''}</div>`;
+}
+const AGO={w0:'1h ago',w1:'9h ago',w2:'2h ago',w3:'15h ago',w4:'15h ago',w5:'14h ago',w20:'14d ago',w21:'16d ago',w22:'15d ago',w23:'14d ago',w30:'3d ago',w31:'—'};
+const ago=w=>AGO[w.id]||'just now';
+const slug=n=>n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const uid=w=>{let h=7;for(const c of w.id)h=(h*131+c.charCodeAt(0))>>>0;return (h.toString(16)+'df7bcbae').slice(0,8)+'-f8d8-43e5-8827-0777…'};
+const short=n=>n.split('·').pop().trim();
+const ic=`<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>`;
+function linkInfo(w){if(!w||!w.ms)return null;const m=S.ms.find(x=>x.id===w.ms);if(!m)return null;const t=T(m.t),ms=msOf(t.id),ws=wfsOf(m.id);return{t,m,mi:ms.indexOf(m)+1,mn:ms.length,wi:ws.indexOf(w)+1,wn:ws.length,ws}}
+function placeWf(w,msId,pos){S.wfs.splice(S.wfs.indexOf(w),1);w.ms=msId||null;if(!msId){S.wfs.push(w);return}const sib=wfsOf(msId);if(pos>=1&&pos-1<sib.length)S.wfs.splice(S.wfs.indexOf(sib[pos-1]),0,w);else{const last=sib[sib.length-1];S.wfs.splice(last?S.wfs.indexOf(last)+1:S.wfs.length,0,w)}}
+function rcard(w,on,attr){
+ const p=w.n?Math.round(w.d/w.n*100):0,li=linkInfo(w);
+ const chip=w.planner?`<span class="tchip pl">${ic}<span class="tx"><b>${esc(T(w.planner).name)}</b><span>Planner of this target</span></span></span>`:li?`<span class="tchip" title="${esc(li.t.name)} › M${li.mi} · ${esc(li.m.title)}">${ic}<span class="tx"><b>${esc(li.t.name)}</b><span>M${li.mi} · ${esc(li.m.title)}</span></span><span class="pos" title="workflow ${li.wi} of ${li.wn} in this milestone">${li.wi}/${li.wn}</span></span>`:'';
+ return `<button class="rc ${on?'on':''}" ${attr}><span class="rt"><span class="rn">${esc(w.name)}</span>${bd(w.status)}</span><span class="rb"><i class="${esc(w.status)}" style="width:${p}%"></i></span><span class="rs"><span>${w.d}/${w.n} steps · ${esc(ago(w))}</span><b>${p}%</b></span><span class="ra">${esc(slug(w.name))}</span><span class="rd">${esc(w.dir)}</span>${chip?`<span class="new nc">${chip}</span>`:''}</button>`;
+}
+function linkEditor(w,px,ctx){
+ const li=linkInfo(w),sec=ctx==='sec';
+ const selT=(sec?S.slinkT:S.linkT)??(li?li.t.id:'');
+ const selM=(sec?S.slinkM:S.linkM)??(li&&li.t.id===selT?li.m.id:(selT?(msOf(selT)[0]?.id||''):''));
+ const sibs=selM?wfsOf(selM).filter(x=>x.id!==w.id):[];
+ const curPos=li&&li.m.id===selM?li.wi:sibs.length+1;
+ return `<div class="tgt"><div class="tl"><span class="lbl">Target</span></div><div class="link-ed">
+ <label>Target<select class="sel" id="${px}lt"><option value="">— none —</option>${S.targets.map(x=>`<option value="${x.id}" ${selT===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+ <label>Milestone<select class="sel" id="${px}lm" ${selT?'':'disabled'}>${selT?msOf(selT).map((x,i)=>`<option value="${x.id}" ${selM===x.id?'selected':''}>M${i+1} · ${esc(x.title)} (${esc(msStatus(x))})</option>`).join(''):'<option value="">—</option>'}</select></label>
+ <label>Position in milestone<select class="sel" id="${px}lo" ${selM?'':'disabled'}>${selM?Array.from({length:sibs.length+1},(_,i)=>`<option value="${i+1}" ${curPos===i+1?'selected':''}>${i+1} of ${sibs.length+1}</option>`).join(''):'<option value="">—</option>'}</select></label></div>
+ <div class="acts"><button class="btn pr sm" data-act="${sec?'secSave':'saveLink'}">Save</button><button class="btn sm" data-act="${sec?'secCancel':'cancelLink'}">Cancel</button></div>
+ <p class="note" style="margin:0">Al guardar, el milestone viejo y el nuevo recalculan su estado. Si el planner del Target está activo, recibe una nota "operator".</p></div>`;
+}
+function rhead(w,mode,px,ctx){
+ const li=linkInfo(w),edit=ctx==='sec'?'secEdit':'editLink';
+ let block;
+ if(w.planner){const t=T(w.planner);block=`<div class="tgt pl"><div class="tl"><span class="lbl">Target</span></div><div class="crumb"><a href="#mock" data-goto="${t.id}">${ic}${esc(t.name)}</a> ${bd('planner')}</div><div class="note">Es el planner de este Target, así que no pertenece a ningún milestone. El hub le añade un paso cada vez que un milestone termina o falla: va por ${msOf(t.id).filter(m=>msStatus(m)==='done').length} de ${msOf(t.id).length} milestones.</div></div>`}
+ else if(mode==='edit')block=linkEditor(w,px,ctx);
+ else if(li){block=`<div class="tgt"><div class="tl"><span class="lbl">Target</span><button class="btn gh sm" data-act="${edit}">Change</button></div>
+ <div class="crumb"><a href="#mock" data-goto="${li.t.id}">${ic}${esc(li.t.name)}</a><span class="sep">›</span><a href="#mock" data-goto="${li.t.id}" data-gms="${li.m.id}">M${li.mi} · ${esc(li.m.title)}</a>${bd(msStatus(li.m))}</div>
+ <div class="note">Milestone ${li.mi} de ${li.mn} · este es el workflow ${li.wi} de ${li.wn} del milestone</div>
+ <div class="sib">${li.ws.map((x,i)=>`<a href="#mock" data-open="${x.id}" class="s-${esc(x.status)} ${x.id===w.id?'me':''}" title="${esc(x.name)} — ${esc(x.status)}">${i+1}/${li.wn} · ${esc(short(x.name))}${x.id===w.id?' (este)':''}</a>`).join('')}</div></div>`}
+ else block=`<div class="tgt none"><div class="tl"><span class="lbl">Target</span></div><div class="note">Not in a target.</div><div><button class="btn sm" data-act="${edit}">Add to a target</button></div></div>`;
+ return `<div class="rh"><div class="rht"><h3>${esc(w.name)}</h3><span class="rid">${esc(uid(w))}</span><button class="btn gh sm" tabindex="-1">Change</button></div><div>${bd(w.status)}</div>
+ <dl class="rf"><div><dt>Agent</dt><dd>${esc(slug(w.name))}</dd></div><div><dt>Workdir</dt><dd>${esc(w.dir)}</dd></div><div><dt>Sandbox</dt><dd>this machine</dd></div><div><dt>Status file</dt><dd>~/.target/${esc(slug(w.name))}.md</dd></div><div><dt>Updated</dt><dd>${esc(ago(w))}</dd></div></dl>
+ <div class="new">${block}</div>
+ <p class="rest">Debajo sigue todo como hoy: Model, Recovery model, Start over / Stop / Clone / Schedule, Conversation context y Steps.</p></div>`;
+}
+function workflowsView(){
+ const tf=S.tf;
+ const list=S.wfs.filter(w=>tf==='all'?true:tf==='none'?!w.ms&&!w.planner:(w.ms&&S.ms.find(m=>m.id===w.ms).t===tf)||w.planner===tf);
+ return `<div class="pn"><div class="ph"><h4>Workflows</h4><span class="cnt">${list.length}</span><span style="margin-left:auto"></span><label class="new" style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--g600)">Target<select class="sel" id="tf" style="width:auto;font-size:14px;padding:4px 8px"><option value="all">All</option>${S.targets.map(t=>`<option value="${t.id}" ${tf===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="none" ${tf==='none'?'selected':''}>Not in a target</option></select></label><button class="btn pr sm">New</button></div>
+ <div class="rcs" style="padding:12px">${list.map(w=>rcard(w,S.wf===w.id,`data-wf="${w.id}"`)).join('')||'<div class="empty">Ningún workflow con ese filtro.</div>'}</div></div>
+ ${S.wf&&W(S.wf)?rhead(W(S.wf),S.editLink?'edit':'view','','mock'):''}`;
+}
+function secRender(){
+ const sw=W(S.swf)||W('w6');
+ document.getElementById('wcards').innerHTML=`<div class="rcs">${['w6','w2','w0','w30'].map(W).filter(Boolean).map(w=>rcard(w,w.id===sw.id,`data-swf="${w.id}"`)).join('')}</div>`;
+ document.getElementById('wvs').innerHTML=[['linked','Vinculado'],['edit','Cambiando'],['none','Sin Target'],['planner','Planner']].map(([k,l])=>`<button class="${S.wv===k?'on':''}" data-wv="${k}" aria-pressed="${S.wv===k}">${l}</button>`).join('');
+ document.getElementById('whead').innerHTML=rhead(sw,S.wv==='edit'?'edit':'view','s','sec');
+}
+function dialog(){
+ const d=S.dlg;if(!d)return'';
+ if(d.k==='addMs'){const ms=msOf(S.sel);return `<div class="ov"><form class="dlg" id="fms"><h4>Add milestone</h4><label>Title<input class="in" id="mt" required placeholder="Payments in installments" value="${esc(d.title||'')}"></label><label>Description (what done looks like)<textarea class="in" id="md" rows="3">${esc(d.desc||'')}</textarea></label><label>Position<select class="sel" id="mp">${ms.map((m,i)=>`<option value="${i}">Before M${i+1} · ${esc(m.title)}</option>`).join('')}<option value="${ms.length}" selected>At the end</option></select></label><div class="acts"><button class="btn pr" type="submit">Add</button><button class="btn" type="button" data-act="close">Cancel</button></div></form></div>`}
+ if(d.k==='link'){const free=S.wfs.filter(w=>!w.ms&&!w.planner&&(!d.q||w.name.toLowerCase().includes(d.q.toLowerCase())));const m=S.ms.find(x=>x.id===d.m);return `<div class="ov"><div class="dlg"><h4>Link a workflow to “${esc(m.title)}”</h4><input class="in" id="lq" placeholder="Search workflows not in a target…" value="${esc(d.q||'')}" aria-label="Search workflows"><div class="pick">${free.map(w=>`<button data-pick="${w.id}">${esc(w.name)} · <span class="note">${esc(w.status)}</span></button>`).join('')||'<div class="empty">No quedan workflows sin Target.</div>'}</div><p class="note" style="margin:0">Solo aparecen workflows sin Target. Para mover uno de otro Target, usa Change en su detalle.</p><div class="acts"><button class="btn" data-act="close">Cancel</button></div></div></div>`}
+ if(d.k==='info'){return `<div class="ov"><div class="dlg"><h4>${esc(d.title)}</h4><p style="margin:0">${esc(d.text)}</p><div class="acts"><button class="btn pr" data-act="close">OK</button></div></div></div>`}
+ return'';
+}
+function render(){
+ const app=document.getElementById('app');
+ const focus=document.activeElement&&document.activeElement.id;
+ app.innerHTML=header()+demo()+`<div class="body">${S.tab==='targets'?targetsView():S.tab==='workflows'?workflowsView():`<div class="pn"><div class="empty">Esta vista no cambia con la propuesta.</div></div>`}</div>`+dialog()+(S.toast?`<div class="toast" role="status">${esc(S.toast)}</div>`:'');
+ secRender();
+ if(focus){const el=document.getElementById(focus);if(el){el.focus();if(el.setSelectionRange&&el.value!=null)try{el.setSelectionRange(el.value.length,el.value.length)}catch(e){}}}
+}
+function wake(t,msg){const tg=T(t);if(tg.paused){S.queue.push([t,msg]);addLog(t,'wake',null,'Wake en cola (planner en pausa): '+msg);return}const p=W(tg.planner);p.status='running';p.n++;addLog(t,'wake',null,msg+' → planner (paso '+p.n+')')}
+function finishPlanner(t){const p=W(T(t).planner);p.d=p.n;p.status='completed'}
+function sim(){
+ const t='t1';
+ if(S.sim===0){const w=W('w6');w.d=w.n;w.status='completed';S.ms.find(m=>m.id==='m3').rel='v0.3.0';addLog(t,'release','m3','v0.3.0 · lfc-ai-planner-v0.3.0 en core y shop');wake(t,'M3 done');T(t).cost+=6.2;S.open={m3:true};toast('M3 done: release registrado y planner despertado')}
+ else if(S.sim===1){if(T(t).paused){toast('El planner está en pausa: la wake sigue en cola. Reanúdalo.');return}finishPlanner(t);S.wfs.push({id:'w7',name:'LFC AI Planner checkout handoff 1/2 · core',status:'running',d:2,n:24,ms:'m4',dir:'~/Documentos/laFeriaDelCotillon/core',agent:'claude · sonnet 5.5'},{id:'w8',name:'LFC AI Planner checkout handoff 2/2 · shop',status:'draft',d:0,n:29,ms:'m4',dir:'~/Documentos/laFeriaDelCotillon/shop',agent:'claude · sonnet 5.5'});S.ms.find(m=>m.id==='m4').desc='Pasar el carrito del chat al checkout';S.ms.push({id:'m5',t,title:'Party budget hints',desc:'',by:'planner',rel:null});addLog(t,'decision','m4','M4 en 2 workflows (core + shop), arranqué el primero. Sumo M5 "Party budget hints": el QA de M3 mostró que se pregunta el precio total.');T(t).cost+=1.1;S.open={m4:true};toast('El planner creó y vinculó 2 workflows en M4 y sumó M5')}
+ else if(S.sim===2){const w=W('w7');w.status='failed';w.d=9;addLog(t,'fail','m4','checkout handoff 1/2 · core falló en el paso 9 (test de integración), tras reintentos y recovery');wake(t,'M4 failed');T(t).cost+=3.4;S.open={m4:true};toast('M4 failed: planner despertado')}
+ else if(S.sim===3){if(T(t).paused){toast('El planner está en pausa: la wake sigue en cola. Reanúdalo.');return}finishPlanner(t);const w=W('w7');w.status='running';w.n+=2;addLog(t,'decision','m4','El test falla porque core no expone el endpoint de reserva. Edité el paso 9, añadí 2 pasos (endpoint + test) y reabrí el workflow.');T(t).cost+=0.9;toast('El planner editó el plan de M4 y reabrió el workflow')}
+ else{S=seed();toast('Demo reiniciada')}
+ S.sim++;render();
+}
+function onClick(e){
+ const sec=e.currentTarget.id==='wsec';
+ const b=e.target.closest('[data-tab],[data-sel],[data-ms],[data-open],[data-goto],[data-wf],[data-act],[data-link],[data-up],[data-down],[data-skip],[data-pick],[data-wv],[data-swf],#sim');
+ if(!b)return;
+ if(b.matches('a'))e.preventDefault();
+ const ds=b.dataset;
+ if(b.id==='sim'){sim();return}
+ if(ds.wv){const k=ds.wv;S.wv=k;S.slinkT=undefined;S.slinkM=undefined;if(k==='planner')S.swf='w0';else if(k==='none')S.swf=(S.wfs.find(w=>!w.ms&&!w.planner)||{}).id;else if(k==='linked')S.swf=W('w6')?.ms?'w6':(S.wfs.find(w=>w.ms)||{}).id;else{const c=W(S.swf);S.swf=c&&c.ms?c.id:(W('w6')?.ms?'w6':(S.wfs.find(w=>w.ms)||{}).id)}render();return}
+ if(ds.swf){const w=W(ds.swf);S.swf=w.id;S.wv=w.planner?'planner':w.ms?'linked':'none';render();return}
+ if(ds.tab){S.tab=ds.tab;S.editLink=false}
+ else if(ds.sel){S.sel=ds.sel}
+ else if(ds.ms){S.open[ds.ms]=!S.open[ds.ms]}
+ else if(ds.open){S.tab='workflows';S.wf=ds.open;S.editLink=false;S.tf='all'}
+ else if(ds.goto){S.tab='targets';S.sel=ds.goto;if(ds.gms)S.open[ds.gms]=true}
+ else if(ds.wf){S.wf=ds.wf;S.editLink=false}
+ else if(ds.link){S.dlg={k:'link',m:ds.link,q:''}}
+ else if(ds.pick){const w=W(ds.pick);w.ms=S.dlg.m;const m=S.ms.find(x=>x.id===w.ms);S.dlg=null;addLog(m.t,'operator',m.id,'Vinculado a mano: '+w.name);toast('Vinculado: '+w.name)}
+ else if(ds.up||ds.down){const id=ds.up||ds.down;const t=S.ms.find(m=>m.id===id).t;const own=msOf(t);const i=own.findIndex(m=>m.id===id);const j=ds.up?i-1:i+1;if(j<0||j>=own.length)return;const a=S.ms.indexOf(own[i]),c=S.ms.indexOf(own[j]);[S.ms[a],S.ms[c]]=[S.ms[c],S.ms[a]]}
+ else if(ds.skip){const m=S.ms.find(x=>x.id===ds.skip);m.skip=!m.skip}
+ else if(ds.act){
+  const a=ds.act;
+  if(a==='close')S.dlg=null;
+  else if(a==='addMs')S.dlg={k:'addMs'};
+  else if(a==='pause'){const t=T(S.sel);t.paused=!t.paused;if(!t.paused&&S.queue.length){const q=S.queue.filter(x=>x[0]===t.id);S.queue=S.queue.filter(x=>x[0]!==t.id);q.forEach(x=>wake(x[0],x[1]+' (entregada al reanudar)'))}toast(t.paused?'Planner en pausa: las wakes se encolan':'Planner reanudado')}
+  else if(a==='attach')S.dlg={k:'info',title:'Crear el planner',text:'Corre /target en Claude Code, Codex o cualquier harness con el MCP de Target y elige este Target: la entrevista completa lo que falta (criterio de hecho, planner, tags) y arranca el planner.'};
+  else if(a==='edit')S.dlg={k:'info',title:'Edit goal',text:'Un formulario con Goal, Done when, Instructions y Release tags. Si el planner está activo, guardar le añade una nota "operator" que lo despierta con el cambio.'};
+  else if(a==='newTarget')S.dlg={k:'info',title:'New Target',text:'Desde la UI se crea un Target en borrador (nombre, goal, done when, instructions). Para que avance solo, el planner se crea con /target.'};
+  else if(a==='editLink'){S.editLink=true;S.linkT=undefined;S.linkM=undefined}
+  else if(a==='cancelLink')S.editLink=false;
+  else if(a==='saveLink'){const w=W(S.wf);const lt=document.getElementById('lt').value;placeWf(w,lt?document.getElementById('lm').value:null,+document.getElementById('lo').value||1);S.editLink=false;toast(lt?'Workflow vinculado a '+T(lt).name:'Workflow desvinculado')}
+  else if(a==='secEdit'){S.wv='edit';S.slinkT=undefined;S.slinkM=undefined}
+  else if(a==='secCancel'){S.wv=W(S.swf)?.ms?'linked':'none'}
+  else if(a==='secSave'){const w=W(S.swf);const lt=document.getElementById('slt').value;placeWf(w,lt?document.getElementById('slm').value:null,+document.getElementById('slo').value||1);S.wv=w.ms?'linked':'none';toast(lt?'Vinculado a '+T(lt).name:'Workflow desvinculado')}
+ }
+ render();
+ if(sec&&(ds.goto||ds.open))document.getElementById('mock').scrollIntoView();
+}
+document.getElementById('app').addEventListener('click',onClick);
+document.getElementById('wsec').addEventListener('click',onClick);
+function onChange(e){
+ const id=e.target.id;
+ if(id==='tf')S.tf=e.target.value;
+ else if(id==='lt'){S.linkT=e.target.value;S.linkM=undefined}
+ else if(id==='lm')S.linkM=e.target.value;
+ else if(id==='slt'){S.slinkT=e.target.value;S.slinkM=undefined}
+ else if(id==='slm')S.slinkM=e.target.value;
+ else return;
+ render();
+}
+document.getElementById('app').addEventListener('change',onChange);
+document.getElementById('wsec').addEventListener('change',onChange);
+document.getElementById('app').addEventListener('input',e=>{
+ if(e.target.id==='tq'){S.q=e.target.value;render()}
+ else if(e.target.id==='lq'){S.dlg.q=e.target.value;render()}
+ else if(e.target.id==='mt'||e.target.id==='md'){S.dlg[e.target.id==='mt'?'title':'desc']=e.target.value}
+});
+document.getElementById('app').addEventListener('submit',e=>{
+ e.preventDefault();
+ if(e.target.id==='fms'){const title=document.getElementById('mt').value.trim();if(!title)return;const pos=+document.getElementById('mp').value;const own=msOf(S.sel);const m={id:'mx'+Date.now(),t:S.sel,title,desc:document.getElementById('md').value.trim(),by:'operator',rel:null};if(pos>=own.length)S.ms.push(m);else S.ms.splice(S.ms.indexOf(own[pos]),0,m);addLog(S.sel,'operator',m.id,'Milestone añadido: '+title);S.dlg=null;toast('Milestone añadido. Si el planner está activo, lo verá en su próxima wake.');render()}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.dlg){S.dlg=null;render()}});
+const start=d=>{S=d&&d.targets?d:seed();S.toast='';if(!S.wv){S.wv='linked';S.swf='w6'}render()};
+H?.snapshot(()=>({...S,toast:''}));
+H?.ready?H.ready(start):start(H?.data??{});
+}
+</script>
+</body>
+</html>

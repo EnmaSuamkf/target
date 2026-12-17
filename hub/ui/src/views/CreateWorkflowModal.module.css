@@ -170,3 +170,35 @@
 		margin-top: 0;
 	}
 }
+
+/* Target + Milestone, side by side where there is room. */
+.targetRow {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+	gap: var(--space-3);
+	/* The Target field has a hint and the Milestone one does not: without this
+	   the shorter field stretches and its label and select drop out of line. */
+	align-items: start;
+	min-width: 0;
+}
+
+/* Clone: "Add to the same milestone", unchecked by default. */
+.sameMilestone {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3);
+	border: 1px dashed var(--accent-200);
+	border-radius: var(--radius);
+	background: var(--accent-50);
+	font-size: var(--text-xs);
+	line-height: 1.55;
+	color: var(--text);
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+
+.sameMilestone input {
+	flex: none;
+	margin-top: 2px;
+}

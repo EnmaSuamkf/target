@@ -14,8 +14,11 @@ description: >-
   workflow, so the operator approves only one PR), an optional Slack message at
   the end of the program, and a final per-workflow delivery summary. Use when the
   user asks to build a workflow/program/epic across several repos or modules,
-  "una épica con un workflow por módulo", or invokes build-workflow.
-TARGET_SKILL_VERSION: "14"
+  "una épica con un workflow por módulo", or invokes build-workflow. It also
+  builds one milestone of a Target: every workflow linked with milestoneId,
+  ClickUp optional, a release step that records the milestone's release, and an
+  autonomous mode (no questions) when the Target's planner calls it.
+TARGET_SKILL_VERSION: "15"
 managedBy: target
 ---
 
@@ -33,6 +36,7 @@ managedBy: target
    Write only after the operator's yes, with `update_memory` (`baseVersion` = the version you just read, `source: "build-workflow"`, `operatorApproved: true`, a short `reason`). One question at a time. On a 409, read the memory again and check the line once more.
 5. **Never write IDs, secrets or personal data into the memory**: no workflow, ClickUp or step IDs, no tokens or passwords, no names of people. Write names of things and rules.
 6. **The creation summary lists the memory changes of this session** (section and line, or "none"); so does the final delivery (§10).
+7. **Autonomous mode (§11.3) asks nothing and escalates nothing.** When the caller is a Target's planner, no question goes to the operator: the answers come from `get_target` and the memory. Rules 3 and 4 then work without the operator: the memory's mapping is taken as is, and memory lines are only proposed in a Target note (never written). `acceptBypassRisk` is never sent, and `run-command` stays forbidden (rule 2: there is nobody to approve it).
 
 You plan a **program**: one change that spans several modules (repos). You create:
 
@@ -42,6 +46,8 @@ You plan a **program**: one change that spans several modules (repos). You creat
 Other agents run the workflows later. They only see the workflow's conversation context and the step text. Nothing from this chat carries over, so everything they need goes into those two places.
 
 The skill is generic. It has no built-in modules, branches, or ports: you always ask the operator for them.
+
+**A Target's milestone.** When the program is one milestone of a Target (the arguments name a Target and a milestone, or the operator links it), §11 applies on top of everything here: every workflow is created with `milestoneId`, ClickUp becomes optional, and the milestone's last workflow records the release. When the caller is the Target's planner and the arguments say `autonomous`, §11.3 replaces the questions of §2.
 
 ## 0. Rules that apply to everything
 
@@ -69,7 +75,8 @@ The skill is generic. It has no built-in modules, branches, or ports: you always
    - Only offer runners with `installed: true`, sandboxes with `available: true`, and models from that runner's `models[]` (or CLI default).
    - Context and steps must be self-contained. Forbidden: "as discussed", "see above", "the user said".
 2. Run these in parallel: `read_memory` (hard rule 1), `list_runners`, `list_templates`, `list_pipelines`, `list_workflows` (to avoid duplicate names). Check every template and pipeline the memory names against the lists.
-3. Confirm that the ClickUp MCP responds (`clickup_get_workspace_hierarchy`).
+3. Confirm that the ClickUp MCP responds (`clickup_get_workspace_hierarchy`). A Target program without ClickUp (§11.2) skips this check.
+4. A Target program (§11): `list_targets`, then `get_target` for its Target. The milestone must exist (`add_milestone` first when the planner adds one).
 
 ## 2. Interview (one question at a time)
 
@@ -177,6 +184,13 @@ The **merge-gate step** is the step that holds the merge: the PR update with the
 | 11b | Release the earlier PRs (§5.1) | task | 2 | 1 | Right after the merge-gate step (the PR step, or the PR update with the PR review), before the Merge step |
 | 13 | Slack message (§5.2) | task | 2 | 1 | Right after the Merge step (the very last step) |
 
+**Steps of a Target milestone's last workflow** (always, when the program is a Target's milestone, §11; the last workflow in execution order):
+
+| # | Step | kind | Retries | Max recoveries | Where |
+|---|---|---|---|---|---|
+| 12a | Tag (one per repo the milestone touched) | command (the tag pipeline the memory names) | 1 | 1 | Right after the Merge step, only when the memory's "Roles → templates and pipelines" names a tag pipeline (§5.5) |
+| 12b | Record the Target release (§5.5) | task | 2 | 1 | After the merges (the Merge step, and 12a when there is one), before the Slack step |
+
 Add them with `add_step` like the rest, at creation time, so `start_workflow` gets every step ID. A step added to a workflow that is already running is **not selected**: append it, place it with `move_step`, and call `set_step_selection` with **all** the step IDs of that workflow, then check with `get_workflow` that every step shows `selected: true`. A running workflow's conversation context can't be changed any more ("context already injected"): put everything the new step needs in its own text.
 
 ### 5.1 Release step (last workflow, step 11b)
@@ -207,6 +221,22 @@ Write it with the channel ID, the thread `ts` of each reply (or "new message in 
 Acceptance criteria: every Merge step of the program is done; each chosen place (channel or thread) has exactly one message with the exact approved text (with its mentions), posted as chosen (thread reply, not broadcast, or channel message); a note records each message's `ts`. A missing, duplicated or reworded message, or one in another place, is a rejection.
 
 If the operator chose **after the deploy**: the last Merge step gets `manualReview: true`, and its onSuccessTask, after the ClickUp update, adds the note "Merged. Approve this review once the deploy finished; the next step then sends the Slack message."
+
+### 5.5 Target release step (a Target milestone's last workflow, steps 12a–12b)
+
+One release per milestone, after the merges. Version `v0.<N>.0`, where N is the milestone's position. The tag comes from the Target's `releaseTagPattern`: `{version}` in it becomes `v0.<N>.0`; a pattern written like the hub's example `app-v0.N.0` has its `v0.N.0` become `v0.<N>.0`; a pattern with neither gets `-v0.<N>.0` appended; an empty pattern gives `v0.<N>.0`.
+
+**Git tags are created only through a tag pipeline** named in the memory's "Roles → templates and pipelines". Never in an agent step, never with `run-command`, never with an inline command. When the memory names one, add step 12a: one command step per repo the milestone touched (every module of the program), with the tag pipeline, its declared inputs (`get_pipeline`) filled with that repo's path, its base branch and the tag. When it names none, there is no step 12a, and step 12b records the release with the tag name and adds the note "tag pending: no tag pipeline in the memory".
+
+Write step 12b with the real IDs (the Target's ID, the milestone's ID, each workflow of the program and its Merge step) and its text says:
+
+1. Use only the Target MCP tools `get_target`, `get_workflow`, `record_target_release`, `add_target_note` and `add_step_note`; no code, no files, no git or gh commands.
+2. `get_workflow` on every workflow of the milestone: each one's Merge step must be done (and each step 12a, when there is one). If one isn't, record nothing: add the step note "release not recorded: <module> not merged yet" and end the turn.
+3. `get_target`: read the milestone's current position N and the `releaseTagPattern`; work out the version `v0.<N>.0` and the tag as written above. If the milestone already has a release with that version (an earlier attempt), record nothing more.
+4. `record_target_release` with `targetId`, `milestoneId`, `version`, `tag`, short `notes` (what the milestone delivered, one line per module) and `links` (`[{label, url}]`: each PR, and each tag when the tag pipeline reported its URL).
+5. Without a tag pipeline in the memory: `add_target_note` with `kind: "release"` and the message "tag pending: no tag pipeline in the memory", and the same text as a step note.
+
+Acceptance criteria: every Merge step of the milestone's workflows is done; the milestone has exactly one release with version `v0.<N>.0` and the tag from the pattern, with a link to each PR; the tag was created by the tag pipeline step (12a), or, without a tag pipeline in the memory, the Target has the note "tag pending: no tag pipeline in the memory"; no git command, file edit or `run-command` was used.
 
 ### 5.3 Standalone steps (optional)
 
@@ -284,6 +314,7 @@ It must let a stranger agent run the whole workflow. Include:
 - **QA case list** (modules with QA): numbered cases C1…Cn, each with title, viewport(s) or endpoint, the data it needs (and how to create it as disposable `QA-` data if it doesn't exist), and the expected result. Cover every acceptance criterion of every dev step with at least one case. This list is mandatory for QA: every case must end up passed.
 - **IDs**: this workflow's ID and name, ClickUp task ID, epic ID, all sibling workflow IDs in execution order, next workflow ID (or "last"), first/last flags
 - Exact ClickUp status names for "in progress" and "completed"
+- **Target and milestone** (a Target program, §11): the Target's name and ID, the milestone's position, title and ID, the Target's goal and done criteria, and which workflow records the release (§5.5). Without ClickUp (§11.2), say so instead of the ClickUp IDs and statuses.
 - Rules from §0 (no hand-run commands, data safety, languages, ClickUp MCP only for ClickUp)
 - Merge policy: PRs stay open, each on its own branch, until every workflow has passed QA. Then either the operator approves the merges in execution order, or (release step, §5.1) the operator approves only the last workflow's PR and its release step merges the earlier ones in order. Say which one applies, whether the PR review (§5.4) runs before the merge gate, and whether a Slack message is sent at the end (where, and after the last merge or after the deploy).
 - **Creation summary** block, the same fields as the final delivery (§10) in English. The QA agent copies it into the report.
@@ -381,6 +412,7 @@ It goes on the merge-gate step: the PR update with the PR review (§5.4), otherw
 - Optional steps of the last workflow, when chosen: the release step sits between the PR and the Merge and names every earlier workflow's ID, PR step ID and Merge step ID in execution order; the Slack step is the very last step and carries the channel ID, thread `ts` values, mentions and the exact approved text; with "after the deploy", the last Merge step has `manualReview: true`.
 - No step uses `run-command` unless the operator approved it for that step and the step says why (hard rule 2).
 - Every memory change of this session was approved by the operator, written with `update_memory`, and is listed in the creation summary (hard rules 4–6).
+- A Target program (§11): `get_target` lists every workflow of the program in that milestone, in execution order; the last workflow has step 12b after its merges (and 12a per repo when the memory names a tag pipeline); in autonomous mode no `acceptBypassRisk` was sent, no permission mode needs it, no question went to the operator, and the merge gate follows §11.3.
 - Don't start any workflow unless the operator asks. Starting the first one sets off the chain.
 
 ## 10. Final delivery (Spanish)
@@ -396,3 +428,47 @@ For each workflow, in execution order:
 - ID de la task de ClickUp (como enlace)
 
 Then: the memory changes of this session (section and exact line, or "ninguno"; hard rule 6), the epic ID, the execution order (sequential or parallel) **with its reason**, how the merge gate works (which PR or PRs the operator approves, and whether the last workflow's release step merges the earlier ones), the Slack message if any (channel, thread, mentions, when it is sent), and any pipelines waiting for approval in the hub UI.
+
+A Target program also names the Target and the milestone (M<n> · title), and how the release is recorded (version, tag pattern, tag pipeline or "tag pending"). In autonomous mode there is no operator to read this: the delivery is the planner step's own result, in English, and §11.3 says what goes into the Target note.
+
+## 11. Targets (a program that is one milestone of a Target)
+
+A **Target** is a goal with ordered milestones; a milestone groups one or more workflows and is done when all of them are completed. Its **planner** workflow plans the milestones and calls this skill to build each one; the hub wakes the planner when a milestone becomes done or failed (the `target` skill and docs/targets.md say how). Everything in §0–§10 still applies, with what follows on top.
+
+### 11.1 Linked from the start
+
+- **Optional `targetId` + `milestoneId`**: from the arguments (a Target named, with the milestone by position or title), or from the operator. Resolve names with `list_targets` and `get_target`; never guess an ID.
+- **Every workflow is created with `milestoneId`** (`create_workflow`), in execution order, so it is in the milestone from the start and the milestone's status follows it. Never create first and link later; `set_workflow_milestone` (with `order`) is only for fixing the order afterwards.
+- A Target's planner workflow is never in a milestone (the hub answers 409 `workflow_is_planner`). Old workflows are linked by hand, not by this skill.
+- The milestone's last workflow records the release (§5.5). The program's own release step (§5.1) and Slack step (§5.2) work as before.
+
+### 11.2 ClickUp is optional for planner-made programs
+
+A program made by a Target's planner (autonomous mode) uses ClickUp **only** when the memory or the Target's instructions say so and name the list and the exact status names for "in progress" and "completed". Otherwise it has no ClickUp at all: skip §3, question 7, precondition 3, the ClickUp parts of step 1's and step 12's onSuccessTasks (step 1 then has no onSuccessTask; step 12 has none either, unless the Slack choice needs one), the ClickUp sync of the chain task (§8), and the ClickUp IDs of the context and the delivery. The Target's log is the program's record instead. An operator-driven Target program may also go without ClickUp when the operator says so.
+
+### 11.3 Autonomous mode (the caller is a Target's planner)
+
+**When**: the arguments name a Target and say `autonomous` (for example `build-workflow target "<name>" milestone 3 autonomous`). Only a Target's planner calls it that way.
+
+- **No questions to the operator.** No `AskUserQuestion`, no chat question, no waiting for a yes. Every answer of §2 comes from, in this order: the memory (`read_memory`: Agent settings, Roles → templates and pipelines, When a pipeline or template is missing, Lessons, per-project notes), the Target (`get_target`: goal, done criteria, instructions, workdirs, `releaseTagPattern`; the milestone's title and description), and the modules' own `AGENTS.md` / `CLAUDE.md`. Where none of them decides, take the option this skill marks as recommended:
+
+  | §2 question | Autonomous answer |
+  |---|---|
+  | 1 Program goal | The Target's goal, narrowed to this milestone's title and description. |
+  | 2 Modules, ports, QA type, QA rules | The Target's workdirs and the milestone description; ports, QA environment and safe-run flags from the modules' `AGENTS.md` / `CLAUDE.md` and the memory's project notes. |
+  | 3 / 3b Plan and contract | From the milestone description. Build the contract table yourself; close every gap by adding it to the provider's plan. |
+  | 4 / 4b Order, who merges | Sequential, providers first; the last workflow merges all (§5.1). |
+  | 5 Feature branch | The memory's or the project's rule; otherwise `feat/<target-slug>-m<N>`. |
+  | 6 Agent, model, sandbox, subagent, permissions, Failure recovery | The memory's "Agent settings" and the Target's instructions; live options only (`list_runners`). Failure recovery on the dev, serve, QA and QA gate steps. |
+  | 6b / 6c Standalone steps, PR review | What the memory or the instructions say; otherwise no standalone step and the PR review on (its recommended answer). Never a standalone step that asks for more than its workflow has. |
+  | 7 ClickUp | §11.2. |
+  | 8 Templates and pipelines | The memory's "Roles → templates and pipelines", checked with `list_templates` / `list_pipelines`. |
+  | 9 Slack | No, unless the Target's instructions give the channel and the exact text. |
+
+- **Never `acceptBypassRisk`.** The permission mode is the most permissive one that does not need it (`auto` or `acceptEdits`), unless the memory says otherwise; when the memory asks for `bypassPermissions`, which would need it, use the most permissive mode that does not and say so in the Target note.
+- **`run-command` stays forbidden**, and so does any inline command. A role the memory fills with nothing is handled as the memory's "When a pipeline or template is missing" section says, without the operator: a pipeline drafted with `create_pipeline` stays untrusted until the operator approves it, so it cannot run yet.
+- **The merge gate** follows the Target's instructions and the memory: when they ask for the operator's approval ("merge only after my approval"), the last workflow's merge-gate step keeps `manualReview: true` and the operator approves it; otherwise the program merges without approval: the earlier workflows' merge gates keep `manualReview: true` and are released by step 11b (§5.1), and the last workflow's merge-gate step has `manualReview: false`.
+- **When something only the operator can answer is missing** (a port, a module path, a pipeline for a role, an approval): create nothing more, add a Target note with `add_target_note` (`kind: "decision"`) that names exactly what is missing and what answer would unblock it (the operator replies with `/target note`, which wakes the planner), and end.
+- **The memory is never written** in autonomous mode (`update_memory` needs the operator's yes). A lesson worth keeping goes into the Target note as a proposed line.
+- **Starting**: this skill still starts nothing (§9). The planner starts the first workflow when this skill is done; the chain task starts the rest.
+- **Delivery**: no Spanish summary. The step's result (English) lists, in execution order, each workflow's name and ID, its step count, the merge gate, the release step and any "tag pending"; then add a Target note (`kind: "decision"`) of one or two sentences on the shape of the milestone.

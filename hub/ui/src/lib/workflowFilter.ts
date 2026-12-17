@@ -30,6 +30,26 @@ export type OriginFilter = "all" | WorkflowOrigin;
  */
 export type ArchiveFilter = "active" | "archived";
 
+/**
+ * Which Target a surface shows: `all`, `none` (workflows in no Target and
+ * planning none), or a Target's id. A Target's planner counts as one of its
+ * workflows here: it is listed under that Target, never under `none`.
+ */
+export type TargetFilter = string;
+export const TARGET_FILTER_ALL: TargetFilter = "all";
+export const TARGET_FILTER_NONE: TargetFilter = "none";
+
+/** The Target a workflow is in (through its milestone) or plans; null when neither. */
+export function targetIdOf(workflow: Pick<Workflow, "target" | "plannerOf">): string | null {
+	return workflow.target?.id ?? workflow.plannerOf?.id ?? null;
+}
+
+export function matchesTarget(workflow: Pick<Workflow, "target" | "plannerOf">, target: TargetFilter): boolean {
+	if (target === TARGET_FILTER_ALL) return true;
+	const id = targetIdOf(workflow);
+	return target === TARGET_FILTER_NONE ? id === null : id === target;
+}
+
 export function isArchived(workflow: Pick<Workflow, "archivedAt">): boolean {
 	return Boolean(workflow.archivedAt);
 }
@@ -58,11 +78,13 @@ export function filterAndSort(
 	originFilter: OriginFilter,
 	archive: ArchiveFilter = "active",
 	scheduleFilter: ScheduleFilter = "all",
+	targetFilter: TargetFilter = TARGET_FILTER_ALL,
 ): Workflow[] {
 	const q = query.trim().toLowerCase();
 	return filterBySchedule(scopeByArchive(workflows, archive), scheduleFilter)
 		.filter((w) => (filter === "all" ? true : w.status === filter))
 		.filter((w) => (originFilter === "all" ? true : w.origin === originFilter))
+		.filter((w) => matchesTarget(w, targetFilter))
 		.filter((w) => (q === "" ? true : w.name.toLowerCase().includes(q) || w.agentName.toLowerCase().includes(q)))
 		.sort((a, b) => {
 			const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];

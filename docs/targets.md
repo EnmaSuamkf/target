@@ -1,0 +1,461 @@
+# Targets
+
+A **Target** is a goal with ordered milestones 1..N. Each milestone groups one
+or more workflows and is done when all of them are completed. A Target can name
+a **planner workflow** that plans and launches the next milestone; the hub will
+wake it every time a milestone ends (phase 2, see [Phases](#phases)).
+
+This page is the reference for Targets. The design and the decisions behind it
+are in `docs/targets-plan.es.html`. The `/target` skill, which interviews the
+operator and creates a Target with its milestones and its planner workflow, is
+[`skills/target/SKILL.md`](../skills/target/SKILL.md); `target sync-skills`
+installs it in every agent harness with the other Target skills.
+
+## Concepts
+
+| Term | What it is |
+| --- | --- |
+| Target | A goal: name, goal text, done criteria, free-text instructions, workdirs and a release tag pattern. Status `draft`, `active`, `achieved` or `abandoned`. |
+| Milestone | One step of the plan, at a position 1..N without gaps. Created by the operator or by the planner (`createdBy`). Its status is **derived** from its workflows; only `skipped` is set by hand. |
+| Linked workflow | A workflow that belongs to a milestone, at an order 1..k inside it. A workflow belongs to at most one milestone; its Target is the milestone's. |
+| Planner | The workflow named in `planner_workflow_id`. It plans one Target and is never in a milestone. |
+| Paused | Not a status: the separate `planner_paused` flag. A Target that is `active` with its planner paused **shows** as `paused` (`displayStatus`). |
+| Release | A milestone's release: version, tag, notes and links (`[{label, url}]`). |
+| Log | The Target's timeline: entries of kind `wake`, `decision`, `release`, `fail` or `operator`. Recording a release adds a `release` entry. |
+
+## Storage
+
+`hub/targets-store.ts` owns five tables, created on first use by
+`ensureTargetsSchema()` (the pattern of `tcp-store.ts` and `rci-store.ts`):
+
+| Table | Columns |
+| --- | --- |
+| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)) |
+| `milestones` | `id`, `target_id`, `position`, `title`, `description`, `created_by` (`operator`/`planner`), `skipped` (0/1), `created_at`, `updated_at` |
+| `target_releases` | `id`, `target_id`, `milestone_id`, `version`, `tag`, `notes`, `links` (JSON `[{label, url}]`), `created_at` |
+| `target_log` | `id`, `target_id`, `milestone_id` (nullable), `kind`, `message`, `created_at`, `reported_at` (nullable, see [Reporting](#reporting)) |
+| `target_wakes` | `id`, `target_id`, `milestone_id` (nullable), `reason` (`milestone_done`/`milestone_failed`/`operator_note`), `message`, `status` (`pending`/`delivered`), `created_at`, `delivered_at` (nullable), `planner_step_id` (nullable). The planner's durable wake queue, see [Planner](#planner). |
+
+The link lives on the workflow: `workflows.milestone_id` and
+`workflows.milestone_order` (both nullable, indexed on `milestone_id`), added by
+`open()` in `hub/db.ts` with `addWorkflowColumn` and carried on the `Workflow`
+type. Ids are `crypto.randomUUID()`.
+
+Edge rules:
+
+- **Deleting a workflow** takes its link with it (the link is a column of its
+  row), renumbers the milestone's remaining workflows 1..k, and clears the
+  Target's `planner_workflow_id` if it was the planner. No row points at the
+  deleted id afterwards.
+- **Cloning never copies the link.** A clone (and so every scheduled run, which
+  is a clone) joins a milestone only when `milestoneId` is passed.
+- **Deleting a Target** deletes its milestones, releases and log, unlinks its
+  workflows (they keep existing, in no Target) and archives its planner
+  workflow (the archive flag, whatever its status), unless the planner has live
+  work: a run in progress, a manual-review gate, a Failure recovery or an armed
+  schedule. That one is only unlinked, and `archivedPlannerId` is null.
+- A milestone with linked workflows cannot be deleted: `409 milestone_not_empty`.
+- A Target's planner cannot be linked to a milestone: `409 workflow_is_planner`.
+  A workflow plans at most one Target (`409 workflow_is_planner`), and a workflow
+  that is in a milestone cannot become a planner (`409 workflow_in_milestone`).
+  Neither can an archived workflow or the armed instance of a schedule (`400
+  invalid_target`, field `workflowId`): either would refuse every wake.
+- **Auto-archive skips the planner** of a `draft` or `active`, unarchived
+  Target: it sits `completed` between wakes, often for longer than
+  `archive_after_days`. The operator can still archive it by hand.
+- A release's `links` take only `http://` and `https://` URLs (`400
+  invalid_target`): the Targets tab renders them as links.
+- Positions stay 1..N: adding at a position moves the later ones down, deleting
+  closes the gap, and a reorder must list exactly the Target's milestones.
+
+## Derived milestone status
+
+Never stored. `deriveMilestoneStatus(skipped, workflowStatuses)` applies the
+first rule that matches:
+
+1. `skipped`: the skip flag is set;
+2. `planned`: no linked workflows;
+3. `failed`: some workflow is `failed` and none is `running` or `recovering`;
+4. `done`: all are `completed`;
+5. `waiting`: some is `waiting` (a manual-review gate);
+6. `ready`: all are `draft`;
+7. `running`: anything else (some running, recovering or paused; or a mix of
+   completed and not started).
+
+Archived workflows still count: they are still in the milestone. In the list,
+`milestonesDone` counts `done` milestones and `currentMilestone` is the first
+milestone, by position, that is neither `done` nor `skipped`.
+
+## HTTP API
+
+In `hub/server.ts`, after the operator gate. GET routes are never
+permission-gated; every write needs `client.targets.manage` (see
+[Permission](#permission)). Writes answer with the Target's whole detail.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| `GET` | `/api/targets` (`?q=`, `?archived=exclude\|include\|only`) | | `{ targets: [{ id, name, status, displayStatus, plannerPaused, plannerWorkflowId, milestoneCount, milestonesDone, milestoneStatuses, currentMilestone, updatedAt, archivedAt }] }` |
+| `POST` | `/api/targets` | `{ name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?, status? }` | 201 `{ target }` |
+| `GET` | `/api/targets/:id` | | `{ target }` (detail, below) |
+| `PATCH` | `/api/targets/:id` | same fields as POST, all optional, plus `archived?` | `{ target }` |
+| `DELETE` | `/api/targets/:id` | | `{ ok, unlinkedWorkflowIds, archivedPlannerId }` |
+| `POST` | `/api/targets/:id/milestones` | `{ title, description?, position?, createdBy? }` | 201 `{ milestone, target }` |
+| `PATCH` | `/api/targets/:id/milestones/:mid` | `{ title?, description?, skipped? }` | `{ milestone, target }` |
+| `DELETE` | `/api/targets/:id/milestones/:mid` | | `{ ok, target }`; 409 `milestone_not_empty` with `workflowIds` |
+| `PUT` | `/api/targets/:id/milestones/order` | `{ milestoneIds }` (exactly the Target's milestones) | `{ target }` |
+| `POST` | `/api/targets/:id/releases` | `{ milestoneId, version, tag?, notes?, links? }` | 201 `{ release, target }` |
+| `POST` | `/api/targets/:id/log` | `{ kind, message, milestoneId? }` | 201 `{ entry, target }`; kind `operator` wakes the planner ([Planner](#planner)) |
+| `PUT` | `/api/targets/:id/planner` | `{ workflowId }` (null clears it) | `{ target }` |
+| `POST` | `/api/targets/:id/planner/pause` | | `{ target }`; wakes queue until resume |
+| `POST` | `/api/targets/:id/planner/resume` | | `{ target }`, after the queued wakes are delivered in order |
+| `PATCH` | `/api/workflows/:id/milestone` | `{ milestoneId, order? }` (null takes it out) | `{ workflow }` |
+
+The detail (`GET /api/targets/:id`) is `{ id, name, status, displayStatus,
+plannerPaused, goal, doneCriteria, instructions, workdirs, releaseTagPattern,
+planner: { workflowId, name, status } | null, milestones: [{ id, position,
+title, description, createdBy, skipped, status, workflows: [{ id, name, status,
+order, progress }], release: { id, version, tag, createdAt } | null }],
+releases, log, queuedWakes: [{ id, milestoneId, reason, summary, createdAt }], createdAt, updatedAt, archivedAt }`. Releases and log are newest
+first; the log returns at most 200 entries.
+
+`POST /api/workflows` and `POST /api/workflows/:id/clone` take an optional
+`milestoneId` (an unknown one is a 404 before anything is created). Every
+workflow the API returns carries `target: { id, name } | null`, `milestone: {
+id, position, title, status } | null`, `milestoneOrder` and `plannerOf: { id,
+name } | null`.
+
+Errors are `{ error: "<code>", ... }`:
+
+| Status | Code |
+| --- | --- |
+| 400 | `invalid_target`, with `errors: [{ field, message }]` |
+| 401 | `login_required` (no session and no admin token) |
+| 403 | `forbidden`, with `permission` (a linked hub whose owner lacks it) |
+| 404 | `unknown_target`, `unknown_milestone`, `unknown_workflow` |
+| 409 | `milestone_not_empty` (with `workflowIds`), `workflow_is_planner`, `workflow_in_milestone` |
+
+## MCP tools
+
+In `mcp/target-mcp.mjs`, each mapped to its route:
+
+| Tool | Route |
+| --- | --- |
+| `list_targets {q?}` | `GET /api/targets` |
+| `get_target {targetId}` | `GET /api/targets/:id` |
+| `create_target {name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?}` | `POST /api/targets` |
+| `update_target {targetId, …same fields}` | `PATCH /api/targets/:id` |
+| `set_target_status {targetId, status}` | `PATCH /api/targets/:id` |
+| `add_milestone {targetId, title, description?, position?, createdBy?}` | `POST …/milestones` |
+| `update_milestone {targetId, milestoneId, title?, description?, skipped?}` | `PATCH …/milestones/:mid` |
+| `move_milestone {targetId, milestoneId, direction: up\|down}` | reads the Target, then `PUT …/milestones/order` |
+| `set_workflow_milestone {workflowId, milestoneId\|null, order?}` | `PATCH /api/workflows/:id/milestone` |
+| `record_target_release {targetId, milestoneId, version, tag?, notes?, links?}` | `POST …/releases` |
+| `add_target_note {targetId, message, kind? (default decision), milestoneId?}` | `POST …/log` |
+| `set_target_planner {targetId, workflowId\|null}` | `PUT …/planner` |
+| `pause_target_planner {targetId}` / `resume_target_planner {targetId}` | `POST …/planner/pause` / `…/resume` |
+
+`create_workflow` and `clone_workflow` accept `milestoneId`. There is no
+`delete_target`: like a pipeline, deleting a Target is the operator's, in the
+hub UI.
+
+## Permission
+
+One id for every write, `client.targets.manage`, defined in the target-server
+catalogue like `client.memory.edit`. On an unlinked hub every permission is
+granted. Reads take any authenticated caller and are never blocked. Linking a
+workflow (`PATCH /api/workflows/:id/milestone`) is both a Targets and a workflow
+edit, so it accepts `client.targets.manage` **or** `client.workflows.manage`.
+Creating or cloning a workflow with `milestoneId` needs only the create
+permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#targets).
+
+## UI
+
+- **Targets tab**, right after Workflows (desktop tabs and the phone's bottom
+  bar). The list has search, New, a "Show archived" switch and, per Target, its
+  display status, "n of m milestones · M<k> title" and a segment bar coloured by
+  each milestone's status (skipped ones are left out). An empty hub shows what a
+  Target is and a New target button.
+- **Target detail**: Pause or Resume planner (or the hint "Create the planner
+  with /target" when there is none), Add milestone, Edit goal, Archive and
+  Delete; the facts Planner, Agent, Progress and Release tags; Goal, Done when
+  and Instructions; the milestones with their number, derived status, release,
+  "n/m workflows · created by …" and, expanded, their workflows (status and
+  steps), Link workflow (only workflows in no Target are offered), Move up, Move
+  down and Skip; Releases; the Planner log, newest first. Clicking a workflow
+  opens it in the Workflows view. While wakes wait for the planner, a "Queued
+  wakes (n)" block lists them (oldest first) and the Planner fact says
+  "paused · n queued"; Resume delivers them and the block goes away.
+- **Workflow header**: a Target block under the facts. Linked: Target ›
+  M<n> · title (both open the Targets tab there), the milestone status,
+  "Milestone n of m · workflow i of k" and a chip per workflow of the milestone.
+  Change opens Target, Milestone and Position selects. Not linked: "Add to a
+  target". A planner: "Planner of <target>".
+- **Workflow card**: under the directory, the Target name and "M<n> · title"
+  with "i/k" on the right; a planner's card has a violet "Planner of this
+  target" line.
+- **Filters**: a Target section (All, each Target, Not in a target) with
+  faceted counts. A planner is counted under its Target.
+- **New workflow**: optional Target and Milestone. **Clone**: "Add to the same
+  milestone", unchecked by default.
+
+Every write control is disabled, not hidden, when the role lacks the
+permission, with the permission as its tooltip.
+
+## Planner
+
+A Target's **planner** is a normal workflow (any agent and model) whose
+conversation context is the Target's charter. It is never in a milestone. It
+plans: it creates the workflows of the next milestone (with the
+`build-workflow` skill in autonomous mode, every workflow created with
+`milestoneId`), starts them, adds, reorders or skips later milestones, records
+releases and leaves a `decision` note on every step. It never writes code,
+never uses `run-command` and never sends `acceptBypassRisk`; its brakes are the
+operator's memory, the Target's instructions and the Pause button. Between its
+steps it sits `completed` with no process alive: the hub **wakes** it.
+
+### What wakes it
+
+`hub/target-wake.ts` registers one listener on the engine's status writes
+(`setWorkflowStatusListener` in `hub/workflow.ts`), so it sees every real
+workflow status change: the engine's, the run controls' and the operator's
+status override (a re-write of the same status is not a change). When the
+workflow is in a milestone, it derives the milestone's status before and after
+the change:
+
+- into `done` (from any other status) → a wake with reason `milestone_done`;
+- into `failed` → a wake with reason `milestone_failed`, plus a `fail` log entry
+  naming the failed workflow(s);
+- `POST /api/targets/:id/log` with kind `operator` (the `add_target_note` tool
+  with `kind: "operator"`) → a wake with reason `operator_note`.
+
+A milestone's status also moves without any workflow changing its own: a
+workflow is linked, moved, unlinked or deleted, or `skipped` is set or cleared.
+`hub/targets-store.ts` reports those changes too (`setMilestoneStatusListener`),
+and the same two rules apply: unlinking the last running workflow of a milestone
+whose others are completed makes it `done` and wakes the planner.
+
+An operator note sent through the Target MCP (`X-Target-Client: mcp`) while the
+planner is answering another operator note wakes nobody: it may be the planner's
+own, and waking on it could go on forever. It stays in the log, followed by a
+`wake` entry that says so. Notes from the Targets tab or the API always wake.
+
+Only an `active`, unarchived Target with a planner wakes it. Draft, achieved and
+abandoned Targets never do (a `fail` entry is still logged), and a Target
+without a planner has nobody to wake. Each transition is seen once, so it
+queues one wake: a milestone that goes done → running → done wakes twice; the
+same transition never twice.
+
+### The queue and pause
+
+Every wake is a `target_wakes` row, written synchronously with the status
+change (inside its transaction when it has one), `pending` until a planner
+step carries it. Delivery happens right
+after, one Target at a time and in queue order; the step and the `delivered`
+mark (`delivered_at`, `planner_step_id`) are written together, so a crash never
+duplicates a wake. At boot the hub delivers what the previous process left
+pending (once it is listening).
+
+While `planner_paused` is 1 (`POST …/planner/pause`), wakes stay pending and
+the log gets a `wake` entry `wake queued (planner paused): <reason>` (for
+example `milestone_done (M3 "Live status")` or `operator_note`); the detail
+lists them in `queuedWakes`. `POST …/planner/resume` delivers them in order
+before it answers. Setting a planner (`PUT …/planner`) or editing the Target
+(`PATCH`, for example back to `active`) also delivers what is pending. A wake
+that cannot be delivered (the planner is archived, say) stays first in the
+queue and the log says `wake not delivered: <reason>`, once for as long as the
+reason is the same. Unarchiving the planner, or cancelling its schedule,
+delivers what it was refusing.
+
+On delivery the log gets a `wake` entry: `M<n> done → planner (step <k>)`,
+`M<n> failed → planner (step <k>)` or `operator note → planner (step <k>)`.
+
+### The wake step
+
+The hub appends this step (one workflow per line; the headline, workflows and
+release are captured when the milestone changed):
+
+```
+Wake: milestone <N> "<title>" is <done|failed>.
+Workflows: <name> — <status>, <done>/<total> steps
+  <name> — <status>, <done>/<total> steps
+Release recorded: <version> (<tag>) | none
+Operator notes since your last step: <notes> | none
+Decide the next move (planner context, point 3) and act on it.
+```
+
+"Operator notes since your last step" lists the `operator` notes written after
+the planner's last finished step that did not wake it on their own. For an
+operator note the step is:
+
+```
+Wake: operator note on target "<name>".
+Note: <text>
+Decide the next move (planner context, point 3) and act on it.
+```
+
+Its acceptance criteria are always: "The Target changed accordingly: the next
+milestone has linked, started workflows, or a failed milestone has a recovery
+plan running, or the Target is achieved; and a decision note was added to the
+Target (add_target_note)." It is an agent step without a subagent, with
+`maxRetries: 2`, `retryIntervalSeconds: 15`, `recoverOnFailure: true` and
+`maxRecoveries: 2`.
+
+### appendAndRun
+
+`appendAndRun(workflowId, step)` in `hub/workflow.ts` (internal, no route)
+appends that step and runs it in the planner's **same session**, without
+resetting any earlier step. What it does depends on the planner's status:
+
+| Planner status | What happens |
+| --- | --- |
+| `completed` or `failed` | Only the pending steps are selected (the new one, and any left unrun), the workflow goes `running` and the engine advances. A failed step stays failed. |
+| `running`, `waiting` or `recovering` | The step is ticked into the selection and runs after the current step, the manual-review gate, or whatever the recovery relaunches. |
+| `draft` (never started) | The workflow starts with all its pending steps. |
+| `paused` (by the operator) | The step is appended and ticked; nothing runs until Resume. |
+
+`startWorkflow` still refuses a completed or failed workflow ("use restart
+instead"): a restart resets steps and drops the session, which a wake must
+never do. An archived planner refuses the wake (it stays queued).
+
+### The /target skill
+
+[`skills/target/SKILL.md`](../skills/target/SKILL.md) (skills version 15)
+creates a Target with the operator, one question at a time: goal, done
+criteria, workdirs, instructions, the planner's agent and model, the release
+tag pattern and the first milestones. Then it creates the Target, its
+milestones and the planner workflow (with the planner context), sets the
+planner, makes the Target `active` and starts the planner's first step, "Plan
+and launch milestone 1.". From then on the hub wakes the planner and the
+operator's session can close. It also has `/target status`, `note`, `link`,
+`pause` and `resume`. Each milestone's last workflow records the release
+(`record_target_release`, version `v0.<N>.0`, the tag from the pattern), with
+git tags created only through a tag pipeline named in the memory
+(`build-workflow`, §5.5).
+
+## Reporting
+
+The hub reports its Targets to target-server through the activity report
+(`/ingest`, [`docs/report-server.es.html`](report-server.es.html) §7), so the
+server's dashboard can show them. The events go through the same durable queue
+as every other event (`hub/reporter.ts` `emit`, flushed by the daemon) and are
+decided by the **effective** report config (`loadEffectiveReportConfig()` in
+`hub/remote-config.ts`): a device-linked hub reports to its linked server, an
+unlinked one to its legacy URL, and nothing is queued while reporting is off.
+The code is `hub/target-report.ts`.
+
+| Kind | `workflow_id` | `data` | When |
+| --- | --- | --- | --- |
+| `target.snapshot` | `null` | the Target as the dashboard shows it (below) | its snapshot differs from the last one queued |
+| `target.log` | `null` | `{ target_id, milestone_id (or null), kind, message, created_at }` | once per `target_log` row |
+| `target.removed` | `null` | `{ target_id }` | the Target is deleted |
+| `workflow.updated` | the workflow | the existing metadata plus `target_id` and `milestone_id` | as before, and when the workflow joins, moves to or leaves a milestone |
+
+`session_id` is `null` on the three `target.*` events.
+
+### target.snapshot
+
+```json
+{
+  "target_id": "…",
+  "name": "LFC AI Planner",
+  "status": "active",
+  "planner_paused": false,
+  "goal": "…",
+  "done_criteria": "…",
+  "planner_workflow_id": "… or null",
+  "release_tag_pattern": "lfc-ai-planner-v0.N.0",
+  "milestones": [
+    {
+      "milestone_id": "…",
+      "position": 1,
+      "title": "Live status",
+      "status": "done",
+      "created_by": "planner",
+      "skipped": false,
+      "workflow_ids": ["…", "…"],
+      "release": { "version": "v0.1.0", "tag": "lfc-ai-planner-v0.1.0", "created_at": "…" }
+    }
+  ],
+  "updated_at": "…"
+}
+```
+
+- `status` is the Target's stored status (`draft`, `active`, `achieved`,
+  `abandoned`); paused is the separate `planner_paused` flag.
+- Milestones come in position order. Each `status` is the
+  [derived status](#derived-milestone-status), `workflow_ids` lists its
+  workflows in milestone order, and `release` is its latest release or `null`.
+- `updated_at` is the Target's own `updated_at`.
+- **Never reported:** `instructions` and `workdirs`. Free-text instructions can
+  carry paths and internal rules. Neither are the milestones' descriptions, the
+  releases' notes and links, or the wake queue.
+- `goal` and `done_criteria` are cut to **600** characters. A cut text ends
+  in `…`, which counts as one of the 600.
+
+**When it is sent.** The daemon runs one report pass (`reportTargets`) on every
+report tick, right before the flush. It builds every Target's snapshot and
+queues the ones that changed. A Target changes in many places: its routes, the
+planner's MCP calls, the wakes, a linked workflow's status, a workflow that is
+deleted. One pass that compares sees all of them, so there is no emit at each
+change. Several changes between two ticks make one snapshot.
+
+**Deduplication.** A snapshot goes out only when the SHA-256 of its data differs
+from the last one queued. The digest is kept in memory (the fast path) and in
+`targets.reported_digest`, so an unchanged Target is not re-sent after a
+restart either. The digest is written in the same transaction as the queued
+event, so a snapshot that could not be queued goes out on the next pass (a
+`target.log` row's `reported_at` works the same way). Changes that move `updated_at` (a log entry, for example) do
+change the snapshot.
+
+### target.log
+
+One event per `target_log` row: the operator's notes, the planner's decisions,
+releases, wakes and failures alike. `message` is cut to **500** characters
+(ending in `…` when cut). A row is marked `reported_at` once queued and never
+sent again. The pass queues at most 500 rows per tick, oldest first. Rows
+written while reporting was off, and the rows of a hub that had Targets before
+reporting existed, go out on the first pass after reporting is on.
+
+### target.removed
+
+Queued by `DELETE /api/targets/:id` right after the delete, with
+`{ target_id }`. The workflows the delete unlinked get a `workflow.updated` with
+`target_id` and `milestone_id` both `null`. A Target deleted while reporting is
+off is not announced later; the server keeps its last snapshot.
+
+### workflow.updated
+
+`workflowReportMeta` (`hub/workflow.ts`) adds two fields to the existing ones
+(`name`, `agent_name`, `agent`, `sandbox`, `image`, `recovery_model`):
+
+| Field | Value |
+| --- | --- |
+| `target_id` | the Target of the milestone the workflow is in, or `null` |
+| `milestone_id` | that milestone, or `null` |
+
+A Target's planner is in no milestone, so it reports both `null`; the snapshot
+names it in `planner_workflow_id`. The event is queued, if the metadata changed,
+when `PUT /api/workflows/:id/milestone` links, moves or unlinks the workflow,
+when a workflow is created (or cloned) into a milestone, and for the workflows a
+Target's deletion unlinks. The startup announce compares against the same
+persisted digest (`reported_meta_digest`). Adding the two fields changed every
+workflow's digest, so the **first daemon start after the upgrade re-announces
+every workflow once**, and then only the ones that change.
+
+### workflow.plan on a linked hub
+
+`reportPlan` (`hub/workflow.ts`) now decides with the effective config too. It
+used to read the legacy one, so a hub linked only by device link (no legacy
+URL) never sent `workflow.plan`, and the dashboard drew its workflows (a
+Target's among them) without steps. An unlinked hub behaves as before.
+
+## Phases
+
+1. **Targets kept by hand**: the model, the API, the MCP tools, the Targets tab
+   and the workflow link.
+2. **The planner and `/target`** ([Planner](#planner)): the hub wakes the
+   planner when a milestone ends (`appendAndRun`), with a queue while it is
+   paused; the `/target` skill and the release step of `build-workflow` record
+   releases.
+3. **target-server**: the read-only Targets view on the server and the
+   `target.*` report events (the hub side is [Reporting](#reporting)).

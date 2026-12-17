@@ -38,7 +38,7 @@ import {
 } from "./awb.ts";
 import { effectiveDockerMounts, syncWorkflowDockerMounts } from "./docker-mounts.ts";
 import { parseJudgeVerdict } from "./judge-verdict.ts";
-import { loadReportConfig, targetDir, type HubConfig } from "./config.ts";
+import { targetDir, type HubConfig, type ReportConfig } from "./config.ts";
 import { readConversationPreview, type ConversationSummary } from "./conversations.ts";
 import { emit as reportEmit } from "./reporter.ts";
 import { recordHubNote } from "./step-notes.ts";
@@ -58,8 +58,18 @@ import {
 import { storeStandaloneReport } from "./standalone-report.ts";
 import { listWorkflowResourceSelections, setWorkflowResourceSelections } from "./rci-store.ts";
 import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store.ts";
+import {
+	deleteTarget,
+	getMilestone,
+	livePlannerIds,
+	requireMilestoneForLink,
+	setWorkflowMilestone,
+	watchMilestones,
+	type Target,
+} from "./targets-store.ts";
 import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
 import {
+	atomically,
 	beginRetry,
 	clearCommandReports,
 	claimWorkflowCompletionNotice,
@@ -100,6 +110,7 @@ import {
 	releaseWaitingStep,
 	resetSteps,
 	saveSyncStepMap,
+	selectStep,
 	setContextInjected,
 	setReportedDigests,
 	setWorkflowConversationContext,
@@ -1106,6 +1117,11 @@ export function archiveWorkflow(workflowId: string, now: Date = new Date()): Wor
 				: `only a completed or failed workflow can be archived (this one is ${workflow.status})`,
 		);
 	}
+	return setArchived(workflowId, now);
+}
+
+/** Writes the archive flag and tells the listener. The caller has checked the workflow may be archived. */
+function setArchived(workflowId: string, now: Date): Workflow {
 	const changed = markWorkflowArchived(workflowId, now.toISOString());
 	const updated = getWorkflow(workflowId);
 	if (!updated) throw new WorkflowError("workflow disappeared");
@@ -1149,6 +1165,11 @@ function timestampMs(value: string | null): number {
  * the boundary is not archived). `archive_after_days` = 0 disables it. A
  * workflow whose activity timestamps can't be parsed is skipped, never
  * archived. Returns the ids it archived (empty on a repeat call).
+ *
+ * The planner of a Target that can still wake it (not archived, draft or
+ * active) is never auto-archived: it sits `completed` between wakes, often for
+ * longer than the window, and an archived planner refuses every wake. The
+ * operator can still archive it by hand.
  */
 export function autoArchive(now: Date = new Date()): string[] {
 	const { archiveAfterDays } = getArchiveSettings();
@@ -1156,8 +1177,10 @@ export function autoArchive(now: Date = new Date()): string[] {
 	const cutoffMs = now.getTime() - archiveAfterDays * DAY_MS;
 	const archivedAt = now.toISOString();
 	const archived: string[] = [];
+	const planners = livePlannerIds();
 	for (const { workflow, lastStepFinishedAt } of listArchiveCandidates()) {
 		if (!isArchivable(workflow)) continue;
+		if (planners.has(workflow.id)) continue;
 		const updatedMs = timestampMs(workflow.updatedAt);
 		if (Number.isNaN(updatedMs)) continue;
 		const finishedMs = timestampMs(lastStepFinishedAt);
@@ -1384,10 +1407,19 @@ export function createWorkflow(
 		adoptedSessionId?: string | null;
 		/** Failure recovery model (validated by the caller); omitted/null = the CLI default. */
 		recoveryModel?: string | null;
+		/**
+		 * The Targets milestone the new workflow joins (targets-store.ts), last
+		 * in it unless `milestoneOrder` says where. Checked before anything is
+		 * created: an unknown milestone throws `TargetStoreError`
+		 * (`unknown_milestone`) and leaves nothing behind.
+		 */
+		milestoneId?: string | null;
+		milestoneOrder?: number;
 	} = {},
 ): Workflow {
 	const trimmed = name.trim();
 	if (!trimmed) throw new WorkflowError("name is required");
+	if (options.milestoneId) requireMilestoneForLink(options.milestoneId);
 	const id = crypto.randomUUID();
 	const shortId = id.slice(0, 8);
 	const slug = slugify(trimmed);
@@ -1420,6 +1452,7 @@ export function createWorkflow(
 		setWorkflowRecoveryModel(workflow.id, options.recoveryModel);
 		upsertRecoveryHook(workflow.hookUrl, options.recoveryModel);
 	}
+	if (options.milestoneId) setWorkflowMilestone(workflow.id, options.milestoneId, options.milestoneOrder);
 	// Before writeStatusMd, so a workflow created with a context has that step in
 	// its progress file from the first write rather than only after the next edit.
 	reconcileContextStep(workflow.id);
@@ -1433,6 +1466,8 @@ export function createWorkflow(
 			recovery_model: options.recoveryModel ?? null,
 		},
 	});
+	// Created into a milestone: the server learns its Target right away.
+	if (options.milestoneId) reportWorkflowMeta(workflow.id);
 	return getWorkflow(workflow.id) ?? workflow;
 }
 
@@ -1472,15 +1507,53 @@ export function updateWorkflowDockerMounts(workflowId: string, mounts: string[])
 
 /**
  * The metadata a `workflow.updated` reports (and its digest is taken over):
- * name, agent, runtime, and Failure recovery's model (null = the CLI default).
+ * name, agent, runtime, Failure recovery's model (null = the CLI default), and
+ * the Targets milestone it is in with that milestone's Target (both null when
+ * it is in none; docs/targets.md, "Reporting"). A Target's planner sits in no
+ * milestone, so it reports both null: the snapshot names it.
  */
 function workflowReportMeta(workflow: Workflow): Record<string, unknown> {
+	const milestone = workflow.milestoneId ? getMilestone(workflow.milestoneId) : null;
 	return {
 		name: workflow.name,
 		agent_name: workflow.agentName,
 		...workflowRuntimeMeta(workflow.hookUrl),
 		recovery_model: workflow.recoveryModel ?? null,
+		target_id: milestone?.targetId ?? null,
+		milestone_id: milestone?.id ?? null,
 	};
+}
+
+/**
+ * Queues a `workflow.updated` with the workflow's metadata unless it is the
+ * one last queued for it (the persisted `reported_meta_digest`), and records
+ * it. Shared by the startup announce and by the changes that report on the
+ * spot: a workflow put in or taken out of a milestone. A no-op while
+ * reporting is off, so the digest stays and a later announce still sends it.
+ */
+function announceWorkflowMeta(workflow: Workflow, rc: ReportConfig): void {
+	const data = workflowReportMeta(workflow);
+	const digest = JSON.stringify(data);
+	if (getReportedDigests(workflow.id).meta === digest) return;
+	reportEmit("workflow.updated", { workflowId: workflow.id, data }, rc);
+	setReportedDigests(workflow.id, { meta: digest });
+}
+
+/**
+ * Reports a workflow's metadata now if it changed (see `announceWorkflowMeta`).
+ * Called after its Targets link changes: the milestone route, a Target's
+ * deletion (which unlinks its workflows) and a workflow created into a
+ * milestone. Never throws.
+ */
+export function reportWorkflowMeta(workflowId: string): void {
+	const rc = loadEffectiveReportConfig();
+	if (!rc.enabled) return;
+	try {
+		const workflow = getWorkflow(workflowId);
+		if (workflow) announceWorkflowMeta(workflow, rc);
+	} catch {
+		// Reporting is best-effort: the next startup announce catches it up.
+	}
 }
 
 /**
@@ -1565,12 +1638,7 @@ export function announceWorkflows(): void {
 	if (!rc.enabled) return;
 	for (const workflow of listWorkflows()) {
 		try {
-			const data = workflowReportMeta(workflow);
-			const digest = JSON.stringify(data);
-			if (getReportedDigests(workflow.id).meta !== digest) {
-				reportEmit("workflow.updated", { workflowId: workflow.id, data }, rc);
-				setReportedDigests(workflow.id, { meta: digest });
-			}
+			announceWorkflowMeta(workflow, rc);
 		} catch {
 			// Reporting is best-effort: one workflow's metadata failing to build
 			// must not stop the rest of the loop from being checked.
@@ -1611,6 +1679,46 @@ export function renameWorkflow(workflowId: string, name: string): Workflow {
 	// that carries one, so this doubles as the rename notification.
 	reportEmit("workflow.updated", { workflowId, data: workflowReportMeta(renamed) });
 	return renamed;
+}
+
+/** What deleting a Target did (the DELETE route's answer). */
+export interface RemovedTarget {
+	target: Target;
+	/** Workflows that were in its milestones; they still exist, unlinked. */
+	unlinkedWorkflowIds: string[];
+	/** Its planner, archived now (or already archived); null when it had none or it has live work (`hasLiveWork`). */
+	archivedPlannerId: string | null;
+}
+
+/**
+ * Deletes a Target (targets-store.ts `deleteTarget`: its milestones, releases,
+ * log and wakes; its workflows unlinked) and archives its planner, telling the
+ * archive listener like every other archive. Unlike `isArchivable`, a planner
+ * that never started or is paused is archived too: its Target was the only
+ * reason it existed. One with live work stays as it is (only no longer a
+ * planner), and can be archived by hand once it ends.
+ */
+export function removeTarget(targetId: string): RemovedTarget {
+	const deleted = deleteTarget(targetId);
+	let archivedPlannerId: string | null = null;
+	const planner = deleted.plannerWorkflowId ? getWorkflow(deleted.plannerWorkflowId) : null;
+	if (planner && (planner.archivedAt !== null || !hasLiveWork(planner))) {
+		setArchived(planner.id, new Date());
+		archivedPlannerId = planner.id;
+	}
+	return { target: deleted.target, unlinkedWorkflowIds: deleted.unlinkedWorkflowIds, archivedPlannerId };
+}
+
+/**
+ * Work that archiving would hide or cut short: a run in progress (a step in
+ * flight under a paused workflow included), a manual-review gate, a Failure
+ * recovery, or a schedule's armed instance (archived workflows refuse to run,
+ * so its schedule would silently stop).
+ */
+function hasLiveWork(workflow: Workflow): boolean {
+	if (workflow.scheduleState === "armed") return true;
+	if (workflow.status === "running" || workflow.status === "waiting" || workflow.status === "recovering") return true;
+	return listSteps(workflow.id).some((s) => s.status === "queued" || s.status === "running" || s.status === "waiting");
 }
 
 /**
@@ -1730,6 +1838,12 @@ export interface CloneOverrides {
 	sandbox?: PublishableSandbox | null;
 	image?: string | null;
 	dockerMounts?: string[] | null;
+	/**
+	 * The Targets milestone the clone joins. Never inherited from the source:
+	 * absent or null leaves the clone in no milestone. Scheduled runs are clones
+	 * too, and inheriting it would add every run to the milestone.
+	 */
+	milestoneId?: string | null;
 }
 
 /**
@@ -1867,6 +1981,7 @@ export function cloneWorkflow(
 		...(image ? { image } : {}),
 		...(sandbox === "docker" ? { dockerMounts } : {}),
 		conversationContext: source.conversationContext,
+		milestoneId: overrides.milestoneId ?? null,
 	});
 	// The context's images come across before the steps so the hub-owned context
 	// step is reconciled once, with everything it delivers already in place — an
@@ -2142,7 +2257,9 @@ export function removeWorkflow(workflowId: string): void {
 	// way its attachments do. Done before the workflow row so a crash in between
 	// leaves a workflow to retry, not orphaned logs nobody can find.
 	deletePipelineRunsForWorkflow(workflowId);
-	deleteWorkflow(workflowId);
+	// Leaving a milestone can end it (its last running workflow gone): the
+	// milestone listener wakes the planner then (targets-store.ts `watchMilestones`).
+	watchMilestones([workflow.milestoneId], () => deleteWorkflow(workflowId));
 	// Declared in the contract from the start and never emitted, which left
 	// deleted workflows on the dashboard forever with no way to tell a removed
 	// one from an idle one.
@@ -3667,6 +3784,115 @@ export async function restartWorkflow(
 	return updated;
 }
 
+/**
+ * The settings of every step `appendAndRun` adds: an agent step that runs in
+ * the workflow's own conversation (no subagent), retried twice and recovered
+ * twice — the hub appends it unattended, so nobody is there to re-run it.
+ */
+export const APPENDED_STEP_SETTINGS = {
+	useSubagent: false,
+	maxRetries: 2,
+	retryIntervalSeconds: 15,
+	recoverOnFailure: true,
+	maxRecoveries: 2,
+} as const;
+
+/**
+ * What `appendAndRun` did with the step, by the workflow's status before it:
+ *  - `ran`: it was completed or failed; the pending steps run now;
+ *  - `queued`: it was running, waiting or recovering; the step runs after the current one;
+ *  - `started`: it was a draft; it starts with its steps;
+ *  - `held`: the operator paused it; the step waits, selected, for Resume.
+ */
+export type AppendAndRunAction = "ran" | "queued" | "started" | "held";
+
+export interface AppendAndRunResult {
+	step: Step;
+	workflow: Workflow;
+	action: AppendAndRunAction;
+}
+
+/**
+ * Appends an agent step to a workflow and runs it in the SAME session, without
+ * resetting any earlier step — the hub's way to wake a Target's planner
+ * (target-wake.ts; docs/targets.md, "Planner"). Internal: no route calls it.
+ *
+ * `startWorkflow` still refuses a completed or failed workflow (a run from the
+ * top is `restartWorkflow`'s, which resets steps and drops the session); this
+ * is the one path that continues one:
+ *  - completed / failed: only the pending steps are selected (the new one, and
+ *    any left unrun), the workflow goes `running` and the engine advances. A
+ *    failed step stays failed, so a failed workflow ends failed again;
+ *  - running / waiting / recovering: the step is ticked into the selection, so
+ *    the engine picks it up after the step in flight, the gate, or whatever the
+ *    recovery relaunches. Nothing is dispatched here;
+ *  - draft (never started, or a drained selection): started with every pending step;
+ *  - paused (by the operator): appended and ticked, not run — Resume runs it.
+ *
+ * `onAppended` runs in the same transaction as the insert, so whatever it
+ * records about the step (a wake marked delivered) is written together with it
+ * or not at all; a throw there takes the step back out.
+ */
+export async function appendAndRun(
+	workflowId: string,
+	input: { description: string; acceptanceCriteria?: string | null },
+	cfg: HubConfig,
+	log: Logger,
+	options: { onAppended?: (step: Step) => void } = {},
+): Promise<AppendAndRunResult> {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	refuseArchived(workflow);
+	refuseScheduledArmed(workflow);
+	const before = workflow.status;
+	const { step, action } = atomically((): { step: Step; action: AppendAndRunAction } => {
+		const appended = addStep(workflowId, input.description, {
+			acceptanceCriteria: input.acceptanceCriteria ?? null,
+			...APPENDED_STEP_SETTINGS,
+			actor: "hub",
+		});
+		options.onAppended?.(appended);
+		switch (before) {
+			case "completed":
+			case "failed": {
+				// `addStep` has just put it back to draft; select what is left to run
+				// (never a done or failed step, so nothing earlier re-runs) and go.
+				const pending = listSteps(workflowId)
+					.filter((s) => s.status === "pending")
+					.map((s) => s.id);
+				setStepSelection(workflowId, pending);
+				setWorkflowStatus(workflowId, "running");
+				return { step: appended, action: "ran" };
+			}
+			case "running":
+			case "waiting":
+			case "recovering":
+				// A mid-run append is unselected by default (see addStep); this one is
+				// meant to run, so it is ticked — after everything already ahead of it.
+				selectStep(appended.id);
+				return { step: appended, action: "queued" };
+			case "paused":
+				selectStep(appended.id);
+				return { step: appended, action: "held" };
+			default:
+				return { step: appended, action: "started" };
+		}
+	});
+	writeStatusMd(workflowId);
+	log(`workflow ${workflowId}: step ${stepNumber(step)} appended by the hub (${action})`);
+	if (action === "ran") {
+		await advance(workflowId, cfg, log);
+	} else if (action === "started") {
+		const pending = listSteps(workflowId)
+			.filter((s) => s.status === "pending")
+			.map((s) => s.id);
+		await startWorkflow(workflowId, cfg, log, pending);
+	}
+	const updated = getWorkflow(workflowId);
+	if (!updated) throw new WorkflowError("workflow disappeared");
+	return { step: getStep(step.id) ?? step, workflow: updated, action };
+}
+
 function truncateText(s: string | undefined, n = 200): string {
 	const t = String(s ?? "");
 	return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -3949,9 +4175,15 @@ function planStep(step: Step): Record<string, unknown> {
  * that genuinely changed while the hub was down still goes out. The persisted
  * digest is written on every successful emit, from any caller, not just the
  * startup announce — that's what keeps it correct between restarts.
+ *
+ * Decided by the effective report config, like every other emit: a hub linked
+ * only by device link (no legacy URL) reports its plans to the linked server.
+ * It used to read the legacy config, so such a hub never sent `workflow.plan`
+ * and the dashboard drew its workflows without steps. An unlinked hub gets the
+ * legacy config back from `loadEffectiveReportConfig`, so nothing changes there.
  */
 function reportPlan(workflow: Workflow, steps: readonly Step[]): void {
-	const rc = loadReportConfig();
+	const rc = loadEffectiveReportConfig();
 	if (!rc.enabled) return;
 	try {
 		const payload = planPayload(workflow, steps);
@@ -3989,6 +4221,41 @@ function setWorkflowStatus(id: string, status: WorkflowStatus, options: { manual
 		workflowId: id,
 		data: { from: before, to: status, manual: options.manual === true },
 	});
+	if (statusListener) {
+		// Same reason as the emit above: every transition passes here, so this is
+		// the one place a listener sees them all. Whatever it does must never
+		// break the engine path that changed the status.
+		try {
+			statusListener({ workflowId: id, from: before, to: status, manual: options.manual === true });
+		} catch {
+			// The listener logs its own failures.
+		}
+	}
+}
+
+/** A workflow's status transition, as `setWorkflowStatusListener` sees it. */
+export interface WorkflowStatusChange {
+	workflowId: string;
+	/** Null only if the row was missing before the write. */
+	from: WorkflowStatus | null;
+	to: WorkflowStatus;
+	/** The operator's status override (`forceWorkflowStatus`). */
+	manual: boolean;
+}
+
+export type WorkflowStatusListener = (change: WorkflowStatusChange) => void;
+let statusListener: WorkflowStatusListener | null = null;
+
+/**
+ * Registers the one listener told of every real workflow status transition —
+ * the engine's, the run controls' and the operator's override alike; a
+ * re-write of the same status is not one. Called synchronously right after the
+ * write, possibly inside a transaction, so it must be quick and must not
+ * dispatch anything itself: target-wake.ts queues a row and delivers later.
+ * `null` removes it.
+ */
+export function setWorkflowStatusListener(listener: WorkflowStatusListener | null): void {
+	statusListener = listener;
 }
 
 /** Duration of a step, ms, if both timestamps are present. */
@@ -4838,11 +5105,17 @@ export class WorkflowRecoveringError extends WorkflowError {
 }
 
 /** Who is calling a step mutator: the operator (UI, MCP), target-server (the sync commands) or the recovery API. */
-export type StepActor = "operator" | "server" | "recovery";
+/**
+ * Who changes a workflow's steps. `hub` is the hub itself appending a step to
+ * run (`appendAndRun`, the Targets planner's wakes): like the recovery, it may
+ * add to a workflow while its recovery runs, because the step only queues
+ * behind whatever the recovery relaunches.
+ */
+export type StepActor = "operator" | "server" | "recovery" | "hub";
 
-/** While a recovery runs, only the recovery itself may change the workflow's steps. */
+/** While a recovery runs, only the recovery itself (and the hub's own appends) may change the workflow's steps. */
 function refuseRecovering(workflow: Workflow | null, actor: StepActor | undefined): void {
-	if (workflow?.status === "recovering" && actor !== "recovery") throw new WorkflowRecoveringError();
+	if (workflow?.status === "recovering" && actor !== "recovery" && actor !== "hub") throw new WorkflowRecoveringError();
 }
 
 /** Whether a step that just failed for good gets a recovery instead of failing the workflow. */

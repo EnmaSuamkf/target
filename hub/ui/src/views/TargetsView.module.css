@@ -1,0 +1,656 @@
+/*
+ * The Targets tab: a list and a detail side by side on a wide screen, one at a
+ * time on a phone (like PipelinesView). Everything wraps or scrolls inside its
+ * own box, so the page never scrolls sideways at 390 px.
+ */
+.layout {
+	display: grid;
+	grid-template-columns: var(--sidebar-width, 320px) minmax(0, 1fr);
+	gap: var(--space-5);
+	align-items: start;
+	min-width: 0;
+}
+
+.listPanel,
+.detailPanel {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow-xs);
+	min-width: 0;
+}
+
+.listPanel {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	max-height: calc(100vh - var(--header-height, 56px) - var(--space-12, 48px));
+}
+
+.detailPanel {
+	display: grid;
+	gap: var(--space-3);
+	align-content: start;
+	padding: var(--space-4);
+}
+
+.head {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-4);
+	border-bottom: 1px solid var(--border);
+}
+
+.headRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+
+.heading {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin: 0;
+	font-size: var(--text-md);
+	font-weight: 600;
+}
+
+.count {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	font-weight: 400;
+}
+
+.checkRow {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+
+.list {
+	overflow-y: auto;
+	padding: var(--space-2);
+	display: grid;
+	gap: var(--space-1);
+}
+
+.card {
+	display: grid;
+	gap: var(--space-1);
+	text-align: left;
+	padding: var(--space-3);
+	border: 1px solid transparent;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	cursor: pointer;
+	min-width: 0;
+}
+
+.card:hover {
+	background: var(--surface-sunken);
+}
+
+.card:focus-visible,
+.milestoneRow:focus-visible {
+	outline: 2px solid var(--accent-500);
+	outline-offset: 2px;
+}
+
+.cardSelected {
+	border-color: var(--accent-200);
+	background: var(--accent-50);
+}
+
+.cardNameRow {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.cardName {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.cardMeta {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.archived {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	border: 1px dashed var(--border-strong);
+	border-radius: var(--radius-full);
+	padding: 0 var(--space-2);
+}
+
+/* --- segment bar: one segment per milestone still to do --- */
+
+.segments {
+	display: flex;
+	gap: 4px;
+	height: 8px;
+	margin-top: var(--space-1);
+}
+
+.segment {
+	flex: 1;
+	min-width: 6px;
+	border-radius: 3px;
+	background: var(--gray-200);
+}
+
+.seg_done {
+	background: var(--success-500);
+}
+
+.seg_running {
+	background: var(--info-500);
+}
+
+.seg_waiting {
+	background: var(--attention-500);
+}
+
+.seg_failed {
+	background: var(--danger-600);
+}
+
+.seg_ready {
+	background: var(--gray-300);
+}
+
+/* --- detail --- */
+
+.back {
+	justify-self: start;
+}
+
+.detail {
+	display: grid;
+	gap: var(--space-4);
+	min-width: 0;
+}
+
+.titleBlock {
+	display: grid;
+	gap: var(--space-3);
+}
+
+.title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+	margin: 0;
+	font-size: var(--text-xl);
+	min-width: 0;
+}
+
+.titleText {
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.plannerHint {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--space-1) var(--space-3);
+	border: 1px dashed var(--recovery-200);
+	border-radius: var(--radius-sm);
+	background: var(--recovery-50);
+	color: var(--recovery-700);
+	font-size: var(--text-sm);
+	font-weight: 600;
+	cursor: help;
+}
+
+.pausedTag {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-sm);
+	background: var(--attention-50);
+	color: var(--attention-700);
+	font-size: var(--text-xs);
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+/* Wakes the hub has not delivered yet (the planner is paused). */
+.queued {
+	padding: var(--space-3);
+	border: 1px solid var(--recovery-200);
+	border-radius: var(--radius-sm);
+	background: var(--recovery-50);
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+	gap: var(--space-3) var(--space-5);
+	margin: 0;
+}
+
+.facts dt {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.facts dd {
+	margin: 0;
+	font-size: var(--text-base);
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+.inlineRow {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.linkButton {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent-600);
+	font: inherit;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+.linkButton:hover {
+	text-decoration: underline;
+}
+
+.linkButton:focus-visible {
+	outline: 2px solid var(--accent-500);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+.goal {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	background: var(--gray-50);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+}
+
+.goal b {
+	display: block;
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	font-weight: 600;
+}
+
+.goal p {
+	margin: var(--space-1) 0 0;
+	font-size: var(--text-base);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.mono {
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+}
+
+.section {
+	display: grid;
+	gap: var(--space-2);
+	/* Packed at the top: next to a taller column (the log beside the releases)
+	   a stretched grid would spread its rows and float the content down. */
+	align-content: start;
+	min-width: 0;
+}
+
+.sectionHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-2) var(--space-3);
+}
+
+/* --- milestones --- */
+
+.milestones {
+	display: grid;
+	gap: var(--space-2);
+}
+
+.milestone {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	min-width: 0;
+}
+
+.milestoneRow {
+	display: grid;
+	grid-template-columns: 32px minmax(0, 1fr) auto;
+	gap: var(--space-3);
+	align-items: center;
+	width: 100%;
+	padding: var(--space-3);
+	border: 0;
+	background: var(--surface);
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.milestoneRow:hover {
+	background: var(--gray-50);
+}
+
+.num {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 50%;
+	background: var(--gray-100);
+	color: var(--gray-600);
+	font-size: var(--text-sm);
+	font-weight: 700;
+}
+
+.num_done {
+	background: var(--success-50);
+	color: var(--success-700);
+}
+
+.num_running {
+	background: var(--info-50);
+	color: var(--info-700);
+}
+
+.num_waiting {
+	background: var(--attention-50);
+	color: var(--attention-700);
+}
+
+.num_failed {
+	background: var(--danger-50);
+	color: var(--danger-700);
+}
+
+.num_skipped {
+	background: transparent;
+	border: 1px dashed var(--border-strong);
+	color: var(--gray-400);
+}
+
+.milestoneMain {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+.milestoneTitleRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+	min-width: 0;
+}
+
+.milestoneTitle {
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+
+.releasePill {
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--success-200);
+	background: var(--success-50);
+	color: var(--success-700);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.milestoneMeta {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.chevron {
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+
+.milestoneBody {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border-top: 1px solid var(--border);
+	background: var(--gray-50);
+}
+
+.workflowRows {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-2);
+}
+
+.workflowRow {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+	min-width: 0;
+}
+
+.steps {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	white-space: nowrap;
+}
+
+.milestoneActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	padding-top: var(--space-1);
+}
+
+/* --- releases and log --- */
+
+.columns {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+	gap: var(--space-4);
+	align-items: start;
+}
+
+.log {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+}
+
+.log li {
+	display: grid;
+	grid-template-columns: 64px minmax(0, 1fr);
+	gap: var(--space-3);
+	padding: var(--space-2) 0;
+	border-top: 1px solid var(--gray-100);
+	font-size: var(--text-sm);
+}
+
+.log li:first-child {
+	border-top: 0;
+}
+
+.logTime {
+	color: var(--text-subtle);
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+}
+
+.logBody {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.logBody code {
+	margin-right: var(--space-1);
+	font-size: var(--text-xs);
+}
+
+.kind {
+	margin-right: var(--space-2);
+	font-weight: 700;
+}
+
+.kind_wake {
+	color: var(--recovery-700);
+}
+
+.kind_decision {
+	color: var(--accent-700);
+}
+
+.kind_release {
+	color: var(--success-700);
+}
+
+.kind_fail {
+	color: var(--danger-700);
+}
+
+.kind_operator {
+	color: var(--attention-700);
+}
+
+.message {
+	white-space: pre-wrap;
+}
+
+.links {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-left: var(--space-2);
+}
+
+/* --- dialogs --- */
+
+.form {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.pickList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-1);
+	max-height: 50vh;
+	overflow-y: auto;
+}
+
+.pick {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	width: 100%;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.pick:hover:not(:disabled) {
+	background: var(--accent-50);
+	border-color: var(--accent-200);
+}
+
+.pickName {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+/* --- messages --- */
+
+.ok {
+	margin: 0;
+	color: var(--success-700);
+	font-size: var(--text-sm);
+}
+
+.error {
+	margin: 0;
+	color: var(--danger-700);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.muted {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+
+@media (max-width: 760px) {
+	.layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.listPanel {
+		max-height: none;
+	}
+
+	.detailPanel {
+		padding: var(--space-3);
+	}
+
+	.workflowRow {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	/* Name and badge share the first line; the step count goes under the name. */
+	.workflowRow .steps {
+		grid-row: 2;
+		grid-column: 1;
+	}
+}

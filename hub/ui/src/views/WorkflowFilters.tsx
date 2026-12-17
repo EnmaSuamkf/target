@@ -3,7 +3,15 @@ import { createPortal } from "react-dom";
 import { useIsMobile } from "../hooks/useIsMobile.ts";
 import type { WorkflowStatus } from "../api/types.ts";
 import type { ScheduleFilter } from "../lib/scheduleView.ts";
-import { type ArchiveFilter, type OriginFilter, STATUS_ORDER, type StatusFilter } from "../lib/workflowFilter.ts";
+import {
+	type ArchiveFilter,
+	type OriginFilter,
+	STATUS_ORDER,
+	type StatusFilter,
+	TARGET_FILTER_ALL,
+	TARGET_FILTER_NONE,
+	type TargetFilter,
+} from "../lib/workflowFilter.ts";
 import {
 	type AppliedFilter,
 	type AppliedFilterKey,
@@ -226,6 +234,10 @@ export interface FiltersPopoverProps {
 	onOriginChange: (o: OriginFilter) => void;
 	schedule: ScheduleFilter;
 	onScheduleChange: (s: ScheduleFilter) => void;
+	/** The Target filter, and the Targets the workflows belong to (by name). */
+	target: TargetFilter;
+	onTargetChange: (t: TargetFilter) => void;
+	targets: readonly { id: string; name: string }[];
 	onClearAll: () => void;
 	/** The compact rail has no status tabs in its bar, so it passes a Status section to show first. */
 	leadingSection?: React.ReactNode;
@@ -233,8 +245,8 @@ export interface FiltersPopoverProps {
 
 /**
  * The popover (a bottom sheet at phone widths — see the media query) with the
- * three labeled sections Show / Created / Scheduling and a Clear all / Done
- * footer. Escape and an outside click close it; focus moves into it on open
+ * four labeled sections Show / Created / Scheduling / Target and a Clear all /
+ * Done footer. Escape and an outside click close it; focus moves into it on open
  * and back to the trigger on close.
  */
 export function FiltersPopover({
@@ -249,6 +261,9 @@ export function FiltersPopover({
 	onOriginChange,
 	schedule,
 	onScheduleChange,
+	target,
+	onTargetChange,
+	targets,
 	onClearAll,
 	leadingSection,
 }: FiltersPopoverProps): React.JSX.Element | null {
@@ -304,7 +319,7 @@ export function FiltersPopover({
 	}, [shown, anchorRef]);
 
 	if (!open) return null;
-	const { show, created, scheduling } = FILTER_COPY;
+	const { show, created, scheduling, target: targetCopy } = FILTER_COPY;
 	if (!isMobile && !pos) return null;
 	return createPortal(
 		<>
@@ -360,6 +375,27 @@ export function FiltersPopover({
 								label: scheduling.runs,
 								count: counts.schedule.runs,
 								title: "Runs that schedules have already executed",
+							},
+						]}
+					/>
+					<FilterSection<TargetFilter>
+						title={targetCopy.title}
+						dataAttr="target"
+						value={target}
+						onChange={onTargetChange}
+						options={[
+							{ value: TARGET_FILTER_ALL, label: targetCopy.all },
+							...targets.map((t) => ({
+								value: t.id,
+								label: t.name,
+								count: counts.target.byId[t.id] ?? 0,
+								title: `Workflows in ${t.name}, and its planner`,
+							})),
+							{
+								value: TARGET_FILTER_NONE,
+								label: targetCopy.none,
+								count: counts.target.none,
+								title: "Workflows that are in no target",
 							},
 						]}
 					/>

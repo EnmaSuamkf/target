@@ -495,6 +495,9 @@ CREATE INDEX IF NOT EXISTS idx_report_pending
             <tr><td><code>step.judged</code></td><td>veredicto del auto-eval y criterio de aceptación</td></tr>
             <tr><td>Uso</td><td><code>usage.snapshot</code></td><td>session id, tokens in (total, caché incluida) / out, componentes de caché, ocupación de contexto, turnos, coste estimado (de <code>readTokenUsage</code> vía <code>usageSnapshot</code>)</td></tr>
             <tr><td>Conversación</td><td><code>conversation.snapshot</code></td><td>session id, nº de turnos, <code>digest</code> o texto según privacidad</td></tr>
+            <tr><td rowspan="3">Targets</td><td><code>target.snapshot</code></td><td>el Target entero (campos, milestones con estado derivado, workflows y última release); nunca <code>instructions</code> ni <code>workdirs</code></td></tr>
+            <tr><td><code>target.log</code></td><td>una entrada del log del Target (wake, decision, release, fail u operator)</td></tr>
+            <tr><td><code>target.removed</code></td><td>el Target se borró en el hub</td></tr>
             <tr><td>Global</td><td><code>heartbeat</code></td><td>instance id, versión, SO, uptime, contadores agregados</td></tr>
           </tbody>
         </table>
@@ -522,6 +525,8 @@ CREATE INDEX IF NOT EXISTS idx_report_pending
             <tr><td><code>hub/workflow.ts · addStep</code></td><td><code>emit("step.added")</code> — cubre también clones y seeds de plantilla (van vía <code>addStep</code>); si el workflow estaba terminal, además <code>emit("workflow.status_changed", {to: "draft"})</code> al reabrirlo</td></tr>
             <tr><td><code>hub/workflow.ts</code> (dispatch del step)</td><td><code>emit("step.started")</code></td></tr>
             <tr><td><code>hub/daemon.ts · startHub</code></td><td>segundo <code>setInterval(flush, TARGET_REPORT_INTERVAL_MS)</code> con <code>unref()</code>; <code>heartbeat</code> periódico</td></tr>
+            <tr><td><code>hub/target-report.ts · reportTargets</code></td><td>en cada tick del reporte, antes del flush: un <code>target.snapshot</code> por Target cuyo snapshot cambió (digest en memoria y en <code>targets.reported_digest</code>) y un <code>target.log</code> por fila de <code>target_log</code> sin reportar (<code>reported_at</code>)</td></tr>
+            <tr><td><code>hub/server.ts · DELETE /api/targets/:id</code></td><td><code>target.removed</code>, y un <code>workflow.updated</code> por cada workflow que el borrado desvinculó</td></tr>
           </tbody>
         </table>
       </div>
@@ -609,7 +614,7 @@ X-Target-Version: 0.2.0
       <pre><code>{
   "id": "e-uuid",                    // idempotencia por evento
   "kind": "step.done",
-  "workflow_id": "wf-123",           // null en eventos globales (heartbeat)
+  "workflow_id": "wf-123",           // null en eventos globales (heartbeat, target.*)
   "session_id": "sess-abc",          // null si aún no hay sesión
   "created_at": "2026-08-09T11:59:58.000Z",
   "data": { /* específico del kind, ver tabla */ }
@@ -619,7 +624,7 @@ X-Target-Version: 0.2.0
           <thead><tr><th><code>kind</code></th><th>Campos de <code>data</code></th></tr></thead>
           <tbody>
             <tr><td><code>workflow.created</code></td><td><code>name</code>, <code>agent_name</code>, <code>agent</code> (runner: <code>claude|free-code</code>), <code>sandbox</code> (<code>host|docker</code>), <code>image</code> (imagen docker o null), <code>step_count</code></td></tr>
-            <tr><td><code>workflow.updated</code></td><td><code>name</code>, <code>agent_name</code>, <code>agent</code>, <code>sandbox</code>, <code>image</code> — rename o cambio de runtime; también se emite al arrancar el hub para re-anunciar los workflows conocidos (rellena filas de workflows creados antes de que existieran estos campos)</td></tr>
+            <tr><td><code>workflow.updated</code></td><td><code>name</code>, <code>agent_name</code>, <code>agent</code>, <code>sandbox</code>, <code>image</code>, <code>target_id</code> y <code>milestone_id</code> (el Target y el milestone en que está el workflow, o <code>null</code>) — rename, cambio de runtime, o el workflow entra, cambia o sale de un milestone; también se emite al arrancar el hub para re-anunciar los workflows conocidos (rellena filas de workflows creados antes de que existieran estos campos)</td></tr>
             <tr><td><code>workflow.renamed</code></td><td><code>from</code>, <code>to</code></td></tr>
             <tr><td><code>workflow.removed</code></td><td><code>name</code></td></tr>
             <tr><td><code>workflow.status_changed</code></td><td><code>from</code>, <code>to</code> (<code>draft|running|paused|waiting|completed|failed</code>), <code>manual</code> (bool). Si <code>to = "failed"</code> ⇒ incluye <code>error</code> (§7.3)</td></tr>
@@ -631,6 +636,9 @@ X-Target-Version: 0.2.0
             <tr><td><code>step.judged</code></td><td><code>step_id</code>, <code>ok</code> (bool), <code>acceptance_criteria</code>, y si <code>ok=false</code> el <code>error</code> con <code>reason</code> del veredicto</td></tr>
             <tr><td><code>usage.snapshot</code></td><td><code>agent</code> (runner de la sesión: <code>claude|free-code|cursor</code>; se omite si el hub no lo conoce), <code>input_tokens</code> (<strong>total</strong>: nuevo + creación de caché + lectura de caché — el mismo número que el cliente del operador muestra como «in»), <code>output_tokens</code>, y sus componentes <code>input_tokens_uncached</code>, <code>cache_creation</code>, <code>cache_read</code>; ocupación de contexto <code>context_tokens</code>, <code>context_window</code>, <code>context_pct</code>, <code>model</code>; <code>turns</code>, <code>includes_subagents</code> (bool), <code>compacted</code> (bool), <code>cost_usd</code> (número solo si el runner registra un coste acumulado de la sesión — hoy únicamente <code>free-code</code>, suma de <code>usage.cost.total</code> de sus turnos y solo si todos los turnos con tokens traen un precio; en otro caso <code>null</code>)</td></tr>
             <tr><td><code>conversation.snapshot</code></td><td><code>turns</code>, <code>mode</code> (<code>digest|full</code>), <code>digest</code> o <code>messages[]</code> según privacidad</td></tr>
+            <tr><td><code>target.snapshot</code></td><td><code>workflow_id: null</code>. <code>target_id</code>, <code>name</code>, <code>status</code> (<code>draft|active|achieved|abandoned</code>), <code>planner_paused</code> (bool), <code>goal</code> y <code>done_criteria</code> (recortados a 600 chars), <code>planner_workflow_id</code> (o null), <code>release_tag_pattern</code>, <code>milestones[]</code> en orden de posición (<code>milestone_id</code>, <code>position</code>, <code>title</code>, <code>status</code> derivado, <code>created_by</code>, <code>skipped</code>, <code>workflow_ids</code> en orden, <code>release</code> = <code>{version, tag, created_at}</code> o null), <code>updated_at</code>. Nunca <code>instructions</code> ni <code>workdirs</code>. Solo cuando el snapshot cambia (ver <code>docs/targets.md</code>, «Reporting»)</td></tr>
+            <tr><td><code>target.log</code></td><td><code>workflow_id: null</code>. <code>target_id</code>, <code>milestone_id</code> (o null), <code>kind</code> (<code>wake|decision|release|fail|operator</code>), <code>message</code> (recortado a 500 chars), <code>created_at</code>. Uno por fila del log</td></tr>
+            <tr><td><code>target.removed</code></td><td><code>workflow_id: null</code>. <code>target_id</code></td></tr>
             <tr><td><code>heartbeat</code></td><td><code>version</code>, <code>os</code>, <code>uptime_ms</code>, <code>workflows_total</code>, <code>queue_pending</code></td></tr>
           </tbody>
         </table>

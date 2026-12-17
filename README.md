@@ -705,6 +705,20 @@ it in **Catalog → Memory**. Every write is kept in its history (last 100), it 
 capped at 24 KiB, and the hub refuses a write based on a stale version or one
 that removes a fixed section. Full description: [`docs/memory.md`](docs/memory.md).
 
+### Targets (the Targets tab)
+
+A **Target** is a goal with ordered milestones; each milestone groups one or
+more workflows and is done when they all complete. The **Targets** tab (right
+after Workflows) lists them with their progress and opens one to edit its goal,
+add, reorder or skip milestones, link workflows that are in no Target yet, and
+read its releases and log. A milestone's status is derived from its workflows,
+never stored. Each workflow shows its Target and milestone in its header and on
+its card, and the Filters popover narrows the list by Target. A Target can name
+a planner workflow; it is never in a milestone. The same operations are MCP
+tools (`list_targets`, `create_target`, `add_milestone`,
+`set_workflow_milestone`, …), and writes need `client.targets.manage` on a
+linked hub. Full description: [`docs/targets.md`](docs/targets.md).
+
 ### Stuck steps
 
 A step whose dispatch never calls back (a hung exec or judge) stays
@@ -821,7 +835,7 @@ takes precedence. The installer still uses `vendor/` by default.
 node hub/cli.ts create "release-notes" --runner codex --permission-mode acceptEdits
 ```
 
-The installer syncs the three skills to `~/.agents/skills` and registers
+The installer syncs the Target skills to `~/.agents/skills` and registers
 the `target` stdio server with `codex mcp` if Codex CLI is installed.
 For a later CLI installation, run `node hub/cli.ts sync-skills` and
 `node hub/cli.ts sync-mcp`. Restart Codex to reload its tools. The MCP reads
