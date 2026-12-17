@@ -473,7 +473,7 @@ Decide the next move (planner context, point 3) and act on it.</code></pre>
     <h2>El skill /target</h2>
     <div class="cols">
       <div>
-        <p>El borrador completo está en <code>docs/targets-skill.draft.md</code>. Vive en <code>docs/</code> a propósito: todo lo que está en <code>skills/</code> se copia a cada harness (<code>hub/agent-sync.ts:95</code>), y este skill llama tools que todavía no existen. Pasa a <code>skills/target/SKILL.md</code> en la fase 2, subiendo <code>TARGET_SKILL_VERSION</code> a 15.</p>
+        <p>El skill está en <code>skills/target/SKILL.md</code> desde la fase 2 (antes era un borrador en <code>docs/</code>, porque todo lo que está en <code>skills/</code> se copia a cada harness y sus tools todavía no existían), con <code>TARGET_SKILL_VERSION</code> 15.</p>
         <ul>
           <li><b>/target</b>: entrevista de una pregunta por vez, con ejemplos (objetivo, criterio de hecho verificable, carpetas, instrucciones libres, agente del planner, patrón de tags y primeros milestones). Después crea el Target, los milestones y el planner, y lo arranca.</li>
           <li><b>/target status</b>, <b>note</b>, <b>link</b>, <b>pause</b>, <b>resume</b>.</li>
@@ -571,7 +571,7 @@ const FILES=[
  ['hub/ui/src/components/TargetFact.tsx (nuevo)','Dato "Target" en el encabezado de WorkflowDetail, con Change (patrón WorkflowModelFact).'],
  ['hub/ui/src/views/WorkflowList.tsx + lib/workflowFilter*.ts','Chip de Target en la tarjeta y filtro Target en el popover (cambia la firma de filterAndSort).'],
  ['hub/ui/src/api/client.ts + types.ts','Tipos Target, Milestone y TargetRelease, y sus funciones.'],
- ['skills/target/SKILL.md (fase 2)','Desde docs/targets-skill.draft.md; TARGET_SKILL_VERSION pasa a 15.'],
+ ['skills/target/SKILL.md (fase 2)','Desde el borrador de docs/ (ya borrado); TARGET_SKILL_VERSION pasa a 15.'],
  ['skills/build-workflow/SKILL.md','targetId y milestoneId, modo autónomo y paso de release que registra el release.'],
  ['docs/targets.md (nuevo)','Documentación de referencia, como docs/pipelines.md.']];
 document.getElementById('files').innerHTML=FILES.map(f=>`<tr><td><code>${esc(f[0])}</code></td><td>${esc(f[1])}</td></tr>`).join('');

@@ -21,6 +21,7 @@ import type {
 	TargetMilestone,
 	TargetStatus,
 	TargetSummary,
+	TargetWakeReason,
 	Workflow,
 } from "../api/types.ts";
 import { Badge } from "../components/Badge.tsx";
@@ -502,6 +503,12 @@ function TargetIcon(): React.JSX.Element {
 	);
 }
 
+const WAKE_REASON_LABEL: Record<TargetWakeReason, string> = {
+	milestone_done: "milestone done",
+	milestone_failed: "milestone failed",
+	operator_note: "operator note",
+};
+
 const LOG_KIND_CLASS: Record<TargetLogKind, string> = {
 	wake: "kind_wake",
 	decision: "kind_decision",
@@ -558,6 +565,7 @@ function TargetDetailPane({
 	const done = counted.filter((m) => m.status === "done").length;
 	const milestoneById = new Map(target.milestones.map((m) => [m.id, m]));
 	const archived = Boolean(target.archivedAt);
+	const queued = target.queuedWakes ?? [];
 
 	return (
 		<div className={styles.detail}>
@@ -621,6 +629,11 @@ function TargetDetailPane({
 									{target.planner.name}
 								</button>
 								<Badge status={target.planner.status} />
+								{target.plannerPaused && (
+									<span className={styles.pausedTag}>
+										paused{queued.length > 0 ? ` · ${queued.length} queued` : ""}
+									</span>
+								)}
 							</span>
 						) : (
 							"—"
@@ -663,6 +676,36 @@ function TargetDetailPane({
 					</div>
 				)}
 			</div>
+
+			{queued.length > 0 && (
+				<section className={`${styles.section} ${styles.queued}`} aria-label="Queued wakes">
+					<div className={styles.sectionHead}>
+						<b>Queued wakes ({queued.length})</b>
+						<span className={styles.muted}>
+							{target.plannerPaused
+								? "The planner is paused: these go out, in order, when you resume it."
+								: "On their way to the planner."}
+						</span>
+					</div>
+					<ul className={styles.log}>
+						{queued.map((wake) => {
+							const milestone = wake.milestoneId ? milestoneById.get(wake.milestoneId) : undefined;
+							return (
+								<li key={wake.id}>
+									<time className={styles.logTime} dateTime={wake.createdAt} title={new Date(wake.createdAt).toLocaleString()}>
+										{relativeTime(wake.createdAt)}
+									</time>
+									<span className={styles.logBody}>
+										<span className={`${styles.kind} ${styles.kind_wake ?? ""}`}>{WAKE_REASON_LABEL[wake.reason]}</span>
+										{milestone && <span className={styles.muted}>M{milestone.position} · </span>}
+										<span className={styles.message}>{wake.summary}</span>
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				</section>
+			)}
 
 			<section className={styles.section} aria-label="Milestones">
 				<div className={styles.sectionHead}>

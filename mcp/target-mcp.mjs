@@ -1688,7 +1688,7 @@ const TOOLS = [
 	{
 		name: "add_target_note",
 		description:
-			"Add an entry to a Target's log, its timeline (kind decision by default; wake, release, fail or operator otherwise). Optional milestoneId ties it to a milestone.",
+			"Add an entry to a Target's log, its timeline (kind decision by default; wake, release, fail or operator otherwise). Optional milestoneId ties it to a milestone. An operator entry on an active Target with a planner wakes the planner: the hub appends a step to it and runs it.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -1733,7 +1733,7 @@ const TOOLS = [
 	},
 	{
 		name: "pause_target_planner",
-		description: "Pause a Target's planner. The Target shows as paused; its status does not change.",
+		description: "Pause a Target's planner. The Target shows as paused; its status does not change. While paused, wakes (a milestone done or failed, an operator note) are queued and the planner gets no step.",
 		inputSchema: {
 			type: "object",
 			properties: { targetId: { type: "string" } },
@@ -1744,7 +1744,7 @@ const TOOLS = [
 	},
 	{
 		name: "resume_target_planner",
-		description: "Resume a Target's paused planner.",
+		description: "Resume a Target's paused planner. The wakes queued while it was paused are delivered, in order.",
 		inputSchema: {
 			type: "object",
 			properties: { targetId: { type: "string" } },

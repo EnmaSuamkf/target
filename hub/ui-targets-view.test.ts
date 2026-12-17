@@ -196,3 +196,16 @@ test("QA fix: the Releases column keeps its content at the top next to a taller 
 	assert.match(css, /\.section \{[^}]*align-content: start;/, "a section never spreads its rows over a taller neighbour's height");
 	assert.match(css, /\.columns \{[^}]*align-items: start;/);
 });
+
+test("a paused planner shows paused and its queued wakes; resume empties them (they come from the detail)", () => {
+	const view = read("views/TargetsView.tsx");
+	const types = read("api/types.ts");
+	assert.match(types, /queuedWakes\?: QueuedWake\[\];/, "the detail carries the wakes not delivered yet");
+	assert.match(types, /export type TargetWakeReason = "milestone_done" \| "milestone_failed" \| "operator_note";/);
+	assert.ok(view.includes('aria-label="Queued wakes"'), "a Queued wakes section");
+	assert.match(view, /queued\.length > 0 &&/, "shown only while there are queued wakes, so a resume that delivers them clears it");
+	assert.match(view, /paused\{queued\.length > 0 \? ` · \$\{queued\.length\} queued` : ""\}/, "the Planner fact says paused and how many are queued");
+	for (const label of ["milestone done", "milestone failed", "operator note"]) {
+		assert.ok(view.includes(`"${label}"`), `a queued wake is labelled "${label}"`);
+	}
+});

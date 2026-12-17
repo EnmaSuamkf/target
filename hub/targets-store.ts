@@ -3,9 +3,10 @@
  * milestone groups one or more workflows and is done when all of them are
  * completed (docs/targets-plan.es.html, "Modelo de datos").
  *
- * Four tables of its own, created on first use by `ensureTargetsSchema()` the
+ * Five tables of its own, created on first use by `ensureTargetsSchema()` the
  * way tcp-store.ts and rci-store.ts do it — `targets`, `milestones`,
- * `target_releases`, `target_log` — plus two columns on `workflows`
+ * `target_releases`, `target_log`, and `target_wakes` (the planner's durable
+ * wake queue, driven by target-wake.ts) — plus two columns on `workflows`
  * (`milestone_id`, `milestone_order`) that db.ts's `open()` adds, because a
  * workflow belongs to at most one milestone and its Target is the milestone's.
  *
@@ -31,6 +32,7 @@
 import * as crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+	atomically,
 	getWorkflow,
 	markWorkflowArchived,
 	open,
@@ -57,6 +59,13 @@ export type TargetLogKind = (typeof TARGET_LOG_KINDS)[number];
 
 export const MILESTONE_STATUSES = ["skipped", "planned", "failed", "done", "waiting", "ready", "running"] as const;
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
+
+/** Why the hub wakes a Target's planner (target-wake.ts). */
+export const TARGET_WAKE_REASONS = ["milestone_done", "milestone_failed", "operator_note"] as const;
+export type TargetWakeReason = (typeof TARGET_WAKE_REASONS)[number];
+
+/** `pending` until a planner step carries it; then `delivered`, for good. */
+export type TargetWakeStatus = "pending" | "delivered";
 
 /** Newest-first log entries a detail read returns. */
 export const TARGET_LOG_LIMIT = 200;
@@ -126,6 +135,25 @@ export interface TargetLogEntry {
 	createdAt: string;
 }
 
+/**
+ * One wake of a Target's planner, kept until a planner step carries it (the
+ * durable queue of target-wake.ts). `message` is what the wake says: for a
+ * milestone, the event as it stood when it happened (the headline, its
+ * workflows and its release); for an operator note, the note.
+ */
+export interface TargetWake {
+	id: string;
+	targetId: string;
+	milestoneId: string | null;
+	reason: TargetWakeReason;
+	message: string;
+	status: TargetWakeStatus;
+	createdAt: string;
+	deliveredAt: string | null;
+	/** The planner step that carries it, once delivered. */
+	plannerStepId: string | null;
+}
+
 // --- Read models (the HTTP section of the contract) -----------------------
 
 export interface MilestoneRef {
@@ -190,9 +218,21 @@ export interface TargetDetail {
 	releases: Omit<TargetRelease, "targetId">[];
 	/** Newest first, at most `TARGET_LOG_LIMIT`. */
 	log: Omit<TargetLogEntry, "targetId">[];
+	/** Wakes not delivered yet (the planner is paused, or the hub has not got to them), oldest first. */
+	queuedWakes: QueuedWake[];
 	createdAt: string;
 	updatedAt: string;
 	archivedAt: string | null;
+}
+
+/** A pending wake as the detail shows it. */
+export interface QueuedWake {
+	id: string;
+	milestoneId: string | null;
+	reason: TargetWakeReason;
+	/** The note's text for an operator note; the event's first line for a milestone. */
+	summary: string;
+	createdAt: string;
 }
 
 /** What a workflow shows about its Target (publicWorkflow). */
@@ -314,9 +354,22 @@ export function ensureTargetsSchema(): void {
 			created_at TEXT
 		);
 		CREATE INDEX IF NOT EXISTS idx_target_log_target ON target_log(target_id, created_at);
+		CREATE TABLE IF NOT EXISTS target_wakes (
+			id TEXT PRIMARY KEY,
+			target_id TEXT NOT NULL,
+			milestone_id TEXT NULL,
+			reason TEXT NOT NULL,
+			message TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'pending',
+			created_at TEXT,
+			delivered_at TEXT NULL,
+			planner_step_id TEXT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_target_wakes_target ON target_wakes(target_id, status, created_at);
 	`);
 	ensured.add(db);
 }
+
 
 // --- Derived status ------------------------------------------------------
 
@@ -416,6 +469,22 @@ function rowToLog(row: Record<string, unknown>): TargetLogEntry {
 		kind: TARGET_LOG_KINDS.includes(row.kind as TargetLogKind) ? (row.kind as TargetLogKind) : "operator",
 		message: String(row.message),
 		createdAt: String(row.created_at ?? ""),
+	};
+}
+
+function rowToWake(row: Record<string, unknown>): TargetWake {
+	return {
+		id: String(row.id),
+		targetId: String(row.target_id),
+		milestoneId: row.milestone_id == null ? null : String(row.milestone_id),
+		reason: TARGET_WAKE_REASONS.includes(row.reason as TargetWakeReason)
+			? (row.reason as TargetWakeReason)
+			: "operator_note",
+		message: String(row.message ?? ""),
+		status: row.status === "delivered" ? "delivered" : "pending",
+		createdAt: String(row.created_at ?? ""),
+		deliveredAt: row.delivered_at == null ? null : String(row.delivered_at),
+		plannerStepId: row.planner_step_id == null ? null : String(row.planner_step_id),
 	};
 }
 
@@ -739,6 +808,7 @@ export function deleteTarget(id: string): DeletedTarget {
 			.run(at, id);
 		database.prepare("DELETE FROM target_releases WHERE target_id = ?").run(id);
 		database.prepare("DELETE FROM target_log WHERE target_id = ?").run(id);
+		database.prepare("DELETE FROM target_wakes WHERE target_id = ?").run(id);
 		database.prepare("DELETE FROM milestones WHERE target_id = ?").run(id);
 		database.prepare("DELETE FROM targets WHERE id = ?").run(id);
 		let archivedPlannerId: string | null = null;
@@ -879,7 +949,7 @@ export function updateMilestone(targetId: string, milestoneId: string, input: Mi
 /**
  * Deletes an empty milestone and closes the gap in the positions. One that
  * still has workflows is refused (`milestone_not_empty`): unlink or move them
- * first. Its releases go with it; log entries about it stay, detached.
+ * first. Its releases go with it; log entries and wakes about it stay, detached.
  */
 export function deleteMilestone(targetId: string, milestoneId: string): Milestone {
 	ensureTargetsSchema();
@@ -895,6 +965,7 @@ export function deleteMilestone(targetId: string, milestoneId: string): Mileston
 		const database = open();
 		database.prepare("DELETE FROM target_releases WHERE milestone_id = ?").run(milestone.id);
 		database.prepare("UPDATE target_log SET milestone_id = NULL WHERE milestone_id = ?").run(milestone.id);
+		database.prepare("UPDATE target_wakes SET milestone_id = NULL WHERE milestone_id = ?").run(milestone.id);
 		database.prepare("DELETE FROM milestones WHERE id = ?").run(milestone.id);
 		renumberMilestones(targetId);
 		touchTarget(targetId);
@@ -1201,6 +1272,128 @@ export function listTargetLog(targetId: string, limit: number = TARGET_LOG_LIMIT
 	).map(rowToLog);
 }
 
+/**
+ * The hub's own log writes (wake, fail): no request body to validate, and the
+ * message is the hub's, cut to the log's limit. Joins a transaction already open.
+ */
+export function recordTargetLog(
+	targetId: string,
+	milestoneId: string | null,
+	kind: TargetLogKind,
+	message: string,
+	at: string = now(),
+): TargetLogEntry {
+	ensureTargetsSchema();
+	const id = atomically(() => {
+		const logId = insertLog(targetId, milestoneId, kind, message.slice(0, MAX_LOG_MESSAGE), at);
+		touchTarget(targetId, at);
+		return logId;
+	});
+	return rowToLog(open().prepare("SELECT * FROM target_log WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+/** A Target's operator notes created after `since` (all of them when null), oldest first. */
+export function operatorNotesSince(targetId: string, since: string | null): TargetLogEntry[] {
+	ensureTargetsSchema();
+	return (
+		open()
+			.prepare(
+				`SELECT * FROM target_log WHERE target_id = ? AND kind = 'operator' AND (? IS NULL OR created_at > ?)
+				 ORDER BY created_at, rowid`,
+			)
+			.all(targetId, since, since) as Record<string, unknown>[]
+	).map(rowToLog);
+}
+
+// --- Wakes (the planner's durable queue; target-wake.ts drives it) ---------
+
+/** The workflows of one milestone, in order, with their statuses. */
+export function milestoneWorkflowStatuses(milestoneId: string): { id: string; name: string; status: WorkflowStatus }[] {
+	ensureTargetsSchema();
+	return (linkedWorkflows([milestoneId]).get(milestoneId) ?? []).map(({ id, name, status }) => ({ id, name, status }));
+}
+
+/** The milestone's latest release, or null. */
+export function latestMilestoneRelease(milestoneId: string): TargetRelease | null {
+	ensureTargetsSchema();
+	const row = open()
+		.prepare("SELECT * FROM target_releases WHERE milestone_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+		.get(milestoneId);
+	return row ? rowToRelease(row as Record<string, unknown>) : null;
+}
+
+export interface WakeInput {
+	targetId: string;
+	milestoneId: string | null;
+	reason: TargetWakeReason;
+	message: string;
+	at?: string;
+}
+
+/** Queues a wake as `pending`. Joins a transaction already open. */
+export function insertTargetWake(input: WakeInput): TargetWake {
+	ensureTargetsSchema();
+	const id = crypto.randomUUID();
+	open()
+		.prepare(
+			`INSERT INTO target_wakes (id, target_id, milestone_id, reason, message, status, created_at, delivered_at, planner_step_id)
+			 VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, NULL)`,
+		)
+		.run(id, input.targetId, input.milestoneId, input.reason, input.message, input.at ?? now());
+	return getTargetWake(id) as TargetWake;
+}
+
+export function getTargetWake(id: string): TargetWake | null {
+	ensureTargetsSchema();
+	const row = open().prepare("SELECT * FROM target_wakes WHERE id = ?").get(id);
+	return row ? rowToWake(row as Record<string, unknown>) : null;
+}
+
+/** A Target's wakes in the order they were queued, optionally only those with `status`. */
+export function listTargetWakes(targetId: string, status?: TargetWakeStatus): TargetWake[] {
+	ensureTargetsSchema();
+	const rows = status
+		? open()
+				.prepare("SELECT * FROM target_wakes WHERE target_id = ? AND status = ? ORDER BY created_at, rowid")
+				.all(targetId, status)
+		: open().prepare("SELECT * FROM target_wakes WHERE target_id = ? ORDER BY created_at, rowid").all(targetId);
+	return (rows as Record<string, unknown>[]).map(rowToWake);
+}
+
+/** The Targets that have wakes still pending, by their oldest one. */
+export function targetsWithPendingWakes(): string[] {
+	ensureTargetsSchema();
+	return (
+		open()
+			.prepare(
+				`SELECT target_id, MIN(created_at) AS first FROM target_wakes WHERE status = 'pending'
+				 GROUP BY target_id ORDER BY first`,
+			)
+			.all() as { target_id: string }[]
+	).map((r) => r.target_id);
+}
+
+/**
+ * Marks a pending wake delivered by `plannerStepId`. False when it is not
+ * pending any more (someone delivered it first): the caller must not deliver it
+ * again. Joins a transaction already open.
+ */
+export function markTargetWakeDelivered(id: string, plannerStepId: string, at: string = now()): boolean {
+	ensureTargetsSchema();
+	return (
+		open()
+			.prepare(
+				"UPDATE target_wakes SET status = 'delivered', delivered_at = ?, planner_step_id = ? WHERE id = ? AND status = 'pending'",
+			)
+			.run(at, plannerStepId, id).changes > 0
+	);
+}
+
+/** The first line of a wake's message: the note, or the milestone's headline. */
+function wakeSummary(wake: TargetWake): string {
+	return wake.message.split("\n", 1)[0] ?? "";
+}
+
 // --- Read models ---------------------------------------------------------
 
 export type TargetArchivedFilter = "exclude" | "include" | "only";
@@ -1312,6 +1505,13 @@ export function getTargetDetail(id: string): TargetDetail | null {
 		}),
 		releases: releases.map(({ targetId: _targetId, ...release }) => release),
 		log: log.map(({ targetId: _targetId, ...entry }) => entry),
+		queuedWakes: listTargetWakes(id, "pending").map((wake) => ({
+			id: wake.id,
+			milestoneId: wake.milestoneId,
+			reason: wake.reason,
+			summary: wakeSummary(wake),
+			createdAt: wake.createdAt,
+		})),
 		createdAt: target.createdAt,
 		updatedAt: target.updatedAt,
 		archivedAt: target.archivedAt,

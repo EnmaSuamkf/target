@@ -835,7 +835,7 @@ takes precedence. The installer still uses `vendor/` by default.
 node hub/cli.ts create "release-notes" --runner codex --permission-mode acceptEdits
 ```
 
-The installer syncs the three skills to `~/.agents/skills` and registers
+The installer syncs the Target skills to `~/.agents/skills` and registers
 the `target` stdio server with `codex mcp` if Codex CLI is installed.
 For a later CLI installation, run `node hub/cli.ts sync-skills` and
 `node hub/cli.ts sync-mcp`. Restart Codex to reload its tools. The MCP reads

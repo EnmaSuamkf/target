@@ -459,6 +459,19 @@ export interface TargetLogEntry {
 	createdAt: string;
 }
 
+/** Why the hub wakes a Target's planner. */
+export type TargetWakeReason = "milestone_done" | "milestone_failed" | "operator_note";
+
+/** A wake the hub has not delivered to the planner yet: it is paused, or the wake is about to go out. */
+export interface QueuedWake {
+	id: string;
+	milestoneId: string | null;
+	reason: TargetWakeReason;
+	/** The note for an operator note; the event's headline for a milestone. */
+	summary: string;
+	createdAt: string;
+}
+
 /** GET /api/targets/:id. */
 export interface TargetDetail {
 	id: string;
@@ -477,6 +490,8 @@ export interface TargetDetail {
 	releases: TargetRelease[];
 	/** Newest first, at most 200. */
 	log: TargetLogEntry[];
+	/** Wakes not delivered yet, oldest first (absent on a hub before planner wakes). */
+	queuedWakes?: QueuedWake[];
 	createdAt: string;
 	updatedAt: string;
 	archivedAt?: string | null;

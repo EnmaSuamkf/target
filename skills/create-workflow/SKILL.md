@@ -7,8 +7,9 @@ description: >-
   model), and optional template to use, then write
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
-  start a new workflow, or open the new-workflow form.
-TARGET_SKILL_VERSION: "14"
+  start a new workflow, or open the new-workflow form. Optionally the new
+  workflow joins a Target's milestone from the start (milestoneId).
+TARGET_SKILL_VERSION: "15"
 managedBy: target
 ---
 
@@ -43,6 +44,7 @@ Call these in parallel:
 - `list_pipelines` — to check the pipelines the memory names, and to fill command steps
 - `list_runners` — agents and sandboxes this host can actually run; each runner also carries `models[]`, the models Settings has enabled for it (`id`, `label`, `source`)
 - `list_templates` — templates that can seed steps
+- `list_targets` — the hub's Targets, for the optional question 11 (a new workflow can join a Target's milestone from the start)
 
 Offer **only** runners with `installed: true` and sandboxes with `available: true`. If no runner is installed, stop.
 
@@ -134,6 +136,7 @@ Then ask the following (use `AskQuestion` when that tool is available; otherwise
     - **Sandbox:** the ones with `available: true`.
 
     When a choice asks for **more than the workflow has**, follow "Asking for more than the workflow has" in step 6 before you create it.
+11. **Only when the hub has Targets** (`list_targets` is not empty) **or the operator mentions one:** should it join a Target's milestone? (`No` (default) / a Target, then one of its milestones from `get_target`, shown as `M<n> · title`). A workflow meant to be a Target's planner joins no milestone: the `target` skill creates planners.
 
 If they already answered a question in the original request, do not re-ask it. If only one agent or sandbox is available, still show it unless they already chose it.
 
@@ -169,7 +172,8 @@ Call `create_workflow`:
   "permissionMode": "acceptEdits",
   "acceptBypassRisk": true,
   "recoveryModel": "opus",
-  "templateId": "..."
+  "templateId": "...",
+  "milestoneId": "..."
 }
 ```
 
@@ -178,6 +182,7 @@ Call `create_workflow`:
 - Omit `permissionMode` for Read-only.
 - Send `recoveryModel` (an `id` from the same runner's `models[]`) when they chose a Recovery model; omit it for CLI default or when no step uses Failure recovery. The hub answers 400 for an id that is not enabled for the agent. It can be changed later with `set_recovery_model` (or Recovery model on the workflow page); `set_workflow_model` changes the workflow's own model.
 - Omit `templateId` when they chose None.
+- Send `milestoneId` (the milestone's `id` from `get_target`) when they chose a Target's milestone in question 11: the workflow is linked from the start, last in that milestone. Omit it otherwise. An unknown milestone is a 404 before anything is created. To move it later, use `set_workflow_milestone` (`milestoneId: null` takes it out).
 - Set `acceptBypassRisk: true` only after they confirmed `bypassPermissions`. With a `templateId` the same flag also accepts the template's standalone steps that ask for more than the workflow has: read the template first (`get_template`) and get a yes for those too.
 - If MCP rejects a permission mode enum, POST the same body with `hub_api` to `/api/workflows`.
 
@@ -300,4 +305,4 @@ If the template is only a skeleton and the operator's goal needs extra work, `ad
 
 Do not start the workflow unless they ask.
 
-Reply with the memory changes of this session (section and exact line, or "none"; hard rule 6), name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), standalone steps if any (what each one runs with, and whether it asks for more than the workflow has, with the operator's yes), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place.
+Reply with the memory changes of this session (section and exact line, or "none"; hard rule 6), name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), standalone steps if any (what each one runs with, and whether it asks for more than the workflow has, with the operator's yes), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place. Also name the Target milestone it joined (`<Target> › M<n> · title`, or "none").

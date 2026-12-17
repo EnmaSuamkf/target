@@ -2236,6 +2236,15 @@ export function markReportsDelivered(stepIds: readonly string[]): void {
 	for (const id of stepIds) statement.run(id);
 }
 
+/**
+ * Ticks one step into the run selection and leaves every other step's flag as
+ * it is — what appending a step to a run in flight needs (workflow.ts
+ * `appendAndRun`), where `setStepSelection` would rewrite the whole list.
+ */
+export function selectStep(stepId: string): void {
+	open().prepare("UPDATE steps SET selected = 1 WHERE id = ?").run(stepId);
+}
+
 export function nextPendingStep(workflowId: string): Step | null {
 	const row = open()
 		.prepare("SELECT * FROM steps WHERE workflow_id = ? AND status = 'pending' AND selected = 1 ORDER BY order_index LIMIT 1")
@@ -3775,6 +3784,17 @@ export function withTransaction<T>(fn: () => T): T {
 		database.exec("ROLLBACK");
 		throw err;
 	}
+}
+
+/**
+ * `withTransaction`, or `fn` inside the transaction already open. For writes
+ * that may run from inside another transaction: the Targets wake code writes
+ * from the engine's status changes, some of which happen inside
+ * `appendAndRun`'s transaction, and SQLite has no nested BEGIN — so the outer
+ * one decides, and a throw anywhere rolls the whole of it back.
+ */
+export function atomically<T>(fn: () => T): T {
+	return open().isTransaction ? fn() : withTransaction(fn);
 }
 
 // --- Template export / import -----------------------------------------

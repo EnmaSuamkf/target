@@ -61,6 +61,7 @@ import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store
 import { requireMilestoneForLink, setWorkflowMilestone } from "./targets-store.ts";
 import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
 import {
+	atomically,
 	beginRetry,
 	clearCommandReports,
 	claimWorkflowCompletionNotice,
@@ -101,6 +102,7 @@ import {
 	releaseWaitingStep,
 	resetSteps,
 	saveSyncStepMap,
+	selectStep,
 	setContextInjected,
 	setReportedDigests,
 	setWorkflowConversationContext,
@@ -3685,6 +3687,115 @@ export async function restartWorkflow(
 	return updated;
 }
 
+/**
+ * The settings of every step `appendAndRun` adds: an agent step that runs in
+ * the workflow's own conversation (no subagent), retried twice and recovered
+ * twice — the hub appends it unattended, so nobody is there to re-run it.
+ */
+export const APPENDED_STEP_SETTINGS = {
+	useSubagent: false,
+	maxRetries: 2,
+	retryIntervalSeconds: 15,
+	recoverOnFailure: true,
+	maxRecoveries: 2,
+} as const;
+
+/**
+ * What `appendAndRun` did with the step, by the workflow's status before it:
+ *  - `ran`: it was completed or failed; the pending steps run now;
+ *  - `queued`: it was running, waiting or recovering; the step runs after the current one;
+ *  - `started`: it was a draft; it starts with its steps;
+ *  - `held`: the operator paused it; the step waits, selected, for Resume.
+ */
+export type AppendAndRunAction = "ran" | "queued" | "started" | "held";
+
+export interface AppendAndRunResult {
+	step: Step;
+	workflow: Workflow;
+	action: AppendAndRunAction;
+}
+
+/**
+ * Appends an agent step to a workflow and runs it in the SAME session, without
+ * resetting any earlier step — the hub's way to wake a Target's planner
+ * (target-wake.ts; docs/targets.md, "Planner"). Internal: no route calls it.
+ *
+ * `startWorkflow` still refuses a completed or failed workflow (a run from the
+ * top is `restartWorkflow`'s, which resets steps and drops the session); this
+ * is the one path that continues one:
+ *  - completed / failed: only the pending steps are selected (the new one, and
+ *    any left unrun), the workflow goes `running` and the engine advances. A
+ *    failed step stays failed, so a failed workflow ends failed again;
+ *  - running / waiting / recovering: the step is ticked into the selection, so
+ *    the engine picks it up after the step in flight, the gate, or whatever the
+ *    recovery relaunches. Nothing is dispatched here;
+ *  - draft (never started, or a drained selection): started with every pending step;
+ *  - paused (by the operator): appended and ticked, not run — Resume runs it.
+ *
+ * `onAppended` runs in the same transaction as the insert, so whatever it
+ * records about the step (a wake marked delivered) is written together with it
+ * or not at all; a throw there takes the step back out.
+ */
+export async function appendAndRun(
+	workflowId: string,
+	input: { description: string; acceptanceCriteria?: string | null },
+	cfg: HubConfig,
+	log: Logger,
+	options: { onAppended?: (step: Step) => void } = {},
+): Promise<AppendAndRunResult> {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	refuseArchived(workflow);
+	refuseScheduledArmed(workflow);
+	const before = workflow.status;
+	const { step, action } = atomically((): { step: Step; action: AppendAndRunAction } => {
+		const appended = addStep(workflowId, input.description, {
+			acceptanceCriteria: input.acceptanceCriteria ?? null,
+			...APPENDED_STEP_SETTINGS,
+			actor: "hub",
+		});
+		options.onAppended?.(appended);
+		switch (before) {
+			case "completed":
+			case "failed": {
+				// `addStep` has just put it back to draft; select what is left to run
+				// (never a done or failed step, so nothing earlier re-runs) and go.
+				const pending = listSteps(workflowId)
+					.filter((s) => s.status === "pending")
+					.map((s) => s.id);
+				setStepSelection(workflowId, pending);
+				setWorkflowStatus(workflowId, "running");
+				return { step: appended, action: "ran" };
+			}
+			case "running":
+			case "waiting":
+			case "recovering":
+				// A mid-run append is unselected by default (see addStep); this one is
+				// meant to run, so it is ticked — after everything already ahead of it.
+				selectStep(appended.id);
+				return { step: appended, action: "queued" };
+			case "paused":
+				selectStep(appended.id);
+				return { step: appended, action: "held" };
+			default:
+				return { step: appended, action: "started" };
+		}
+	});
+	writeStatusMd(workflowId);
+	log(`workflow ${workflowId}: step ${stepNumber(step)} appended by the hub (${action})`);
+	if (action === "ran") {
+		await advance(workflowId, cfg, log);
+	} else if (action === "started") {
+		const pending = listSteps(workflowId)
+			.filter((s) => s.status === "pending")
+			.map((s) => s.id);
+		await startWorkflow(workflowId, cfg, log, pending);
+	}
+	const updated = getWorkflow(workflowId);
+	if (!updated) throw new WorkflowError("workflow disappeared");
+	return { step: getStep(step.id) ?? step, workflow: updated, action };
+}
+
 function truncateText(s: string | undefined, n = 200): string {
 	const t = String(s ?? "");
 	return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -4007,6 +4118,41 @@ function setWorkflowStatus(id: string, status: WorkflowStatus, options: { manual
 		workflowId: id,
 		data: { from: before, to: status, manual: options.manual === true },
 	});
+	if (statusListener) {
+		// Same reason as the emit above: every transition passes here, so this is
+		// the one place a listener sees them all. Whatever it does must never
+		// break the engine path that changed the status.
+		try {
+			statusListener({ workflowId: id, from: before, to: status, manual: options.manual === true });
+		} catch {
+			// The listener logs its own failures.
+		}
+	}
+}
+
+/** A workflow's status transition, as `setWorkflowStatusListener` sees it. */
+export interface WorkflowStatusChange {
+	workflowId: string;
+	/** Null only if the row was missing before the write. */
+	from: WorkflowStatus | null;
+	to: WorkflowStatus;
+	/** The operator's status override (`forceWorkflowStatus`). */
+	manual: boolean;
+}
+
+export type WorkflowStatusListener = (change: WorkflowStatusChange) => void;
+let statusListener: WorkflowStatusListener | null = null;
+
+/**
+ * Registers the one listener told of every real workflow status transition —
+ * the engine's, the run controls' and the operator's override alike; a
+ * re-write of the same status is not one. Called synchronously right after the
+ * write, possibly inside a transaction, so it must be quick and must not
+ * dispatch anything itself: target-wake.ts queues a row and delivers later.
+ * `null` removes it.
+ */
+export function setWorkflowStatusListener(listener: WorkflowStatusListener | null): void {
+	statusListener = listener;
 }
 
 /** Duration of a step, ms, if both timestamps are present. */
@@ -4856,11 +5002,17 @@ export class WorkflowRecoveringError extends WorkflowError {
 }
 
 /** Who is calling a step mutator: the operator (UI, MCP), target-server (the sync commands) or the recovery API. */
-export type StepActor = "operator" | "server" | "recovery";
+/**
+ * Who changes a workflow's steps. `hub` is the hub itself appending a step to
+ * run (`appendAndRun`, the Targets planner's wakes): like the recovery, it may
+ * add to a workflow while its recovery runs, because the step only queues
+ * behind whatever the recovery relaunches.
+ */
+export type StepActor = "operator" | "server" | "recovery" | "hub";
 
-/** While a recovery runs, only the recovery itself may change the workflow's steps. */
+/** While a recovery runs, only the recovery itself (and the hub's own appends) may change the workflow's steps. */
 function refuseRecovering(workflow: Workflow | null, actor: StepActor | undefined): void {
-	if (workflow?.status === "recovering" && actor !== "recovery") throw new WorkflowRecoveringError();
+	if (workflow?.status === "recovering" && actor !== "recovery" && actor !== "hub") throw new WorkflowRecoveringError();
 }
 
 /** Whether a step that just failed for good gets a recovery instead of failing the workflow. */

@@ -565,6 +565,11 @@ async function caseC6(ctx) {
 	const m1 = milestoneOf(release.target, ids["QA-M1"]);
 	check(m1?.release?.id === release.release.id && m1.release.version === "v0.1.0", `QA-M1 release ${excerpt(m1?.release)}`);
 
+	// Since Targets phase 2 (QA/targets-2, case C4) an operator note on an active
+	// Target with a planner wakes the planner: the hub appends a step to it and
+	// starts it. This script never starts its QA workflows, so the planner is taken
+	// off for the two log writes and put back right after; no wake may appear.
+	expectStatus(await api(ctx, "PUT", `/api/targets/${t}/planner`, { workflowId: null }), 200, "take the planner off for the log writes");
 	expectStatus(await api(ctx, "POST", `/api/targets/${t}/log`, { kind: "operator", message: "QA operator note" }), 201, "log operator");
 	const second = expectStatus(
 		await api(ctx, "POST", `/api/targets/${t}/log`, { kind: "decision", message: "QA decision", milestoneId: ids["QA-M1"] }),
@@ -574,6 +579,12 @@ async function caseC6(ctx) {
 	const top = second.target.log.slice(0, 2).map((e) => [e.kind, e.message]);
 	check(same(top, [["decision", "QA decision"], ["operator", "QA operator note"]]), `log is not newest first: ${excerpt(top)}`);
 	expectError(await api(ctx, "POST", `/api/targets/${t}/log`, { kind: "gossip", message: "QA x" }), 400, "invalid_target", "invalid kind");
+	const back = expectStatus(await api(ctx, "PUT", `/api/targets/${t}/planner`, { workflowId: ids.planner }), 200, "put the planner back").target;
+	check(back.planner?.workflowId === ids.planner, `the planner was not put back: ${excerpt(back.planner)}`);
+	check(!back.log.some((e) => e.kind === "wake"), `a note woke a planner while none was set: ${excerpt(back.log.slice(0, 3))}`);
+	check((back.queuedWakes ?? []).length === 0, `wakes were queued: ${excerpt(back.queuedWakes)}`);
+	const plannerAfter = await getWorkflow(ctx, ids.planner);
+	check(plannerAfter.status === "draft", `the QA planner was started: it is ${plannerAfter.status}`);
 
 	const paused = expectStatus(await api(ctx, "POST", `/api/targets/${t}/planner/pause`), 200, "pause").target;
 	check(paused.plannerPaused === true && paused.displayStatus === "paused" && paused.status === "active", `after pause: ${excerpt({ plannerPaused: paused.plannerPaused, displayStatus: paused.displayStatus, status: paused.status })}`);

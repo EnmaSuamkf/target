@@ -7,7 +7,7 @@ description: >-
   workflow, use the create-workflow skill. Requires the Target hub running
   (npm start) and auth via TARGET MCP tools or curl with the admin token from
   ~/.target/config.json.
-TARGET_SKILL_VERSION: "14"
+TARGET_SKILL_VERSION: "15"
 managedBy: target
 ---
 
@@ -34,6 +34,7 @@ Read `adminToken` from `~/.target/config.json` when using curl. Prefer **Target 
 | Pipelines | `list_pipelines`, `get_pipeline`, `create_pipeline`, `update_pipeline` (saved pipelines stay untrusted until an operator approves them in the hub UI; no MCP tool approves or touches secrets) |
 | Memory | `read_memory` (the operator's standing rules for Target workflows; every agent may read it), `update_memory` (only the build-workflow and create-workflow skills, after the operator approved the exact line) |
 | RCI | `list_resource_sets`, `get_resource_set`, `create_resource_set`, `update_resource_set`, `delete_resource_set`, `get_resource_set_usage`, `scan_resources`, `set_workflow_resource_selections` |
+| Targets | `list_targets`, `get_target`, `create_target`, `update_target`, `set_target_status`, `add_milestone`, `update_milestone`, `move_milestone`, `set_workflow_milestone`, `record_target_release`, `add_target_note`, `set_target_planner`, `pause_target_planner`, `resume_target_planner` (no `delete_target`: deleting a Target is the operator's, in the hub UI). See [Targets and milestones](#targets-and-milestones). |
 
 ## Step create / edit (MCP)
 
@@ -157,8 +158,21 @@ While a workflow is **`recovering`**, its steps cannot be added, edited, moved, 
 | Start | POST | `/api/workflows/:id/start` |
 | Archive | POST | `/api/workflows/:id/archive` (completed/failed only; 409 `not_archivable`) or MCP `archive_workflow` |
 | Unarchive | POST | `/api/workflows/:id/unarchive` or MCP `unarchive_workflow` |
+| Link to a Target milestone | PATCH | `/api/workflows/:id/milestone` body `{ "milestoneId", "order"? }` (`null` takes it out) or MCP `set_workflow_milestone` |
+| Targets | GET | `/api/targets`, `/api/targets/:id` or MCP `list_targets` / `get_target` |
 
 An archived workflow answers 409 `{"error":"archived"}` to start/resume/restart/step run — unarchive it first.
+
+## Targets and milestones
+
+A **Target** is a goal with ordered milestones 1..N; a milestone groups workflows and is done when all of them are completed (its status is derived from theirs; only `skipped` is set by hand). A Target can have a **planner** workflow that the hub wakes when a milestone becomes done or failed, or when the operator adds a note of kind `operator`. Creating a Target with its planner is the `target` skill (`/target`); building a milestone's workflows is the `build-workflow` skill.
+
+- **Link a workflow to a milestone**: `set_workflow_milestone` `{ workflowId, milestoneId, order? }` (order is 1-based among the milestone's workflows; default last). `milestoneId: null` takes it out. A workflow is in at most one milestone; linking it to another moves it.
+- **Linked from the start**: `create_workflow` and `clone_workflow` take `milestoneId`. A clone never inherits its source's milestone: pass `milestoneId` to keep it in the same one.
+- **A planner is never in a milestone**: linking one answers 409 `workflow_is_planner`; a workflow in a milestone cannot become a planner (409 `workflow_in_milestone`).
+- **Read before changing**: `get_target` lists each milestone with its workflows (status, order, progress), releases and the log. Every workflow carries `target`, `milestone`, `milestoneOrder` and `plannerOf` in `get_workflow` / `list_workflows`.
+- **Notes and releases**: `add_target_note` (`kind` decision by default; `operator` wakes the planner), `record_target_release` (version, tag, notes, links).
+- Changing a linked workflow's steps or status changes its milestone's status: completing the last one (or failing one) wakes the Target's planner when the Target is active and has one.
 
 ## Workflow steps (Target engine)
 

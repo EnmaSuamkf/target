@@ -18,6 +18,10 @@ import { test } from "node:test";
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "target-test-targets-routes-"));
 process.env.TARGET_HOME = tmpHome;
 process.env.AWB_HOME = tmpHome;
+// Every hook created here points at a closed port: an operator note wakes the
+// Target's planner (target-wake.ts), and that dispatch must never reach a real
+// broker (awb's default port is the live one's).
+fs.writeFileSync(path.join(tmpHome, "hooks.json"), JSON.stringify({ port: 1, hooks: {} }));
 
 const { loadConfig } = await import("./config.ts");
 const { createServer } = await import("./server.ts");
@@ -159,12 +163,14 @@ test("Targets CRUD: create, list, detail, update and validation", async () => {
 		"name",
 		"planner",
 		"plannerPaused",
+		"queuedWakes",
 		"releaseTagPattern",
 		"releases",
 		"status",
 		"updatedAt",
 		"workdirs",
 	]);
+	assert.deepEqual(target.queuedWakes, [], "nothing is waiting for a planner");
 	assert.equal(target.status, "draft");
 	assert.equal(target.displayStatus, "draft");
 	assert.equal(target.planner, null);
@@ -458,10 +464,18 @@ test("releases, log and planner pause/resume", async () => {
 	const first = await call("POST", `/api/targets/${t}/log`, { kind: "operator", message: "operator note" });
 	assert.equal(first.status, 201, first.text);
 	assert.deepEqual(Object.keys(first.json.entry).sort(), ["createdAt", "id", "kind", "message", "milestoneId"]);
+	// The Target is active with a planner, so the note woke it (target-wake.ts).
+	assert.ok(
+		first.json.target.log.some((e: any) => e.kind === "wake" && e.message === "operator note → planner (step 1)"),
+		"an operator note wakes the planner",
+	);
 	const second = await call("POST", `/api/targets/${t}/log`, { kind: "decision", message: "decided", milestoneId: ids.M2 });
 	assert.equal(second.status, 201);
 	assert.deepEqual(
-		second.json.target.log.slice(0, 2).map((e: any) => [e.kind, e.message, e.milestoneId]),
+		second.json.target.log
+			.filter((e: any) => e.kind !== "wake")
+			.slice(0, 2)
+			.map((e: any) => [e.kind, e.message, e.milestoneId]),
 		[["decision", "decided", ids.M2], ["operator", "operator note", null]],
 		"newest first",
 	);

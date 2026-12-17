@@ -72,7 +72,7 @@
  *   POST   /api/memory/:name/history/:id/restore       → bring an entry back {baseVersion,reason} (client.memory.edit)
  *   GET    /api/targets                                → Targets list with milestone progress; ?q= filters by name/goal, ?archived=exclude|include|only
  *   POST   /api/targets                                → create {name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?, status?} → 201 (client.targets.manage)
- *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner
+ *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner, queuedWakes
  *   PATCH  /api/targets/:id                            → edit the same fields (+ archived) (client.targets.manage)
  *   DELETE /api/targets/:id                            → delete; its workflows are unlinked, its planner archived (client.targets.manage)
  *   POST   /api/targets/:id/milestones                 → add {title, description?, position?, createdBy?} → 201 (client.targets.manage)
@@ -80,9 +80,9 @@
  *   DELETE /api/targets/:id/milestones/:mid            → delete an empty milestone; 409 milestone_not_empty (client.targets.manage)
  *   PUT    /api/targets/:id/milestones/order           → reorder {milestoneIds} (exactly the target's milestones) (client.targets.manage)
  *   POST   /api/targets/:id/releases                   → record {milestoneId, version, tag?, notes?, links?} → 201 (client.targets.manage)
- *   POST   /api/targets/:id/log                        → add {kind, message, milestoneId?} → 201 (client.targets.manage)
+ *   POST   /api/targets/:id/log                        → add {kind, message, milestoneId?} → 201; kind operator wakes the planner (client.targets.manage)
  *   PUT    /api/targets/:id/planner                    → set or clear {workflowId|null} (client.targets.manage)
- *   POST   /api/targets/:id/planner/pause|resume       → pause or resume the planner (client.targets.manage)
+ *   POST   /api/targets/:id/planner/pause|resume       → pause (wakes queue) or resume (queued wakes delivered, in order) (client.targets.manage)
  *   PATCH  /api/workflows/:id/milestone                → link {milestoneId, order?} or unlink {milestoneId: null} (client.targets.manage or client.workflows.manage)
  *   GET    /api/templates                              → list templates (optional ?q= filters by name/tag)
  *   POST   /api/catalog/sync                            → pull the linked server's catalog (operator + a client.*.sync permission; 409 if not linked; 502 if the server is too old)
@@ -319,6 +319,7 @@ import {
 	type TargetInput,
 	type WorkflowTargetLink,
 } from "./targets-store.ts";
+import { deliverPendingWakes, queueOperatorNoteWake } from "./target-wake.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
@@ -1449,6 +1450,19 @@ function sendWorkflowError(res: http.ServerResponse, err: unknown): void {
  * errors of a 400 `invalid_target` and the workflows that keep a milestone from
  * being deleted (409 `milestone_not_empty`). Anything else is a 500.
  */
+/**
+ * Delivers a Target's pending wakes for a route (target-wake.ts). Never
+ * rejects: a wake that could not be delivered stays queued and is logged, and
+ * the change the request made stands.
+ */
+async function deliverWakes(cfg: HubConfig, log: Logger, targetId: string): Promise<void> {
+	try {
+		await deliverPendingWakes(targetId, { cfg, log });
+	} catch (err) {
+		log(`target ${targetId}: wake delivery failed: ${String(err)}`, "warning");
+	}
+}
+
 function sendTargetError(res: http.ServerResponse, err: unknown): void {
 	if (err instanceof TargetStoreError) {
 		const payload: Record<string, unknown> = { error: err.code };
@@ -3256,9 +3270,11 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 
 		if (!parts[3] && req.method === "PATCH") {
 			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
-			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+			readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 				try {
 					updateTarget(targetId, targetInputFrom(body, true));
+					// Back to active (or unarchived): wakes it left pending go out now.
+					await deliverWakes(cfg, log, targetId);
 					sendJson(res, 200, { target: getTargetDetail(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
@@ -3374,9 +3390,12 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 
 		if (parts[3] === "log" && !parts[4] && req.method === "POST") {
 			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
-			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+			readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 				try {
 					const entry = addTargetLog(targetId, { kind: body.kind, message: body.message, milestoneId: body.milestoneId });
+					// An operator note wakes the planner (target-wake.ts); the answer
+					// waits for the delivery, like Start waits for its dispatch.
+					if (queueOperatorNoteWake(targetId, entry)) await deliverWakes(cfg, log, targetId);
 					const { targetId: _targetId, ...publicEntry } = entry;
 					sendJson(res, 201, { entry: publicEntry, target: getTargetDetail(targetId) });
 				} catch (err) {
@@ -3388,7 +3407,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 
 		if (parts[3] === "planner" && !parts[4] && req.method === "PUT") {
 			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
-			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+			readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
 				if (!("workflowId" in body)) {
 					sendJson(res, 400, {
 						error: "invalid_target",
@@ -3398,6 +3417,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				}
 				try {
 					setTargetPlanner(targetId, body.workflowId === "" ? null : (body.workflowId as string | null));
+					// Wakes left pending without a planner go to the new one.
+					await deliverWakes(cfg, log, targetId);
 					sendJson(res, 200, { target: getTargetDetail(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
@@ -3410,10 +3431,14 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
 			try {
 				setTargetPlannerPaused(targetId, parts[4] === "pause");
-				sendJson(res, 200, { target: getTargetDetail(targetId) });
 			} catch (err) {
 				sendTargetError(res, err);
+				return;
 			}
+			// Resume delivers what the pause queued, in order (target-wake.ts); the
+			// answer waits for it, so it no longer lists them as queued.
+			const delivered = parts[4] === "resume" ? deliverWakes(cfg, log, targetId) : Promise.resolve();
+			void delivered.then(() => sendJson(res, 200, { target: getTargetDetail(targetId) }));
 			return;
 		}
 
