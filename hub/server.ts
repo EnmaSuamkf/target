@@ -319,6 +319,7 @@ import {
 	type TargetInput,
 	type WorkflowTargetLink,
 } from "./targets-store.ts";
+import { reportTargetRemoved } from "./target-report.ts";
 import { deliverPendingWakes, queueOperatorNoteWake } from "./target-wake.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
@@ -383,6 +384,7 @@ import {
 	removeStep,
 	removeWorkflow,
 	renameWorkflow,
+	reportWorkflowMeta,
 	restartWorkflow,
 	resolveQueuedReason,
 	resumeWorkflow,
@@ -3287,6 +3289,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
 			try {
 				const deleted = deleteTarget(targetId);
+				// The report server drops it, and learns its workflows are in no Target now.
+				reportTargetRemoved(targetId);
+				for (const id of deleted.unlinkedWorkflowIds) reportWorkflowMeta(id);
 				log(
 					`target '${deleted.target.name}' (${targetId}) deleted — ${deleted.unlinkedWorkflowIds.length} workflow(s) unlinked` +
 						(deleted.archivedPlannerId ? `, planner ${deleted.archivedPlannerId} archived` : ""),
@@ -5057,6 +5062,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			try {
 				const milestoneId = body.milestoneId === "" ? null : (body.milestoneId as string | null);
 				setWorkflowMilestone(workflowId, milestoneId, body.order);
+				// workflow.updated carries target_id/milestone_id (docs/targets.md, "Reporting").
+				reportWorkflowMeta(workflowId);
 				const workflow = getWorkflow(workflowId);
 				if (!workflow) {
 					sendJson(res, 404, { error: "unknown_workflow" });

@@ -12,6 +12,11 @@
  * workflow, so a restart only re-announces a workflow whose content actually
  * changed (or that was never announced at all).
  *
+ * The metadata gained `target_id`/`milestone_id` with Targets reporting
+ * (docs/targets.md, "Reporting"). That changes every workflow's digest, so the
+ * first announce after the upgrade re-sends each workflow once — expected, and
+ * pinned below — and then goes quiet again.
+ *
  * Runs against a throwaway TARGET_HOME/AWB_HOME (its own SQLite file and no
  * registered hooks), so nothing here touches the operator's real ~/.target.
  */
@@ -26,8 +31,9 @@ process.env.TARGET_HOME = tmpHome;
 // Isolate awb too (defensive — keep test hooks out of the real broker).
 process.env.AWB_HOME = tmpHome;
 
-const { getReportedDigests, insertStep, insertWorkflow, open, pendingReportEvents, updateStepDescription } =
+const { getReportedDigests, insertStep, insertWorkflow, open, pendingReportEvents, setReportedDigests, updateStepDescription } =
 	await import("./db.ts");
+const { addMilestone, createTarget, setWorkflowMilestone } = await import("./targets-store.ts");
 const { announceWorkflows, renameWorkflow, resetPlanDigestCacheForTests } = await import("./workflow.ts");
 
 let seq = 0;
@@ -180,4 +186,62 @@ test("reporting disabled: nothing is emitted and no digest is persisted, but a l
 	assert.equal(eventsOf("workflow.plan", workflow.id).length, 1);
 	const digests = getReportedDigests(workflow.id);
 	assert.ok(digests.meta && digests.plan);
+});
+
+test("the Targets fields re-announce a workflow announced before them exactly once", () => {
+	enableReporting();
+	clearQueue();
+	const { workflow } = makeWorkflow(1);
+	announceWorkflows();
+	const [announced] = eventsOf("workflow.updated", workflow.id);
+	assert.ok(announced);
+
+	// What the hub queued before Targets reporting: the same metadata without
+	// target_id/milestone_id, persisted as the digest.
+	const { target_id: _targetId, milestone_id: _milestoneId, ...before } = JSON.parse(announced.payload) as Record<string, unknown>;
+	setReportedDigests(workflow.id, { meta: JSON.stringify(before) });
+	resetPlanDigestCacheForTests();
+	clearQueue();
+
+	announceWorkflows();
+	const updated = eventsOf("workflow.updated", workflow.id);
+	assert.equal(updated.length, 1, "re-announced once with the new fields");
+	const data = JSON.parse(updated[0]!.payload) as Record<string, unknown>;
+	assert.equal(data.target_id, null);
+	assert.equal(data.milestone_id, null);
+	assert.equal(eventsOf("workflow.plan", workflow.id).length, 0, "the plan did not change");
+
+	resetPlanDigestCacheForTests();
+	clearQueue();
+	announceWorkflows();
+	assert.equal(eventsOf("workflow.updated", workflow.id).length, 0, "and then never again");
+});
+
+test("a workflow linked to (or unlinked from) a milestone is re-announced with target_id and milestone_id", () => {
+	enableReporting();
+	clearQueue();
+	const { workflow } = makeWorkflow(1);
+	const { workflow: untouched } = makeWorkflow(1);
+	announceWorkflows();
+	clearQueue();
+
+	const target = createTarget({ name: "Announce target" });
+	const milestone = addMilestone(target.id, { title: "M1" });
+	setWorkflowMilestone(workflow.id, milestone.id);
+	announceWorkflows();
+	let updated = eventsOf("workflow.updated", workflow.id);
+	assert.equal(updated.length, 1);
+	let data = JSON.parse(updated[0]!.payload) as Record<string, unknown>;
+	assert.equal(data.target_id, target.id);
+	assert.equal(data.milestone_id, milestone.id);
+	assert.equal(eventsOf("workflow.updated", untouched.id).length, 0, "an unlinked, unchanged workflow stays silent");
+
+	clearQueue();
+	setWorkflowMilestone(workflow.id, null);
+	announceWorkflows();
+	updated = eventsOf("workflow.updated", workflow.id);
+	assert.equal(updated.length, 1);
+	data = JSON.parse(updated[0]!.payload) as Record<string, unknown>;
+	assert.equal(data.target_id, null);
+	assert.equal(data.milestone_id, null);
 });

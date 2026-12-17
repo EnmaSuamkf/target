@@ -9,6 +9,8 @@
  * wake queue, driven by target-wake.ts) — plus two columns on `workflows`
  * (`milestone_id`, `milestone_order`) that db.ts's `open()` adds, because a
  * workflow belongs to at most one milestone and its Target is the milestone's.
+ * `targets.reported_digest` and `target_log.reported_at` belong to the
+ * activity report (target-report.ts): what was last queued for the server.
  *
  * What is never stored is a milestone's status: `deriveMilestoneStatus` works
  * it out from the linked workflows' statuses on every read, so it can't drift
@@ -320,7 +322,8 @@ export function ensureTargetsSchema(): void {
 			planner_paused INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT,
 			updated_at TEXT,
-			archived_at TEXT NULL
+			archived_at TEXT NULL,
+			reported_digest TEXT NULL
 		);
 		CREATE TABLE IF NOT EXISTS milestones (
 			id TEXT PRIMARY KEY,
@@ -351,7 +354,8 @@ export function ensureTargetsSchema(): void {
 			milestone_id TEXT NULL,
 			kind TEXT NOT NULL,
 			message TEXT NOT NULL,
-			created_at TEXT
+			created_at TEXT,
+			reported_at TEXT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_target_log_target ON target_log(target_id, created_at);
 		CREATE TABLE IF NOT EXISTS target_wakes (
@@ -367,7 +371,18 @@ export function ensureTargetsSchema(): void {
 		);
 		CREATE INDEX IF NOT EXISTS idx_target_wakes_target ON target_wakes(target_id, status, created_at);
 	`);
+	// Reporting (target-report.ts), added after the tables first shipped: a
+	// database from then gets the columns here. Existing log entries start
+	// unreported, so the first report pass sends them once.
+	addColumnIfMissing(db, "targets", "reported_digest", "reported_digest TEXT NULL");
+	addColumnIfMissing(db, "target_log", "reported_at", "reported_at TEXT NULL");
+	db.exec("CREATE INDEX IF NOT EXISTS idx_target_log_unreported ON target_log(created_at) WHERE reported_at IS NULL");
 	ensured.add(db);
+}
+
+function addColumnIfMissing(db: DatabaseSync, table: string, column: string, definition: string): void {
+	const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+	if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
 }
 
 
@@ -1392,6 +1407,97 @@ export function markTargetWakeDelivered(id: string, plannerStepId: string, at: s
 /** The first line of a wake's message: the note, or the milestone's headline. */
 function wakeSummary(wake: TargetWake): string {
 	return wake.message.split("\n", 1)[0] ?? "";
+}
+
+// --- Reporting (target-report.ts) ------------------------------------------
+
+/** One milestone as a report snapshot needs it. */
+export interface TargetReportMilestone {
+	milestone: Milestone;
+	status: MilestoneStatus;
+	/** Its linked workflows, in milestone order. */
+	workflowIds: string[];
+	/** Its latest release, or null. */
+	release: TargetRelease | null;
+}
+
+/** Everything a Target's report snapshot is built from. */
+export interface TargetReportSource {
+	target: Target;
+	/** In position order. */
+	milestones: TargetReportMilestone[];
+	/** Digest of the last snapshot queued for reporting; null when none was. */
+	reportedDigest: string | null;
+}
+
+/**
+ * Every Target (or the one `targetId` names) with its milestones, their
+ * workflows and latest releases, in four queries whatever the count: the
+ * report pass reads this on every tick.
+ */
+export function targetReportSources(targetId?: string): TargetReportSource[] {
+	ensureTargetsSchema();
+	const database = open();
+	const params: string[] = targetId === undefined ? [] : [targetId];
+	const where = targetId === undefined ? "" : "WHERE target_id = ?";
+	const targetRows = (
+		targetId === undefined
+			? database.prepare("SELECT * FROM targets ORDER BY created_at, rowid").all()
+			: database.prepare("SELECT * FROM targets WHERE id = ?").all(targetId)
+	) as Record<string, unknown>[];
+	if (targetRows.length === 0) return [];
+	const milestones = (
+		database.prepare(`SELECT * FROM milestones ${where} ORDER BY position, created_at, rowid`).all(...params) as Record<
+			string,
+			unknown
+		>[]
+	).map(rowToMilestone);
+	const linked = linkedWorkflows(milestones.map((m) => m.id));
+	const latest = new Map<string, TargetRelease>();
+	const releases = (
+		database
+			.prepare(`SELECT * FROM target_releases ${where} ORDER BY created_at DESC, rowid DESC`)
+			.all(...params) as Record<string, unknown>[]
+	).map(rowToRelease);
+	for (const release of releases) if (!latest.has(release.milestoneId)) latest.set(release.milestoneId, release);
+	return targetRows.map((row) => {
+		const target = rowToTarget(row);
+		return {
+			target,
+			milestones: milestones
+				.filter((m) => m.targetId === target.id)
+				.map((milestone) => ({
+					milestone,
+					status: statusOf(milestone, linked),
+					workflowIds: (linked.get(milestone.id) ?? []).map((w) => w.id),
+					release: latest.get(milestone.id) ?? null,
+				})),
+			reportedDigest: row.reported_digest == null ? null : String(row.reported_digest),
+		};
+	});
+}
+
+/** Records the digest of the snapshot just queued for a Target. Leaves `updated_at` alone. */
+export function setTargetReportedDigest(targetId: string, digest: string): void {
+	ensureTargetsSchema();
+	open().prepare("UPDATE targets SET reported_digest = ? WHERE id = ?").run(digest, targetId);
+}
+
+/** Log entries never queued for reporting, oldest first, at most `limit`. */
+export function unreportedTargetLog(limit: number): TargetLogEntry[] {
+	ensureTargetsSchema();
+	return (
+		open()
+			.prepare("SELECT * FROM target_log WHERE reported_at IS NULL ORDER BY created_at, rowid LIMIT ?")
+			.all(limit) as Record<string, unknown>[]
+	).map(rowToLog);
+}
+
+/** Marks log entries as queued for reporting, so no later pass sends them again. */
+export function markTargetLogReported(ids: readonly string[], at: string = now()): void {
+	ensureTargetsSchema();
+	const update = open().prepare("UPDATE target_log SET reported_at = ? WHERE id = ?");
+	for (const id of ids) update.run(at, id);
 }
 
 // --- Read models ---------------------------------------------------------

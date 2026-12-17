@@ -38,7 +38,7 @@ import {
 } from "./awb.ts";
 import { effectiveDockerMounts, syncWorkflowDockerMounts } from "./docker-mounts.ts";
 import { parseJudgeVerdict } from "./judge-verdict.ts";
-import { loadReportConfig, targetDir, type HubConfig } from "./config.ts";
+import { targetDir, type HubConfig, type ReportConfig } from "./config.ts";
 import { readConversationPreview, type ConversationSummary } from "./conversations.ts";
 import { emit as reportEmit } from "./reporter.ts";
 import { recordHubNote } from "./step-notes.ts";
@@ -58,7 +58,7 @@ import {
 import { storeStandaloneReport } from "./standalone-report.ts";
 import { listWorkflowResourceSelections, setWorkflowResourceSelections } from "./rci-store.ts";
 import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store.ts";
-import { requireMilestoneForLink, setWorkflowMilestone } from "./targets-store.ts";
+import { getMilestone, requireMilestoneForLink, setWorkflowMilestone } from "./targets-store.ts";
 import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
 import {
 	atomically,
@@ -1446,6 +1446,8 @@ export function createWorkflow(
 			recovery_model: options.recoveryModel ?? null,
 		},
 	});
+	// Created into a milestone: the server learns its Target right away.
+	if (options.milestoneId) reportWorkflowMeta(workflow.id);
 	return getWorkflow(workflow.id) ?? workflow;
 }
 
@@ -1485,15 +1487,53 @@ export function updateWorkflowDockerMounts(workflowId: string, mounts: string[])
 
 /**
  * The metadata a `workflow.updated` reports (and its digest is taken over):
- * name, agent, runtime, and Failure recovery's model (null = the CLI default).
+ * name, agent, runtime, Failure recovery's model (null = the CLI default), and
+ * the Targets milestone it is in with that milestone's Target (both null when
+ * it is in none; docs/targets.md, "Reporting"). A Target's planner sits in no
+ * milestone, so it reports both null: the snapshot names it.
  */
 function workflowReportMeta(workflow: Workflow): Record<string, unknown> {
+	const milestone = workflow.milestoneId ? getMilestone(workflow.milestoneId) : null;
 	return {
 		name: workflow.name,
 		agent_name: workflow.agentName,
 		...workflowRuntimeMeta(workflow.hookUrl),
 		recovery_model: workflow.recoveryModel ?? null,
+		target_id: milestone?.targetId ?? null,
+		milestone_id: milestone?.id ?? null,
 	};
+}
+
+/**
+ * Queues a `workflow.updated` with the workflow's metadata unless it is the
+ * one last queued for it (the persisted `reported_meta_digest`), and records
+ * it. Shared by the startup announce and by the changes that report on the
+ * spot: a workflow put in or taken out of a milestone. A no-op while
+ * reporting is off, so the digest stays and a later announce still sends it.
+ */
+function announceWorkflowMeta(workflow: Workflow, rc: ReportConfig): void {
+	const data = workflowReportMeta(workflow);
+	const digest = JSON.stringify(data);
+	if (getReportedDigests(workflow.id).meta === digest) return;
+	reportEmit("workflow.updated", { workflowId: workflow.id, data }, rc);
+	setReportedDigests(workflow.id, { meta: digest });
+}
+
+/**
+ * Reports a workflow's metadata now if it changed (see `announceWorkflowMeta`).
+ * Called after its Targets link changes: the milestone route, a Target's
+ * deletion (which unlinks its workflows) and a workflow created into a
+ * milestone. Never throws.
+ */
+export function reportWorkflowMeta(workflowId: string): void {
+	const rc = loadEffectiveReportConfig();
+	if (!rc.enabled) return;
+	try {
+		const workflow = getWorkflow(workflowId);
+		if (workflow) announceWorkflowMeta(workflow, rc);
+	} catch {
+		// Reporting is best-effort: the next startup announce catches it up.
+	}
 }
 
 /**
@@ -1578,12 +1618,7 @@ export function announceWorkflows(): void {
 	if (!rc.enabled) return;
 	for (const workflow of listWorkflows()) {
 		try {
-			const data = workflowReportMeta(workflow);
-			const digest = JSON.stringify(data);
-			if (getReportedDigests(workflow.id).meta !== digest) {
-				reportEmit("workflow.updated", { workflowId: workflow.id, data }, rc);
-				setReportedDigests(workflow.id, { meta: digest });
-			}
+			announceWorkflowMeta(workflow, rc);
 		} catch {
 			// Reporting is best-effort: one workflow's metadata failing to build
 			// must not stop the rest of the loop from being checked.
@@ -4078,9 +4113,15 @@ function planStep(step: Step): Record<string, unknown> {
  * that genuinely changed while the hub was down still goes out. The persisted
  * digest is written on every successful emit, from any caller, not just the
  * startup announce — that's what keeps it correct between restarts.
+ *
+ * Decided by the effective report config, like every other emit: a hub linked
+ * only by device link (no legacy URL) reports its plans to the linked server.
+ * It used to read the legacy config, so such a hub never sent `workflow.plan`
+ * and the dashboard drew its workflows without steps. An unlinked hub gets the
+ * legacy config back from `loadEffectiveReportConfig`, so nothing changes there.
  */
 function reportPlan(workflow: Workflow, steps: readonly Step[]): void {
-	const rc = loadReportConfig();
+	const rc = loadEffectiveReportConfig();
 	if (!rc.enabled) return;
 	try {
 		const payload = planPayload(workflow, steps);

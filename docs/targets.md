@@ -30,10 +30,10 @@ installs it in every agent harness with the other Target skills.
 
 | Table | Columns |
 | --- | --- |
-| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable) |
+| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)) |
 | `milestones` | `id`, `target_id`, `position`, `title`, `description`, `created_by` (`operator`/`planner`), `skipped` (0/1), `created_at`, `updated_at` |
 | `target_releases` | `id`, `target_id`, `milestone_id`, `version`, `tag`, `notes`, `links` (JSON `[{label, url}]`), `created_at` |
-| `target_log` | `id`, `target_id`, `milestone_id` (nullable), `kind`, `message`, `created_at` |
+| `target_log` | `id`, `target_id`, `milestone_id` (nullable), `kind`, `message`, `created_at`, `reported_at` (nullable, see [Reporting](#reporting)) |
 | `target_wakes` | `id`, `target_id`, `milestone_id` (nullable), `reason` (`milestone_done`/`milestone_failed`/`operator_note`), `message`, `status` (`pending`/`delivered`), `created_at`, `delivered_at` (nullable), `planner_step_id` (nullable). The planner's durable wake queue, see [Planner](#planner). |
 
 The link lives on the workflow: `workflows.milestone_id` and
@@ -310,6 +310,121 @@ operator's session can close. It also has `/target status`, `note`, `link`,
 git tags created only through a tag pipeline named in the memory
 (`build-workflow`, §5.5).
 
+## Reporting
+
+The hub reports its Targets to target-server through the activity report
+(`/ingest`, [`docs/report-server.es.html`](report-server.es.html) §7), so the
+server's dashboard can show them. The events go through the same durable queue
+as every other event (`hub/reporter.ts` `emit`, flushed by the daemon) and are
+decided by the **effective** report config (`loadEffectiveReportConfig()` in
+`hub/remote-config.ts`): a device-linked hub reports to its linked server, an
+unlinked one to its legacy URL, and nothing is queued while reporting is off.
+The code is `hub/target-report.ts`.
+
+| Kind | `workflow_id` | `data` | When |
+| --- | --- | --- | --- |
+| `target.snapshot` | `null` | the Target as the dashboard shows it (below) | its snapshot differs from the last one queued |
+| `target.log` | `null` | `{ target_id, milestone_id (or null), kind, message, created_at }` | once per `target_log` row |
+| `target.removed` | `null` | `{ target_id }` | the Target is deleted |
+| `workflow.updated` | the workflow | the existing metadata plus `target_id` and `milestone_id` | as before, and when the workflow joins, moves to or leaves a milestone |
+
+`session_id` is `null` on the three `target.*` events.
+
+### target.snapshot
+
+```json
+{
+  "target_id": "…",
+  "name": "LFC AI Planner",
+  "status": "active",
+  "planner_paused": false,
+  "goal": "…",
+  "done_criteria": "…",
+  "planner_workflow_id": "… or null",
+  "release_tag_pattern": "lfc-ai-planner-v0.N.0",
+  "milestones": [
+    {
+      "milestone_id": "…",
+      "position": 1,
+      "title": "Live status",
+      "status": "done",
+      "created_by": "planner",
+      "skipped": false,
+      "workflow_ids": ["…", "…"],
+      "release": { "version": "v0.1.0", "tag": "lfc-ai-planner-v0.1.0", "created_at": "…" }
+    }
+  ],
+  "updated_at": "…"
+}
+```
+
+- `status` is the Target's stored status (`draft`, `active`, `achieved`,
+  `abandoned`); paused is the separate `planner_paused` flag.
+- Milestones come in position order. Each `status` is the
+  [derived status](#derived-milestone-status), `workflow_ids` lists its
+  workflows in milestone order, and `release` is its latest release or `null`.
+- `updated_at` is the Target's own `updated_at`.
+- **Never reported:** `instructions` and `workdirs`. Free-text instructions can
+  carry paths and internal rules. Neither are the milestones' descriptions, the
+  releases' notes and links, or the wake queue.
+- `goal` and `done_criteria` are cut to **600** characters. A cut text ends
+  in `…`, which counts as one of the 600.
+
+**When it is sent.** The daemon runs one report pass (`reportTargets`) on every
+report tick, right before the flush. It builds every Target's snapshot and
+queues the ones that changed. A Target changes in many places: its routes, the
+planner's MCP calls, the wakes, a linked workflow's status, a workflow that is
+deleted. One pass that compares sees all of them, so there is no emit at each
+change. Several changes between two ticks make one snapshot.
+
+**Deduplication.** A snapshot goes out only when the SHA-256 of its data differs
+from the last one queued. The digest is kept in memory (the fast path) and in
+`targets.reported_digest`, so an unchanged Target is not re-sent after a
+restart either. Changes that move `updated_at` (a log entry, for example) do
+change the snapshot.
+
+### target.log
+
+One event per `target_log` row: the operator's notes, the planner's decisions,
+releases, wakes and failures alike. `message` is cut to **500** characters
+(ending in `…` when cut). A row is marked `reported_at` once queued and never
+sent again. The pass queues at most 500 rows per tick, oldest first. Rows
+written while reporting was off, and the rows of a hub that had Targets before
+reporting existed, go out on the first pass after reporting is on.
+
+### target.removed
+
+Queued by `DELETE /api/targets/:id` right after the delete, with
+`{ target_id }`. The workflows the delete unlinked get a `workflow.updated` with
+`target_id` and `milestone_id` both `null`. A Target deleted while reporting is
+off is not announced later; the server keeps its last snapshot.
+
+### workflow.updated
+
+`workflowReportMeta` (`hub/workflow.ts`) adds two fields to the existing ones
+(`name`, `agent_name`, `agent`, `sandbox`, `image`, `recovery_model`):
+
+| Field | Value |
+| --- | --- |
+| `target_id` | the Target of the milestone the workflow is in, or `null` |
+| `milestone_id` | that milestone, or `null` |
+
+A Target's planner is in no milestone, so it reports both `null`; the snapshot
+names it in `planner_workflow_id`. The event is queued, if the metadata changed,
+when `PUT /api/workflows/:id/milestone` links, moves or unlinks the workflow,
+when a workflow is created (or cloned) into a milestone, and for the workflows a
+Target's deletion unlinks. The startup announce compares against the same
+persisted digest (`reported_meta_digest`). Adding the two fields changed every
+workflow's digest, so the **first daemon start after the upgrade re-announces
+every workflow once**, and then only the ones that change.
+
+### workflow.plan on a linked hub
+
+`reportPlan` (`hub/workflow.ts`) now decides with the effective config too. It
+used to read the legacy one, so a hub linked only by device link (no legacy
+URL) never sent `workflow.plan`, and the dashboard drew its workflows (a
+Target's among them) without steps. An unlinked hub behaves as before.
+
 ## Phases
 
 1. **Targets kept by hand**: the model, the API, the MCP tools, the Targets tab
@@ -319,4 +434,4 @@ git tags created only through a tag pipeline named in the memory
    paused; the `/target` skill and the release step of `build-workflow` record
    releases.
 3. **target-server**: the read-only Targets view on the server and the
-   `target.*` report events.
+   `target.*` report events (the hub side is [Reporting](#reporting)).

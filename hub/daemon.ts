@@ -18,6 +18,7 @@ import { emitHeartbeat, flush } from "./reporter.ts";
 import { startScheduler } from "./scheduler.ts";
 import { initSyncStateCache, runSyncTick } from "./sync.ts";
 import { createServer } from "./server.ts";
+import { reportTargets } from "./target-report.ts";
 import { deliverAllPendingWakes, installTargetWakes } from "./target-wake.ts";
 import { retryRemoteDisconnect } from "./device-link-client.ts";
 import {
@@ -178,6 +179,13 @@ export function startHub(): void {
 			} catch (err) {
 				log(`workflow announce failed: ${String(err)}`, "warning");
 			}
+		}
+		// Targets whose snapshot changed and log entries not sent yet (target-report.ts),
+		// queued right before the flush so they leave on this tick.
+		try {
+			reportTargets(current);
+		} catch (err) {
+			log(`target report failed: ${String(err)}`, "warning");
 		}
 		try {
 			emitHeartbeat({ workflowsTotal: listWorkflows().length, uptimeMs: Date.now() - startedAt }, current);

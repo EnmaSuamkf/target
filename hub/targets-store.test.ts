@@ -168,6 +168,8 @@ test("an existing database without the tables and columns is upgraded in place b
 		"created_at",
 		"updated_at",
 		"archived_at",
+		// What target-report.ts last queued for the report server.
+		"reported_digest",
 	]);
 	assert.deepEqual(columns("milestones"), [
 		"id",
@@ -190,7 +192,7 @@ test("an existing database without the tables and columns is upgraded in place b
 		"links",
 		"created_at",
 	]);
-	assert.deepEqual(columns("target_log"), ["id", "target_id", "milestone_id", "kind", "message", "created_at"]);
+	assert.deepEqual(columns("target_log"), ["id", "target_id", "milestone_id", "kind", "message", "created_at", "reported_at"]);
 	assert.deepEqual(listTargets(), []);
 	assert.deepEqual(workflowTargetLink("legacy-wf"), { target: null, milestone: null, milestoneOrder: null, plannerOf: null });
 });
