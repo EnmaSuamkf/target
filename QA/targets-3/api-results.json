@@ -1,0 +1,369 @@
+{
+  "generatedAt": "2026-12-17T10:52:07.923Z",
+  "hub": "http://127.0.0.1:8993",
+  "qaHome": "/tmp/target-qa-8993",
+  "targetDir": "/home/lenovo/Documentos/target",
+  "planned": 7,
+  "passed": 7,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Snapshot on create: exact fields, milestones in order, no instructions or workdirs",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 29549,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets",
+          "status": 201,
+          "excerpt": "{\"target\":{\"id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"QA goal: the hub reports this Target to the server.\",\"don… (556 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a/milestones",
+          "status": 201,
+          "excerpt": "{\"milestone\":{\"id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 first\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},\"… (939 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a/milestones",
+          "status": 201,
+          "excerpt": "{\"milestone\":{\"id\":\"cc14c398-1b31-44f8-a2e5-ea3b643b3f94\",\"position\":2,\"title\":\"QA-M2 second\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},… (1127 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"QA goal: the hub reports this Target to the server.\",\"don… (928 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "target.snapshot",
+          "value": "{\"seq\":0,\"kind\":\"target.snapshot\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"planner_paused\":false,\"goal\":\"QA goal: the hub reports this Target to the server.\",\"done_criteria\":\"QA done: the sink received every event.\",\"planner_workflow_id\":null,\"release_tag_pattern\":\"QA-t3-v0.N.0\",\"milestones\":[{\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 first\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null},{\"milestone_id\":\"cc14c398-1b31-44f8-a2e5-ea3b643b3f94\",\"position\":2,\"title\":\"QA-M2 second\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null}],\"updated_at\":\"2026-12-17T10:45:38.351Z\"}}"
+        }
+      ],
+      "details": {
+        "leakCheck": {
+          "eventsScanned": 2,
+          "leaks": []
+        },
+        "leakCheckAtEnd": {
+          "eventsScanned": 30,
+          "leaks": 0
+        }
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Dedup and change: nothing for 3 flushes, then a snapshot per rename and per link",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 149714,
+      "requests": [
+        {
+          "method": "PATCH",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a/milestones/7fde5994-d1d1-4a51-831a-3a14c588c27e",
+          "status": 200,
+          "excerpt": "{\"milestone\":{\"id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 renamed\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null}… (1130 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"name\":\"QA-W3\",\"agentName\":\"qa-w3-6dda4fc7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (982 chars)"
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/6dda4fc7-1d6d-4561-aa69-94870e2f42e9/steps",
+          "status": 200,
+          "excerpt": "{\"step\":{\"id\":\"58f5ac2a-42c5-42c7-b506-1543900d8780\",\"workflowId\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null… (986 chars)"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/workflows/6dda4fc7-1d6d-4561-aa69-94870e2f42e9/milestone",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"name\":\"QA-W3\",\"agentName\":\"qa-w3-6dda4fc7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (1130 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "no change",
+          "value": "{\"flushesWaited\":3,\"newSnapshots\":0}"
+        },
+        {
+          "label": "snapshot after the rename",
+          "value": "{\"seq\":5,\"kind\":\"target.snapshot\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"planner_paused\":false,\"goal\":\"QA goal: the hub reports this Target to the server.\",\"done_criteria\":\"QA done: the sink received every event.\",\"planner_workflow_id\":null,\"release_tag_pattern\":\"QA-t3-v0.N.0\",\"milestones\":[{\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 renamed\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null},{\"milestone_id\":\"cc14c398-1b31-44f8-a2e5-ea3b643b3f94\",\"position\":2,\"title\":\"QA-M2 second\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null}],\"updated_at\":\"2026-12-17T10:47:37.994Z\"}}"
+        },
+        {
+          "label": "snapshot after the link",
+          "value": "{\"seq\":12,\"kind\":\"target.snapshot\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"planner_paused\":false,\"goal\":\"QA goal: the hub reports this Target to the server.\",\"done_criteria\":\"QA done: the sink received every event.\",\"planner_workflow_id\":null,\"release_tag_pattern\":\"QA-t3-v0.N.0\",\"milestones\":[{\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 renamed\",\"status\":\"ready\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\"],\"release\":null},{\"milestone_id\":\"cc14c398-1b31-44f8-a2e5-ea3b643b3f94\",\"position\":2,\"title\":\"QA-M2 second\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null}],\"updated_at\":\"2026-12-17T10:48:08.071Z\"}}"
+        }
+      ],
+      "details": {
+        "quietFlushes": [
+          "2026-12-17T10:46:37.558Z",
+          "2026-12-17T10:47:07.557Z",
+          "2026-12-17T10:47:37.559Z"
+        ]
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Log and truncation: target.log message cut to 500, goal cut to 600",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 60082,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a/log",
+          "status": 201,
+          "excerpt": "{\"entry\":{\"id\":\"c0e426bc-6a2d-4987-8e00-aa24f1279f00\",\"milestoneId\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"kind\":\"decision\",\"message\":\"QA-log abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefg… (2811 chars)"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a",
+          "status": 200,
+          "excerpt": "{\"target\":{\"id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"goal\":\"QA-goal 0123456789012345678901234567890123456789012345678… (2683 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "target.log",
+          "value": "{\"seq\":15,\"kind\":\"target.log\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"kind\":\"decision\",\"message\":\"QA-log abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabc…[500 chars]\",\"created_at\":\"2026-12-17T10:48:37.608Z\"}}"
+        },
+        {
+          "label": "snapshot with the long goal",
+          "value": "{\"seq\":17,\"kind\":\"target.snapshot\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"planner_paused\":false,\"goal\":\"QA-goal 0123456789012345678901234567890123456789012345678901…[600 chars]\",\"done_criteria\":\"QA done: the sink received every event.\",\"planner_workflow_id\":null,\"release_tag_pattern\":\"QA-t3-v0.N.0\",\"milestones\":[{\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 renamed\",\"status\":\"ready\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\"],\"release\":null},{\"milestone_id\":\"cc14c398-1b31-44f8-a2e5-ea3b643b3f94\",\"position\":2,\"title\":\"QA-M2 second\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null}],\"updated_at\":\"2026-12-17T10:49:07.652Z\"}}"
+        }
+      ],
+      "details": {
+        "logMessageLength": 500,
+        "goalLength": 600
+      }
+    },
+    {
+      "id": "C4",
+      "title": "Removed: DELETE /api/targets/:id sends target.removed",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 90121,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets",
+          "status": 201,
+          "excerpt": "{\"target\":{\"id\":\"f55490ce-c4e5-4c5a-98b6-90d72d16e7a2\",\"name\":\"QA-T3-del\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"re… (388 chars)"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/targets/f55490ce-c4e5-4c5a-98b6-90d72d16e7a2",
+          "status": 200,
+          "excerpt": "{\"ok\":true,\"unlinkedWorkflowIds\":[],\"archivedPlannerId\":null}"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "snapshot before the delete",
+          "value": "{\"seq\":19,\"kind\":\"target.snapshot\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"f55490ce-c4e5-4c5a-98b6-90d72d16e7a2\",\"name\":\"QA-T3-del\",\"status\":\"draft\",\"planner_paused\":false,\"goal\":\"\",\"done_criteria\":\"\",\"planner_workflow_id\":null,\"release_tag_pattern\":\"\",\"milestones\":[],\"updated_at\":\"2026-12-17T10:49:37.690Z\"}}"
+        },
+        {
+          "label": "target.removed",
+          "value": "{\"seq\":21,\"kind\":\"target.removed\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"f55490ce-c4e5-4c5a-98b6-90d72d16e7a2\"}}"
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C5",
+      "title": "workflow.updated carries target_id and milestone_id, null after unlinking",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 30040,
+      "requests": [
+        {
+          "method": "PUT",
+          "path": "/api/workflows/6dda4fc7-1d6d-4561-aa69-94870e2f42e9/milestone",
+          "status": 200,
+          "excerpt": "{\"workflow\":{\"id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"name\":\"QA-W3\",\"agentName\":\"qa-w3-6dda4fc7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (982 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "workflow.updated after the link",
+          "value": "{\"seq\":11,\"kind\":\"workflow.updated\",\"workflow_id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"session_id\":null,\"data\":{\"name\":\"QA-W3\",\"agent_name\":\"qa-w3-6dda4fc7\",\"agent\":\"claude\",\"sandbox\":\"host\",\"image\":null,\"recovery_model\":null,\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\"}}"
+        },
+        {
+          "label": "workflow.updated after the unlink",
+          "value": "{\"seq\":24,\"kind\":\"workflow.updated\",\"workflow_id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"session_id\":null,\"data\":{\"name\":\"QA-W3\",\"agent_name\":\"qa-w3-6dda4fc7\",\"agent\":\"claude\",\"sandbox\":\"host\",\"image\":null,\"recovery_model\":null,\"target_id\":null,\"milestone_id\":null}}"
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C6",
+      "title": "workflow.plan reaches the sink through the effective config",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1,
+      "requests": [],
+      "excerpts": [
+        {
+          "label": "workflow.plan",
+          "value": "{\"seq\":10,\"kind\":\"workflow.plan\",\"workflow_id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"session_id\":null,\"data\":{\"name\":\"QA-W3\",\"status\":\"draft\",\"status_manual\":false,\"recovery_model\":null,\"steps\":[{\"step_id\":\"58f5ac2a-42c5-42c7-b506-1543900d8780\",\"kind\":\"task\",\"order_index\":0,\"description\":\"QA-W3 step: never run (QA of the Targets report).\",\"status\":\"pending\",\"phase\":\"exec\",\"acceptance_criteria\":null,\"manual_review\":false,\"use_subagent\":false,\"manual_run\":false,\"max_retries\":0,\"retry_count\":0,\"recover_on_failure\":false,\"max_recoveries\":1,\"recovery_count\":0,\"retry_at\":null,\"selected\":true,\"started_at\":null,\"finished_at\":null}]}}"
+        }
+      ],
+      "details": {
+        "unitTest": "hub/report-plan-config.test.ts: device-linked hub without a legacy URL: workflow.plan goes out through the link"
+      }
+    },
+    {
+      "id": "C7",
+      "title": "Release in the snapshot: M1 release { version, tag, created_at }",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 30043,
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a/releases",
+          "status": 201,
+          "excerpt": "{\"release\":{\"id\":\"38d4b43f-f09d-4511-9196-7c2858112778\",\"milestoneId\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"version\":\"v0.1.0\",\"tag\":\"QA-tag\",\"notes\":\"\",\"links\":[],\"createdAt\":\"2026-12-17T10:51:37.85… (3286 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "snapshot with the release",
+          "value": "{\"seq\":27,\"kind\":\"target.snapshot\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"planner_paused\":false,\"goal\":\"QA-goal 0123456789012345678901234567890123456789012345678901…[600 chars]\",\"done_criteria\":\"QA done: the sink received every event.\",\"planner_workflow_id\":null,\"release_tag_pattern\":\"QA-t3-v0.N.0\",\"milestones\":[{\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"position\":1,\"title\":\"QA-M1 renamed\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":{\"version\":\"v0.1.0\",\"tag\":\"QA-tag\",\"created_at\":\"2026-12-17T10:51:37.852Z\"}},{\"milestone_id\":\"cc14c398-1b31-44f8-a2e5-ea3b643b3f94\",\"position\":2,\"title\":\"QA-M2 second\",\"status\":\"planned\",\"created_by\":\"operator\",\"skipped\":false,\"workflow_ids\":[],\"release\":null}],\"updated_at\":\"2026-12-17T10:51:37.852Z\"}}"
+        },
+        {
+          "label": "target.log of the release",
+          "value": "{\"seq\":28,\"kind\":\"target.log\",\"workflow_id\":null,\"session_id\":null,\"data\":{\"target_id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"milestone_id\":\"7fde5994-d1d1-4a51-831a-3a14c588c27e\",\"kind\":\"release\",\"message\":\"Release v0.1.0 (tag QA-tag) recorded for M1 · QA-M1 renamed.\",\"created_at\":\"2026-12-17T10:51:37.852Z\"}}"
+        }
+      ],
+      "details": {}
+    }
+  ],
+  "sink": {
+    "url": "http://127.0.0.1:8997/ingest",
+    "batches": 13,
+    "batchesWithQaBearer": 13,
+    "firstBatchAt": "2026-12-17T10:46:07.549Z",
+    "lastBatchAt": "2026-12-17T10:52:07.595Z",
+    "events": 30,
+    "kinds": {
+      "target.snapshot": 8,
+      "heartbeat": 13,
+      "workflow.plan": 2,
+      "workflow.created": 1,
+      "step.added": 1,
+      "workflow.updated": 2,
+      "target.log": 2,
+      "target.removed": 1
+    },
+    "unreadableBodies": 0
+  },
+  "durationMs": 389626,
+  "setupError": null,
+  "reportSettings": {
+    "before": {
+      "enabled": false,
+      "url": "",
+      "tokenConfigured": false,
+      "intervalMs": 30000,
+      "includeConversations": "digest",
+      "updatedAt": null,
+      "envConfigured": true
+    },
+    "set": {
+      "enabled": true,
+      "url": "http://127.0.0.1:8997/ingest",
+      "token": "[REDACTED]",
+      "intervalMs": 2000,
+      "includeConversations": "off"
+    },
+    "afterCleanup": {
+      "status": 200,
+      "enabled": false,
+      "url": "",
+      "disabled": true
+    }
+  },
+  "preclean": {
+    "targetsDeleted": [],
+    "workflowsDeleted": []
+  },
+  "cleanup": {
+    "data": {
+      "targetsDeleted": [
+        "QA-T3"
+      ],
+      "workflowsDeleted": [
+        "QA-W3"
+      ],
+      "errors": []
+    },
+    "targetsLeft": [],
+    "workflowsLeft": [],
+    "reportSettings": {
+      "status": 200,
+      "enabled": false,
+      "url": "",
+      "disabled": true
+    },
+    "sink": "closed",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/api/targets?archived=include",
+        "status": 200,
+        "excerpt": "{\"targets\":[{\"id\":\"8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a\",\"name\":\"QA-T3\",\"status\":\"active\",\"displayStatus\":\"active\",\"plannerPaused\":false,\"plannerWorkflowId\":null,\"milestoneCount\":2,\"milestonesDone\":0,… (422 chars)"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/targets/8aa0f0ae-d56c-4d07-a2ee-f5a89b56066a",
+        "status": 200,
+        "excerpt": "{\"ok\":true,\"unlinkedWorkflowIds\":[],\"archivedPlannerId\":null}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "status": 200,
+        "excerpt": "{\"workflows\":[{\"id\":\"6dda4fc7-1d6d-4561-aa69-94870e2f42e9\",\"name\":\"QA-W3\",\"agentName\":\"qa-w3-6dda4fc7\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (985 chars)"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/workflows/6dda4fc7-1d6d-4561-aa69-94870e2f42e9",
+        "status": 200,
+        "excerpt": "{\"ok\":true}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/targets?archived=include",
+        "status": 200,
+        "excerpt": "{\"targets\":[]}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "status": 200,
+        "excerpt": "{\"workflows\":[]}"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/settings/report",
+        "status": 200,
+        "excerpt": "{\"settings\":{\"enabled\":false,\"url\":\"\",\"tokenConfigured\":true,\"intervalMs\":30000,\"includeConversations\":\"off\",\"updatedAt\":\"2026-12-17T10:52:07.921Z\",\"envConfigured\":false}}"
+      },
+      {
+        "method": "GET",
+        "path": "/api/settings/report",
+        "status": 200,
+        "excerpt": "{\"settings\":{\"enabled\":false,\"url\":\"\",\"tokenConfigured\":true,\"intervalMs\":30000,\"includeConversations\":\"off\",\"updatedAt\":\"2026-12-17T10:52:07.921Z\",\"envConfigured\":false}}"
+      }
+    ]
+  }
+}

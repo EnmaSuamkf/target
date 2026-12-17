@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>QA report · Targets 3/4 · target (Targets reported to target-server, PR of target)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:#1f2430;max-width:1100px;margin:24px auto;padding:0 16px}
+h1{font-size:22px;margin:0 0 8px}h2{font-size:18px;margin:28px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}h3{font-size:15px;margin:16px 0 6px}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #e5e7eb;padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#f6f7f9}
+.pass,.passed{color:#047857;font-weight:700}.fail,.failed{color:#b91c1c;font-weight:700}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-weight:700}.badge.passed{background:#d1fae5}.badge.failed{background:#fee2e2}
+pre{background:#f6f7f9;border:1px solid #e5e7eb;padding:8px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:340px}
+.case{border-left:3px solid #e5e7eb;padding-left:12px;margin:12px 0}code{background:#f3f4f6;padding:0 3px;border-radius:3px}summary{cursor:pointer}
+</style></head><body>
+<h1>QA report · Targets 3/4 · target (Targets reported to target-server, PR of target)</h1>
+<table>
+<tr><th>Workflow</th><td>b0797e74-9751-46c1-a4e1-ac6eb9a23603 · Targets 3/4 · target (Targets reported to target-server, PR of target)</td></tr>
+<tr><th>Agent</th><td>Claude Code</td></tr>
+<tr><th>Model</th><td>claude-opus-5-5</td></tr>
+<tr><th>Sandbox</th><td>host</td></tr>
+<tr><th>Permissions</th><td>bypassPermissions</td></tr>
+<tr><th>Subagents</th><td>no</td></tr>
+<tr><th>Templates</th><td>none</td></tr>
+<tr><th>Pipelines used</th><td>git-feature-branch, npm-install, npm-typecheck, npm-test, git-pr (PR and PR update), npm-build, target-qa-stack (serve; QA gate with QA/targets-3/api-cases.mjs), npm-serve-stop, git-merge</td></tr>
+<tr><th>ClickUp</th><td>task 1amrxayredu · epic 1amrxayredq</td></tr>
+<tr><th>Pull request</th><td><a href="https://github.com/EnmaSuamkf/target/pull/152">EnmaSuamkf/target #152</a> (feat/targets → main)</td></tr>
+<tr><th>Date</th><td>2026-12-17</td></tr>
+<tr><th>Status</th><td><span class="badge passed">passed</span></td></tr>
+</table>
+
+<h2>Creation summary</h2>
+<ul>
+<li>Workflow b0797e74-9751-46c1-a4e1-ac6eb9a23603 · Targets 3/4 · target (Targets reported to target-server, PR of target)</li>
+<li>Agent Claude Code · model claude-opus-5-5 · sandbox host · directory /home/lenovo/Documentos/target · permissions bypassPermissions · subagents no · Failure recovery on every step with claude-opus-5-5 (3 on development, R2, QA, PR and PR update; 2 on the rest)</li>
+<li>Pipelines: git-feature-branch, npm-install, npm-typecheck, npm-test, git-pr (PR and PR update), npm-build, target-qa-stack (serve, and QA gate with QA/targets-3/api-cases.mjs), npm-serve-stop, git-merge. No templates, no run-command.</li>
+<li>21 steps, 3 of them development (D1–D3); PR review: R1 standalone Claude claude-opus-5-5 (effort not applied: the hub passes no effort), R2 fix step; the PR opens before QA and QA tests the reviewed code; what QA fixes is not code-reviewed.</li>
+<li>ClickUp task 1amrxayredu, epic 1amrxayredq.</li>
+</ul>
+
+<h2>Tested environment</h2>
+<table>
+<tr><th>Repository</th><td>/home/lenovo/Documentos/target, branch <code>feat/targets</code>, HEAD <code>038e8d0</code> (= origin/feat/targets, the reviewed code of PR #152), clean working tree when the stack started</td></tr>
+<tr><th>Throwaway hub</th><td>http://127.0.0.1:8993 (TARGET_HOME=/tmp/target-qa-8993/target), fresh home, not device-linked, no report settings in its environment</td></tr>
+<tr><th>Throwaway broker</th><td>agent-webhook-bridge on 127.0.0.1:8994 (AWB_HOME=/tmp/target-qa-8993/awb); used for real agent runs by the targets-2 regression only</td></tr>
+<tr><th>Capture server</th><td>http://127.0.0.1:8997/ingest, started and closed by the script. It received 13 batches (13 with the QA bearer token) and 30 events: target.snapshot 8, heartbeat 13, workflow.plan 2, workflow.created 1, step.added 1, workflow.updated 2, target.log 2, target.removed 1</td></tr>
+<tr><th>Flush interval</th><td>30 s: the daemon reads the interval at boot, so the 2000 ms the script sets did not apply to this process. Each expected event was waited for up to 90 s.</td></tr>
+<tr><th>Browser</th><td>none: the reporting has no UI in this workflow, so there are no screenshots</td></tr>
+<tr><th>Node</th><td>v24.21.0</td></tr>
+<tr><th>Live services</th><td>live hub 8893 and broker 8890 not touched: both are still the processes started on 14 and 12 December, and the QA log never names their ports</td></tr>
+</table>
+
+<h2>Coverage</h2>
+<table>
+<tr><th>Case</th><th>Title</th><th>Kind</th><th>Result</th><th>Duration</th></tr>
+<tr><td>C1</td><td>Snapshot on create</td><td>API (script)</td><td class="pass">pass</td><td>23 s</td></tr>
+<tr><td>C2</td><td>Dedup and change</td><td>API (script)</td><td class="pass">pass</td><td>150 s</td></tr>
+<tr><td>C3</td><td>Log and truncation</td><td>API (script)</td><td class="pass">pass</td><td>60 s</td></tr>
+<tr><td>C4</td><td>Removed</td><td>API (script)</td><td class="pass">pass</td><td>90 s</td></tr>
+<tr><td>C5</td><td>workflow.updated</td><td>API (script)</td><td class="pass">pass</td><td>30 s</td></tr>
+<tr><td>C6</td><td>workflow.plan through the effective config</td><td>API (script)</td><td class="pass">pass</td><td>&lt; 1 s</td></tr>
+<tr><td>C7</td><td>Release in the snapshot</td><td>API (script)</td><td class="pass">pass</td><td>30 s</td></tr>
+</table>
+<p><b>Planned = 7 · Executed = 7 · Passed = 7.</b></p>
+<table>
+<tr><th>Regression</th><th>Planned</th><th>Executed</th><th>Passed</th><th>Result</th></tr>
+<tr><td>QA/targets-1/api-cases.mjs</td><td>8</td><td>8</td><td>8</td><td class="pass">pass</td></tr>
+<tr><td>QA/targets-2/api-cases.mjs</td><td>8</td><td>8</td><td>8</td><td class="pass">pass</td></tr>
+</table>
+
+<h2>Script cases C1–C7</h2>
+<p>Command: <code>QA_BASE_URL=http://127.0.0.1:8993 QA_HUB_CONFIG=/tmp/target-qa-8993/target/config.json QA_HOME=/tmp/target-qa-8993 QA_TARGET_DIR=/home/lenovo/Documentos/target node QA/targets-3/api-cases.mjs</code>. One run, 383 s. Results file: QA/targets-3/api-results.json (no tokens).</p>
+<pre>PASS C1 Snapshot on create: exact fields, milestones in order, no instructions or workdirs
+PASS C2 Dedup and change: nothing for 3 flushes, then a snapshot per rename and per link
+PASS C3 Log and truncation: target.log message cut to 500, goal cut to 600
+PASS C4 Removed: DELETE /api/targets/:id sends target.removed
+PASS C5 workflow.updated carries target_id and milestone_id, null after unlinking
+PASS C6 workflow.plan reaches the sink through the effective config
+PASS C7 Release in the snapshot: M1 release { version, tag, created_at }
+QA SUMMARY planned=7 passed=7 failed=0
+exit=0</pre>
+<section class="case"><h3>C1 · Snapshot on create — <span class="pass">pass</span></h3>
+<p>Snapshot on create: exact fields, milestones in order, no instructions or workdirs (23 s).</p>
+<ul><li>One <code>target.snapshot</code> of QA-T3 arrived, with <code>workflow_id</code> and <code>session_id</code> null and exactly the contract's fields.</li><li>Both milestones in position order, each with exactly the contract's fields and the derived status <code>planned</code>.</li><li><code>updated_at</code> equals the Target's own.</li><li>The test instructions and workdir appear in none of the 30 events of the whole run (checked again after C7).</li></ul>
+<details><summary>Requests (4)</summary><table><tr><th>Request</th><th>Status</th><th>Answer (excerpt)</th></tr><tr><td><code>POST /api/targets</code></td><td>201</td><td><code>{&quot;target&quot;:{&quot;id&quot;:&quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,&quot;name&quot;:&quot;QA-T3&quot;,&quot;status&quot;:&quot;active&quot;,&quot;displayStatus&quot;:&quot;active&quot;,&quot;plannerPaused&quot;:false,&quot;goal&quot;:&quot;QA goal: the hub reports this Target to the server.&quot;,&quot;don… (556 chars)</code></td></tr><tr><td><code>POST /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae/milestones</code></td><td>201</td><td><code>{&quot;milestone&quot;:{&quot;id&quot;:&quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,&quot;position&quot;:1,&quot;title&quot;:&quot;QA-M1 first&quot;,&quot;description&quot;:&quot;&quot;,&quot;createdBy&quot;:&quot;operator&quot;,&quot;skipped&quot;:false,&quot;status&quot;:&quot;planned&quot;,&quot;workflows&quot;:[],&quot;release&quot;:null},&quot;… (939 chars)</code></td></tr><tr><td><code>POST /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae/milestones</code></td><td>201</td><td><code>{&quot;milestone&quot;:{&quot;id&quot;:&quot;4c629fa0-e803-4b3f-9088-0d9a04fce230&quot;,&quot;position&quot;:2,&quot;title&quot;:&quot;QA-M2 second&quot;,&quot;description&quot;:&quot;&quot;,&quot;createdBy&quot;:&quot;operator&quot;,&quot;skipped&quot;:false,&quot;status&quot;:&quot;planned&quot;,&quot;workflows&quot;:[],&quot;release&quot;:null},… (1127 chars)</code></td></tr><tr><td><code>GET /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae</code></td><td>200</td><td><code>{&quot;target&quot;:{&quot;id&quot;:&quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,&quot;name&quot;:&quot;QA-T3&quot;,&quot;status&quot;:&quot;active&quot;,&quot;displayStatus&quot;:&quot;active&quot;,&quot;plannerPaused&quot;:false,&quot;goal&quot;:&quot;QA goal: the hub reports this Target to the server.&quot;,&quot;don… (928 chars)</code></td></tr></table></details>
+<p><b>target.snapshot</b></p><pre>{
+  &quot;seq&quot;: 0,
+  &quot;kind&quot;: &quot;target.snapshot&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;name&quot;: &quot;QA-T3&quot;,
+    &quot;status&quot;: &quot;active&quot;,
+    &quot;planner_paused&quot;: false,
+    &quot;goal&quot;: &quot;QA goal: the hub reports this Target to the server.&quot;,
+    &quot;done_criteria&quot;: &quot;QA done: the sink received every event.&quot;,
+    &quot;planner_workflow_id&quot;: null,
+    &quot;release_tag_pattern&quot;: &quot;QA-t3-v0.N.0&quot;,
+    &quot;milestones&quot;: [
+      {
+        &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+        &quot;position&quot;: 1,
+        &quot;title&quot;: &quot;QA-M1 first&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      },
+      {
+        &quot;milestone_id&quot;: &quot;4c629fa0-e803-4b3f-9088-0d9a04fce230&quot;,
+        &quot;position&quot;: 2,
+        &quot;title&quot;: &quot;QA-M2 second&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      }
+    ],
+    &quot;updated_at&quot;: &quot;2026-12-17T10:34:34.770Z&quot;
+  }
+}</pre>
+</section>
+<section class="case"><h3>C2 · Dedup and change — <span class="pass">pass</span></h3>
+<p>Dedup and change: nothing for 3 flushes, then a snapshot per rename and per link (150 s).</p>
+<ul><li>No new snapshot of QA-T3 during 3 flush intervals without changes.</li><li>Renaming M1 sent a snapshot with the new title; M2 kept its own.</li><li>Linking QA-W3 sent a snapshot whose M1 <code>workflow_ids</code> is exactly [QA-W3], status <code>ready</code>.</li></ul>
+<details><summary>Requests (4)</summary><table><tr><th>Request</th><th>Status</th><th>Answer (excerpt)</th></tr><tr><td><code>PATCH /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae/milestones/a801f90b-8a52-4b20-a21f-b67b755c1c04</code></td><td>200</td><td><code>{&quot;milestone&quot;:{&quot;id&quot;:&quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,&quot;position&quot;:1,&quot;title&quot;:&quot;QA-M1 renamed&quot;,&quot;description&quot;:&quot;&quot;,&quot;createdBy&quot;:&quot;operator&quot;,&quot;skipped&quot;:false,&quot;status&quot;:&quot;planned&quot;,&quot;workflows&quot;:[],&quot;release&quot;:null}… (1130 chars)</code></td></tr><tr><td><code>POST /api/workflows</code></td><td>200</td><td><code>{&quot;workflow&quot;:{&quot;id&quot;:&quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,&quot;name&quot;:&quot;QA-W3&quot;,&quot;agentName&quot;:&quot;qa-w3-c40c6c3a&quot;,&quot;status&quot;:&quot;draft&quot;,&quot;lastSessionId&quot;:null,&quot;adoptedSessionId&quot;:null,&quot;mdPath&quot;:&quot;/tmp/target-qa-8993/target/… (982 chars)</code></td></tr><tr><td><code>POST /api/workflows/c40c6c3a-6ca9-433a-8a05-5e558c0498b4/steps</code></td><td>200</td><td><code>{&quot;step&quot;:{&quot;id&quot;:&quot;289abba1-07a2-4e15-9f76-2e295269a23f&quot;,&quot;workflowId&quot;:&quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,&quot;kind&quot;:&quot;task&quot;,&quot;pipelineId&quot;:null,&quot;pipelineInputs&quot;:null,&quot;onSuccessTask&quot;:null,&quot;onFailureTask&quot;:null… (986 chars)</code></td></tr><tr><td><code>PUT /api/workflows/c40c6c3a-6ca9-433a-8a05-5e558c0498b4/milestone</code></td><td>200</td><td><code>{&quot;workflow&quot;:{&quot;id&quot;:&quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,&quot;name&quot;:&quot;QA-W3&quot;,&quot;agentName&quot;:&quot;qa-w3-c40c6c3a&quot;,&quot;status&quot;:&quot;draft&quot;,&quot;lastSessionId&quot;:null,&quot;adoptedSessionId&quot;:null,&quot;mdPath&quot;:&quot;/tmp/target-qa-8993/target/… (1130 chars)</code></td></tr></table></details>
+<p><b>no change</b></p><pre>{
+  &quot;flushesWaited&quot;: 3,
+  &quot;newSnapshots&quot;: 0
+}</pre>
+<p><b>snapshot after the rename</b></p><pre>{
+  &quot;seq&quot;: 5,
+  &quot;kind&quot;: &quot;target.snapshot&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;name&quot;: &quot;QA-T3&quot;,
+    &quot;status&quot;: &quot;active&quot;,
+    &quot;planner_paused&quot;: false,
+    &quot;goal&quot;: &quot;QA goal: the hub reports this Target to the server.&quot;,
+    &quot;done_criteria&quot;: &quot;QA done: the sink received every event.&quot;,
+    &quot;planner_workflow_id&quot;: null,
+    &quot;release_tag_pattern&quot;: &quot;QA-t3-v0.N.0&quot;,
+    &quot;milestones&quot;: [
+      {
+        &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+        &quot;position&quot;: 1,
+        &quot;title&quot;: &quot;QA-M1 renamed&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      },
+      {
+        &quot;milestone_id&quot;: &quot;4c629fa0-e803-4b3f-9088-0d9a04fce230&quot;,
+        &quot;position&quot;: 2,
+        &quot;title&quot;: &quot;QA-M2 second&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      }
+    ],
+    &quot;updated_at&quot;: &quot;2026-12-17T10:36:26.908Z&quot;
+  }
+}</pre>
+<p><b>snapshot after the link</b></p><pre>{
+  &quot;seq&quot;: 12,
+  &quot;kind&quot;: &quot;target.snapshot&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;name&quot;: &quot;QA-T3&quot;,
+    &quot;status&quot;: &quot;active&quot;,
+    &quot;planner_paused&quot;: false,
+    &quot;goal&quot;: &quot;QA goal: the hub reports this Target to the server.&quot;,
+    &quot;done_criteria&quot;: &quot;QA done: the sink received every event.&quot;,
+    &quot;planner_workflow_id&quot;: null,
+    &quot;release_tag_pattern&quot;: &quot;QA-t3-v0.N.0&quot;,
+    &quot;milestones&quot;: [
+      {
+        &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+        &quot;position&quot;: 1,
+        &quot;title&quot;: &quot;QA-M1 renamed&quot;,
+        &quot;status&quot;: &quot;ready&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [
+          &quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;
+        ],
+        &quot;release&quot;: null
+      },
+      {
+        &quot;milestone_id&quot;: &quot;4c629fa0-e803-4b3f-9088-0d9a04fce230&quot;,
+        &quot;position&quot;: 2,
+        &quot;title&quot;: &quot;QA-M2 second&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      }
+    ],
+    &quot;updated_at&quot;: &quot;2026-12-17T10:36:56.969Z&quot;
+  }
+}</pre>
+</section>
+<section class="case"><h3>C3 · Log and truncation — <span class="pass">pass</span></h3>
+<p>Log and truncation: target.log message cut to 500, goal cut to 600 (60 s).</p>
+<ul><li>A 700-character decision entry sent a <code>target.log</code> with exactly its five fields, its kind and milestone id, and a 500-character message.</li><li>An 800-character goal sent a snapshot with a 600-character goal.</li></ul>
+<details><summary>Requests (2)</summary><table><tr><th>Request</th><th>Status</th><th>Answer (excerpt)</th></tr><tr><td><code>POST /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae/log</code></td><td>201</td><td><code>{&quot;entry&quot;:{&quot;id&quot;:&quot;71b8811f-3779-4061-b435-c15d0a8aaaf8&quot;,&quot;milestoneId&quot;:&quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,&quot;kind&quot;:&quot;decision&quot;,&quot;message&quot;:&quot;QA-log abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefg… (2811 chars)</code></td></tr><tr><td><code>PATCH /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae</code></td><td>200</td><td><code>{&quot;target&quot;:{&quot;id&quot;:&quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,&quot;name&quot;:&quot;QA-T3&quot;,&quot;status&quot;:&quot;active&quot;,&quot;displayStatus&quot;:&quot;active&quot;,&quot;plannerPaused&quot;:false,&quot;goal&quot;:&quot;QA-goal 0123456789012345678901234567890123456789012345678… (2683 chars)</code></td></tr></table></details>
+<p><b>target.log</b></p><pre>{
+  &quot;seq&quot;: 15,
+  &quot;kind&quot;: &quot;target.log&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+    &quot;kind&quot;: &quot;decision&quot;,
+    &quot;message&quot;: &quot;QA-log abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabc…[500 chars]&quot;,
+    &quot;created_at&quot;: &quot;2026-12-17T10:37:27.017Z&quot;
+  }
+}</pre>
+<p><b>snapshot with the long goal</b></p><pre>{
+  &quot;seq&quot;: 17,
+  &quot;kind&quot;: &quot;target.snapshot&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;name&quot;: &quot;QA-T3&quot;,
+    &quot;status&quot;: &quot;active&quot;,
+    &quot;planner_paused&quot;: false,
+    &quot;goal&quot;: &quot;QA-goal 0123456789012345678901234567890123456789012345678901…[600 chars]&quot;,
+    &quot;done_criteria&quot;: &quot;QA done: the sink received every event.&quot;,
+    &quot;planner_workflow_id&quot;: null,
+    &quot;release_tag_pattern&quot;: &quot;QA-t3-v0.N.0&quot;,
+    &quot;milestones&quot;: [
+      {
+        &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+        &quot;position&quot;: 1,
+        &quot;title&quot;: &quot;QA-M1 renamed&quot;,
+        &quot;status&quot;: &quot;ready&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [
+          &quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;
+        ],
+        &quot;release&quot;: null
+      },
+      {
+        &quot;milestone_id&quot;: &quot;4c629fa0-e803-4b3f-9088-0d9a04fce230&quot;,
+        &quot;position&quot;: 2,
+        &quot;title&quot;: &quot;QA-M2 second&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      }
+    ],
+    &quot;updated_at&quot;: &quot;2026-12-17T10:37:57.061Z&quot;
+  }
+}</pre>
+</section>
+<section class="case"><h3>C4 · Removed — <span class="pass">pass</span></h3>
+<p>Removed: DELETE /api/targets/:id sends target.removed (90 s).</p>
+<ul><li>Deleting QA-T3-del sent <code>target.removed</code> with data exactly <code>{ target_id }</code>.</li><li>No snapshot of the deleted Target arrived after it.</li></ul>
+<details><summary>Requests (2)</summary><table><tr><th>Request</th><th>Status</th><th>Answer (excerpt)</th></tr><tr><td><code>POST /api/targets</code></td><td>201</td><td><code>{&quot;target&quot;:{&quot;id&quot;:&quot;d6b402c7-6d2a-49fe-a4cf-5c30fa3160f7&quot;,&quot;name&quot;:&quot;QA-T3-del&quot;,&quot;status&quot;:&quot;draft&quot;,&quot;displayStatus&quot;:&quot;draft&quot;,&quot;plannerPaused&quot;:false,&quot;goal&quot;:&quot;&quot;,&quot;doneCriteria&quot;:&quot;&quot;,&quot;instructions&quot;:&quot;&quot;,&quot;workdirs&quot;:[],&quot;re… (388 chars)</code></td></tr><tr><td><code>DELETE /api/targets/d6b402c7-6d2a-49fe-a4cf-5c30fa3160f7</code></td><td>200</td><td><code>{&quot;ok&quot;:true,&quot;unlinkedWorkflowIds&quot;:[],&quot;archivedPlannerId&quot;:null}</code></td></tr></table></details>
+<p><b>snapshot before the delete</b></p><pre>{
+  &quot;seq&quot;: 19,
+  &quot;kind&quot;: &quot;target.snapshot&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;d6b402c7-6d2a-49fe-a4cf-5c30fa3160f7&quot;,
+    &quot;name&quot;: &quot;QA-T3-del&quot;,
+    &quot;status&quot;: &quot;draft&quot;,
+    &quot;planner_paused&quot;: false,
+    &quot;goal&quot;: &quot;&quot;,
+    &quot;done_criteria&quot;: &quot;&quot;,
+    &quot;planner_workflow_id&quot;: null,
+    &quot;release_tag_pattern&quot;: &quot;&quot;,
+    &quot;milestones&quot;: [],
+    &quot;updated_at&quot;: &quot;2026-12-17T10:38:27.104Z&quot;
+  }
+}</pre>
+<p><b>target.removed</b></p><pre>{
+  &quot;seq&quot;: 21,
+  &quot;kind&quot;: &quot;target.removed&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;d6b402c7-6d2a-49fe-a4cf-5c30fa3160f7&quot;
+  }
+}</pre>
+</section>
+<section class="case"><h3>C5 · workflow.updated — <span class="pass">pass</span></h3>
+<p>workflow.updated carries target_id and milestone_id, null after unlinking (30 s).</p>
+<ul><li>After the link, <code>workflow.updated</code> of QA-W3 carries <code>target_id</code> and <code>milestone_id</code>.</li><li>After the unlink, a new one carries both fields as null (present, not missing).</li></ul>
+<details><summary>Requests (1)</summary><table><tr><th>Request</th><th>Status</th><th>Answer (excerpt)</th></tr><tr><td><code>PUT /api/workflows/c40c6c3a-6ca9-433a-8a05-5e558c0498b4/milestone</code></td><td>200</td><td><code>{&quot;workflow&quot;:{&quot;id&quot;:&quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,&quot;name&quot;:&quot;QA-W3&quot;,&quot;agentName&quot;:&quot;qa-w3-c40c6c3a&quot;,&quot;status&quot;:&quot;draft&quot;,&quot;lastSessionId&quot;:null,&quot;adoptedSessionId&quot;:null,&quot;mdPath&quot;:&quot;/tmp/target-qa-8993/target/… (982 chars)</code></td></tr></table></details>
+<p><b>workflow.updated after the link</b></p><pre>{
+  &quot;seq&quot;: 11,
+  &quot;kind&quot;: &quot;workflow.updated&quot;,
+  &quot;workflow_id&quot;: &quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;name&quot;: &quot;QA-W3&quot;,
+    &quot;agent_name&quot;: &quot;qa-w3-c40c6c3a&quot;,
+    &quot;agent&quot;: &quot;claude&quot;,
+    &quot;sandbox&quot;: &quot;host&quot;,
+    &quot;image&quot;: null,
+    &quot;recovery_model&quot;: null,
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;
+  }
+}</pre>
+<p><b>workflow.updated after the unlink</b></p><pre>{
+  &quot;seq&quot;: 24,
+  &quot;kind&quot;: &quot;workflow.updated&quot;,
+  &quot;workflow_id&quot;: &quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;name&quot;: &quot;QA-W3&quot;,
+    &quot;agent_name&quot;: &quot;qa-w3-c40c6c3a&quot;,
+    &quot;agent&quot;: &quot;claude&quot;,
+    &quot;sandbox&quot;: &quot;host&quot;,
+    &quot;image&quot;: null,
+    &quot;recovery_model&quot;: null,
+    &quot;target_id&quot;: null,
+    &quot;milestone_id&quot;: null
+  }
+}</pre>
+</section>
+<section class="case"><h3>C6 · workflow.plan through the effective config — <span class="pass">pass</span></h3>
+<p>workflow.plan reaches the sink through the effective config (&lt; 1 s).</p>
+<ul><li>A <code>workflow.plan</code> of QA-W3 with its step reached the capture server.</li><li><code>reportPlan</code> decides with <code>loadEffectiveReportConfig()</code>.</li><li>The unit test "device-linked hub without a legacy URL: workflow.plan goes out through the link" (hub/report-plan-config.test.ts) passed in the test step (R5: 2199 hub tests and 48 MCP tests, 0 failed) and again alone in this step (4 of 4 in that file).</li></ul>
+<p>No request of its own: it reads the events already received.</p>
+<p><b>workflow.plan</b></p><pre>{
+  &quot;seq&quot;: 10,
+  &quot;kind&quot;: &quot;workflow.plan&quot;,
+  &quot;workflow_id&quot;: &quot;c40c6c3a-6ca9-433a-8a05-5e558c0498b4&quot;,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;name&quot;: &quot;QA-W3&quot;,
+    &quot;status&quot;: &quot;draft&quot;,
+    &quot;status_manual&quot;: false,
+    &quot;recovery_model&quot;: null,
+    &quot;steps&quot;: [
+      {
+        &quot;step_id&quot;: &quot;289abba1-07a2-4e15-9f76-2e295269a23f&quot;,
+        &quot;kind&quot;: &quot;task&quot;,
+        &quot;order_index&quot;: 0,
+        &quot;description&quot;: &quot;QA-W3 step: never run (QA of the Targets report).&quot;,
+        &quot;status&quot;: &quot;pending&quot;,
+        &quot;phase&quot;: &quot;exec&quot;,
+        &quot;acceptance_criteria&quot;: null,
+        &quot;manual_review&quot;: false,
+        &quot;use_subagent&quot;: false,
+        &quot;manual_run&quot;: false,
+        &quot;max_retries&quot;: 0,
+        &quot;retry_count&quot;: 0,
+        &quot;recover_on_failure&quot;: false,
+        &quot;max_recoveries&quot;: 1,
+        &quot;recovery_count&quot;: 0,
+        &quot;retry_at&quot;: null,
+        &quot;selected&quot;: true,
+        &quot;started_at&quot;: null,
+        &quot;finished_at&quot;: null
+      }
+    ]
+  }
+}</pre>
+</section>
+<section class="case"><h3>C7 · Release in the snapshot — <span class="pass">pass</span></h3>
+<p>Release in the snapshot: M1 release { version, tag, created_at } (30 s).</p>
+<ul><li>Recording release v0.1.0 for M1 sent a snapshot whose M1 <code>release</code> is exactly <code>{ version, tag, created_at }</code>, with the release's own time; M2 has none.</li><li>The release's log entry arrived as a <code>target.log</code> of kind <code>release</code>.</li></ul>
+<details><summary>Requests (1)</summary><table><tr><th>Request</th><th>Status</th><th>Answer (excerpt)</th></tr><tr><td><code>POST /api/targets/63aec130-7ed1-4c00-ae61-cd8067ae5eae/releases</code></td><td>201</td><td><code>{&quot;release&quot;:{&quot;id&quot;:&quot;c7689042-da31-4435-8d22-2febc5ee718c&quot;,&quot;milestoneId&quot;:&quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,&quot;version&quot;:&quot;v0.1.0&quot;,&quot;tag&quot;:&quot;QA-tag&quot;,&quot;notes&quot;:&quot;&quot;,&quot;links&quot;:[],&quot;createdAt&quot;:&quot;2026-12-17T10:40:27.27… (3286 chars)</code></td></tr></table></details>
+<p><b>snapshot with the release</b></p><pre>{
+  &quot;seq&quot;: 27,
+  &quot;kind&quot;: &quot;target.snapshot&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;name&quot;: &quot;QA-T3&quot;,
+    &quot;status&quot;: &quot;active&quot;,
+    &quot;planner_paused&quot;: false,
+    &quot;goal&quot;: &quot;QA-goal 0123456789012345678901234567890123456789012345678901…[600 chars]&quot;,
+    &quot;done_criteria&quot;: &quot;QA done: the sink received every event.&quot;,
+    &quot;planner_workflow_id&quot;: null,
+    &quot;release_tag_pattern&quot;: &quot;QA-t3-v0.N.0&quot;,
+    &quot;milestones&quot;: [
+      {
+        &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+        &quot;position&quot;: 1,
+        &quot;title&quot;: &quot;QA-M1 renamed&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: {
+          &quot;version&quot;: &quot;v0.1.0&quot;,
+          &quot;tag&quot;: &quot;QA-tag&quot;,
+          &quot;created_at&quot;: &quot;2026-12-17T10:40:27.270Z&quot;
+        }
+      },
+      {
+        &quot;milestone_id&quot;: &quot;4c629fa0-e803-4b3f-9088-0d9a04fce230&quot;,
+        &quot;position&quot;: 2,
+        &quot;title&quot;: &quot;QA-M2 second&quot;,
+        &quot;status&quot;: &quot;planned&quot;,
+        &quot;created_by&quot;: &quot;operator&quot;,
+        &quot;skipped&quot;: false,
+        &quot;workflow_ids&quot;: [],
+        &quot;release&quot;: null
+      }
+    ],
+    &quot;updated_at&quot;: &quot;2026-12-17T10:40:27.270Z&quot;
+  }
+}</pre>
+<p><b>target.log of the release</b></p><pre>{
+  &quot;seq&quot;: 28,
+  &quot;kind&quot;: &quot;target.log&quot;,
+  &quot;workflow_id&quot;: null,
+  &quot;session_id&quot;: null,
+  &quot;data&quot;: {
+    &quot;target_id&quot;: &quot;63aec130-7ed1-4c00-ae61-cd8067ae5eae&quot;,
+    &quot;milestone_id&quot;: &quot;a801f90b-8a52-4b20-a21f-b67b755c1c04&quot;,
+    &quot;kind&quot;: &quot;release&quot;,
+    &quot;message&quot;: &quot;Release v0.1.0 (tag QA-tag) recorded for M1 · QA-M1 renamed.&quot;,
+    &quot;created_at&quot;: &quot;2026-12-17T10:40:27.270Z&quot;
+  }
+}</pre>
+</section>
+
+<h2>Regression: QA/targets-1/api-cases.mjs (workflow 1/4)</h2>
+<pre>PASS C1 Targets CRUD
+PASS C2 Milestones
+PASS C3 Links
+PASS C4 Derived status
+PASS C5 Clone and delete
+PASS C6 Releases, log, planner
+PASS C7 Auth
+PASS C8 MCP
+QA SUMMARY planned=8 passed=8 failed=0
+exit=0</pre>
+<table><tr><th>Case</th><th>Title</th><th>Result</th><th>Duration</th></tr><tr><td>C1</td><td>Targets CRUD</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C2</td><td>Milestones</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C3</td><td>Links</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C4</td><td>Derived status</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C5</td><td>Clone and delete</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C6</td><td>Releases, log, planner</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C7</td><td>Auth</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C8</td><td>MCP</td><td class="pass">pass</td><td>&lt; 1 s</td></tr></table>
+
+<h2>Regression: QA/targets-2/api-cases.mjs (workflow 2/4)</h2>
+<pre>PASS C1 Wake on done
+PASS C2 Wake on failure
+PASS C3 Pause and resume
+PASS C4 Operator note
+PASS C5 No restart, no duplicates
+PASS C6 Who wakes
+PASS C7 Skills v15
+PASS C8 build-workflow text
+QA SUMMARY planned=8 passed=8 failed=0
+exit=0</pre>
+<table><tr><th>Case</th><th>Title</th><th>Result</th><th>Duration</th></tr><tr><td>C1</td><td>Wake on done</td><td class="pass">pass</td><td>102 s</td></tr><tr><td>C2</td><td>Wake on failure</td><td class="pass">pass</td><td>27 s</td></tr><tr><td>C3</td><td>Pause and resume</td><td class="pass">pass</td><td>7 s</td></tr><tr><td>C4</td><td>Operator note</td><td class="pass">pass</td><td>2 s</td></tr><tr><td>C5</td><td>No restart, no duplicates</td><td class="pass">pass</td><td>&lt; 1 s</td></tr><tr><td>C6</td><td>Who wakes</td><td class="pass">pass</td><td>5 s</td></tr><tr><td>C7</td><td>Skills v15</td><td class="pass">pass</td><td>2 s</td></tr><tr><td>C8</td><td>build-workflow text</td><td class="pass">pass</td><td>&lt; 1 s</td></tr></table>
+<p>The QA log has five error lines from this script, all expected: four are the planner runs the script aborts once it has seen each wake step dispatched, and one is the workflow that C2 makes fail on purpose.</p>
+<p>The browser case of workflow 2/4 (its C9) is not part of either script and was not repeated. This workflow did not change <code>hub/ui</code>.</p>
+
+<h2>Code review (R1 and R2)</h2>
+<p>R1 reviewed PR #152 and posted 7 findings (6 important, 1 nit). R2 fixed all 7 in commit <code>038e8d0</code> and dismissed none; every comment has one reply. This QA ran on that commit.</p>
+<table>
+<tr><th>Finding</th><th>Fix</th></tr>
+<tr><td>Snapshots and log entries could be marked as sent without being queued</td><td>hub/target-report.ts: marked only in the transaction that queues them</td></tr>
+<tr><td>A planner that refuses a wake blocked its Target's queue</td><td>hub/targets-store.ts, hub/target-wake.ts, hub/server.ts: such a planner is refused, the refusal is logged once, and unarchiving it or cancelling its schedule delivers the held wakes</td></tr>
+<tr><td>A milestone could end through a link, delete or skip change without a wake</td><td>hub/targets-store.ts, hub/target-wake.ts, hub/workflow.ts: those changes wake the planner too</td></tr>
+<tr><td>The planner could wake itself in a loop with operator notes</td><td>hub/target-wake.ts, hub/server.ts, mcp/target-mcp.mjs: loop guard for notes sent through the MCP</td></tr>
+<tr><td>Deleting a Target archived its planner even while it was running</td><td>hub/workflow.ts, hub/server.ts: a planner with live work is only unlinked</td></tr>
+<tr><td>The automatic archive could archive an idle planner</td><td>hub/workflow.ts: the sweep skips planners of draft and active Targets</td></tr>
+<tr><td>Release links accepted any URL scheme (nit)</td><td>hub/targets-store.ts: only http and https</td></tr>
+</table>
+<p>These fixes are covered by the unit tests added in the same commit. The script cases above were written before the review and do not exercise each fix on its own.</p>
+
+<h2>Fixes made during QA</h2>
+<p>None. All cases and both regressions passed on their first run, and no code was changed in this step.</p>
+
+<h2>QA data and its deletion</h2>
+<table>
+<tr><th>Script</th><th>Targets deleted at the end</th><th>Workflows deleted at the end</th><th>Left</th></tr>
+<tr><td>targets-3</td><td>QA-T3 (QA-T3-del was deleted by C4)</td><td>QA-W3</td><td>0</td></tr>
+<tr><td>targets-1</td><td>QA-T8, QA-T1</td><td>QA-W8, QA-C5-PLANNER, QA-C5-CLONE1, QA-C4-W2, QA-C4-W1, QA-PLANNER, QA-W4, QA-W3, QA-W2, QA-W1, QA-W0</td><td>0</td></tr>
+<tr><td>targets-2</td><td>QA-T-c6, QA-T-c1</td><td>QA-M1-c6, QA-PLANNER-c6, QA-M3-c3, QA-M2-c2, QA-M1-c1, QA-PLANNER-c1</td><td>0</td></tr>
+</table>
+<p>Checked again after the three runs: the QA hub lists no Target and no workflow, archived ones included, and port 8997 is closed.</p>
+
+<h2>Settings touched</h2>
+<ul>
+<li><b>Report settings of the QA hub:</b> set to enabled, http://127.0.0.1:8997/ingest, the QA token, 2000 ms, conversations off; then disabled again with an empty URL. Verified after the runs: <code>enabled: false</code>, <code>url: ""</code>. The hub keeps a stored token when a save sends an empty one, so the throwaway home still holds the fixture token, and conversations stay "off" instead of the default "digest".</li>
+<li><b>Model settings of the QA hub:</b> the targets-2 script adds a custom model for its agent runs and restores the settings; they match the ones from before except for their timestamp.</li>
+<li>Nothing was changed on the live hub, the live broker or any target-server.</li>
+</ul>
+
+<h2>Manual test for the operator</h2>
+<p>After both merges (this PR and the one of workflow 4/4, with target-server deployed):</p>
+<ol>
+<li>Restart the live hub and sync the skills (version 15). Restart open agent sessions too: the planner loop guard needs the new Target MCP.</li>
+<li>Create a Target with two milestones in the Targets tab, or with <code>/target</code>.</li>
+<li>Open the production dashboard of target-server. Within about one report interval the Target should appear with its name, status, goal and milestones.</li>
+<li>Rename a milestone and link a workflow to it. The dashboard should show both changes after the next interval.</li>
+<li>Check that the Target's instructions and working directories appear nowhere in the dashboard.</li>
+<li>Delete the Target. It should disappear from the dashboard.</li>
+</ol>
+</body></html>
