@@ -90,6 +90,18 @@ test("a CLI that never answers is reported not installed once the probe timeout 
 	assert.equal(runners.find((r) => r.id === "cursor")?.installed, true, "the others are unaffected");
 });
 
+test("a successful CLI exit counts even if stdio closes after the timeout", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const child = hangingChild();
+	fakeSpawn(t, (bin) => (bin === runnerBinary("cursor") ? child : exitingWith(0)));
+	const pending = refreshAvailableRunners();
+	await new Promise((resolve) => setImmediate(resolve));
+	child.emit("exit", 0, null);
+	t.mock.timers.tick(5000);
+	child.emit("close", 0, null);
+	assert.equal((await pending).find((r) => r.id === "cursor")?.installed, true);
+});
+
 test("a binary that isn't on PATH is reported not installed, without throwing", async (t) => {
 	fakeSpawn(t, (bin) => (bin === runnerBinary("copilot") ? missingBinary() : exitingWith(0)));
 	const runners = await refreshAvailableRunners();

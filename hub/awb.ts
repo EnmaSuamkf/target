@@ -635,7 +635,7 @@ function probeCommand(bin: string, args: string[], timeoutMs: number): Promise<b
 		};
 		let child: cp.ChildProcess;
 		try {
-			child = _impl.spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+			child = _impl.spawn(bin, args, { stdio: "ignore" });
 		} catch {
 			finish(false);
 			return;
@@ -644,12 +644,10 @@ function probeCommand(bin: string, args: string[], timeoutMs: number): Promise<b
 			child.kill();
 			finish(false);
 		}, timeoutMs);
-		// The output is never read, but draining it keeps a chatty CLI from
-		// blocking on a full pipe until the timeout fires.
-		child.stdout?.resume();
-		child.stderr?.resume();
+		// Only the exit status matters. On a busy hub, waiting for stdio
+		// to close can let the timeout win after a successful exit.
 		child.on("error", () => finish(false));
-		child.on("close", (code) => finish(code === 0));
+		child.on("exit", (code) => finish(code === 0));
 	});
 }
 

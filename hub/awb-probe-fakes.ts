@@ -10,7 +10,7 @@ import type * as cp from "node:child_process";
 /**
  * A stand-in for `ChildProcess`: an emitter with a `kill`. `onKill` runs when
  * the probe's timeout (or anything else) kills it, and gets the child so it can
- * emit the `close` a real killed process would.
+ * emit the `exit` a real killed process would.
  */
 function fakeChild(onKill: (child: EventEmitter) => void = () => {}): cp.ChildProcess {
 	const child: EventEmitter & { kill?: () => boolean } = new EventEmitter();
@@ -24,7 +24,7 @@ function fakeChild(onKill: (child: EventEmitter) => void = () => {}): cp.ChildPr
 /** A CLI that answers and exits `code` on the next tick — `0` is "installed" / "daemon up". */
 export function exitingWith(code: number): cp.ChildProcess {
 	const child = fakeChild();
-	setImmediate(() => (child as unknown as EventEmitter).emit("close", code, null));
+	setImmediate(() => child.emit("exit", code, null));
 	return child;
 }
 
@@ -40,7 +40,7 @@ export function missingBinary(): cp.ChildProcess {
 /** A CLI that never answers. Only the probe's timeout settles it; `kill` ends it the way a real SIGTERM does. */
 export function hangingChild(): cp.ChildProcess {
 	return fakeChild((self) => {
-		setImmediate(() => self.emit("close", null, "SIGTERM"));
+		setImmediate(() => self.emit("exit", null, "SIGTERM"));
 	});
 }
 
@@ -50,6 +50,6 @@ export function hangingChild(): cp.ChildProcess {
  */
 export function gatedExit(gate: Promise<void>, code: number): cp.ChildProcess {
 	const child = fakeChild();
-	void gate.then(() => (child as unknown as EventEmitter).emit("close", code, null));
+	void gate.then(() => child.emit("exit", code, null));
 	return child;
 }
