@@ -49,6 +49,7 @@ import type { Attachment, Step, Workflow } from "./db.ts";
 import {
 	completeStep,
 	getContextStep,
+	getStep,
 	listSteps,
 	listUndeliveredReports,
 	markReportsDelivered,
@@ -62,7 +63,8 @@ import { listWorkflowResourceSelections } from "./rci-store.ts";
 import { tcpCatalogPreamble } from "./tcp-catalog.ts";
 import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
-import { ensureStandaloneHook, stepTarget } from "./standalone.ts";
+import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
+import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine } from "./quota-wait.ts";
 import { standaloneResultsNote, stepResultPath, stepResultsNote } from "./step-results.ts";
 
 export type Logger = (message: string, type?: "info" | "warning" | "error") => void;
@@ -584,6 +586,17 @@ export function shouldInjectAttachmentCatalog(
 	);
 }
 
+/** What a `dispatchStep` call did (see its comment). */
+export type DispatchOutcome =
+	/** The hook accepted the run. */
+	| "dispatched"
+	/** The dispatch died here (hook down or refused, no image, no hook): the step is `failed`. */
+	| "failed"
+	/** The quota gate said wait: nothing was launched, the operation is held by a quota wait. */
+	| "deferred"
+	/** Nothing was launched and nothing was recorded: the step is gone, changed while its quota was read, or `onLaunch` called it off. */
+	| "cancelled";
+
 /**
  * Dispatches one workflow step to its workflow's awb hook. It resumes
  * `workflow.lastSessionId` whenever the workflow has one — the whole workflow,
@@ -603,6 +616,19 @@ export function shouldInjectAttachmentCatalog(
  * A standalone step goes to its own hook instead, refreshed here from the
  * workflow's. Its first attempt always starts a fresh session (`resumeSession`
  * is not consulted), and its judge and retries resume that one.
+ *
+ * Usage protection (quota-gate.ts, quota-wait.ts): EVERY agent launch passes
+ * here — the engine's next step, a ▶ run, a judge, a retry after a judge's
+ * rejection or a timeout, a command step's branch agent, a standalone step, a
+ * Target planner's wake step — so this is where the quota gate is evaluated,
+ * for the launch's EFFECTIVE runner and model (a standalone step's own), before
+ * anything of the launch happens: no token rotation, no standalone hook, no
+ * session reset, no hook call, and none of the caller's own launch bookkeeping,
+ * which it passes as `onLaunch` and which runs only once the gate let the
+ * launch through. On "wait" the launch is handed to the deferral handler
+ * (workflow.ts enters the quota wait) and nothing is dispatched; "unknown" (no
+ * usable reading) logs one line and launches. Command pipelines never come
+ * here. The answer says which of those happened.
  */
 export async function dispatchStep(
 	step: Step,
@@ -618,16 +644,85 @@ export async function dispatchStep(
 		manual?: boolean;
 		/** Dispatch a command step's branch agent instead of the step's own work (see composeStepInput). */
 		branchTask?: { branch: "on_success" | "on_failure"; task: string };
+		/**
+		 * The caller's launch bookkeeping (its `step.started` event, a ▶ run's
+		 * reset), run only once the quota gate let the launch through and before
+		 * anything else of it. Returns the step to dispatch (re-read after its own
+		 * writes), or null to call the launch off. May throw: the error reaches
+		 * the caller and nothing is dispatched.
+		 */
+		onLaunch?: (step: Step) => Step | null;
+		/**
+		 * The quota recheck that resumed this deferred launch has just let it
+		 * through (quota-wait.ts, workflow.ts `recheckQuotaWait`): the gate is not
+		 * evaluated again, so a resume can never loop back into a wait.
+		 */
+		quotaCleared?: boolean;
 	} = {},
-): Promise<void> {
+): Promise<DispatchOutcome> {
 	const mode = options.mode ?? "exec";
+	// The quota gate, before ANY side effect of the launch. Synchronous unless a
+	// reading has to be made (claude/codex with the gate on).
+	if (!options.quotaCleared) {
+		// The engine's own launch of a step follows its selection; a ▶ run, a judge,
+		// a retry or a branch agent does not.
+		const engineExec = (() => {
+			const { operation } = dispatchOperation(step, options);
+			return operation.kind === "exec" && !operation.manual;
+		})();
+		let runtime = launchRuntime(step, workflow);
+		let check: Awaited<ReturnType<typeof gateLaunch>>;
+		for (let round = 1; ; round++) {
+			const pending = gateLaunch(runtime.runner, runtime.model);
+			check = isPendingGate(pending) ? await pending : pending;
+			if (!isPendingGate(pending)) break;
+			// The reading took a while: act only on the step as it still is.
+			const fresh = getStep(step.id);
+			if (
+				!fresh ||
+				fresh.status !== step.status ||
+				fresh.phase !== step.phase ||
+				fresh.retryCount !== step.retryCount ||
+				fresh.retryAt !== step.retryAt ||
+				(engineExec && fresh.selected !== step.selected)
+			) {
+				log(`step ${step.id} (workflow ${workflow.id}) changed while its quota was read; not launching`, "warning");
+				return "cancelled";
+			}
+			step = fresh;
+			// Its runner or model changed meanwhile (an edited standalone step, a new
+			// workflow model): the decision was about another account or family, so
+			// the quota is read again for the one the launch would now use.
+			const now = launchRuntime(step, workflow);
+			if (now.runner === runtime.runner && now.model === runtime.model) break;
+			if (round >= 3) {
+				log(`step ${step.id} (workflow ${workflow.id}) keeps changing its runner or model while its quota is read; not launching`, "warning");
+				return "cancelled";
+			}
+			runtime = now;
+		}
+		const where = `step ${step.id}, workflow ${workflow.id}, ${mode}${options.branchTask ? ` ${options.branchTask.branch}` : ""}`;
+		if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where), "warning");
+		if (check.gate.decision === "wait") {
+			const { operation, replay } = dispatchOperation(step, options);
+			if (!deferLaunch({ step, workflow, check, operation, replay, where, log })) {
+				log(`step ${step.id} (workflow ${workflow.id}) is over its quota (${check.gate.reason}) and no quota wait could hold it; not launching`, "error");
+			}
+			return "deferred";
+		}
+	}
+	if (options.onLaunch) {
+		const launched = options.onLaunch(step);
+		if (!launched) return "cancelled";
+		step = launched;
+	}
 	// A new run gets a new credential before any URL is built. The broker and
 	// the agent then see only this value; the previous run's token no longer
 	// matches `/started`, `/result`, or `/api/tcps/execute`.
 	const runToken = rotateStepCallbackToken(step.id);
 	if (!runToken) {
 		log(`step ${step.id} (workflow ${workflow.id}) is gone; not dispatching`, "error");
-		return;
+		return "cancelled";
 	}
 	step = { ...step, callbackToken: runToken };
 	const standalone = step.kind === "standalone";
@@ -636,7 +731,7 @@ export async function dispatchStep(
 			const error = `could not create this standalone step's own hook: the hook of its workflow ('${workflow.agentName}') is not on this machine, or hooks.json cannot be written`;
 			completeStep(step.id, { ok: false, error });
 			log(`step ${step.id} (workflow ${workflow.id}): ${error}`, "error");
-			return;
+			return "failed";
 		}
 		// The first attempt of a run. Whatever session an earlier run left on the
 		// row is cleared rather than only ignored, so a run that reports none
@@ -784,7 +879,7 @@ export async function dispatchStep(
 		if (!token.ok) {
 			completeStep(step.id, { ok: false, error: token.message });
 			log(`step ${step.id} (workflow ${workflow.id}) has no GitHub token for its copilot docker run`, "error");
-			return;
+			return "failed";
 		}
 	}
 	if (sandbox) {
@@ -792,7 +887,7 @@ export async function dispatchStep(
 		if (!ready.ok) {
 			completeStep(step.id, { ok: false, error: ready.error });
 			log(`step ${step.id} (workflow ${workflow.id}) has no runnable image: ${ready.error}`, "error");
-			return;
+			return "failed";
 		}
 	}
 	try {
@@ -826,12 +921,14 @@ export async function dispatchStep(
 			// so the retry carries the preamble instead of silently dropping it.
 			if (afterCompaction) markContextReinjected(observed);
 			log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted (queued)`);
-		} else {
-			completeStep(step.id, { ok: false, error: `hook answered ${res.status}` });
-			log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' rejected (${res.status})`, "error");
+			return "dispatched";
 		}
+		completeStep(step.id, { ok: false, error: `hook answered ${res.status}` });
+		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' rejected (${res.status})`, "error");
+		return "failed";
 	} catch (err) {
 		completeStep(step.id, { ok: false, error: `hook unreachable: ${String(err)}` });
 		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' unreachable: ${String(err)}`, "error");
+		return "failed";
 	}
 }

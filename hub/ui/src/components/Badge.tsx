@@ -1,6 +1,7 @@
 import type { StepStatus, Workflow, WorkflowOrigin, WorkflowStatus } from "../api/types.ts";
 import { recoveryMarkerLabel } from "../lib/recovery.ts";
 import { scheduleBadge } from "../lib/scheduleView.ts";
+import { statusLabel } from "../lib/statusLabel.ts";
 
 /**
  * Status pill. A `running` badge carries a pulsing dot so in-flight work is
@@ -12,6 +13,9 @@ import { scheduleBadge } from "../lib/scheduleView.ts";
  * in its retry wait: nothing is running, so its dot is steady too.
  * `recovering` (a Failure recovery agent fixing the plan) has its own violet and
  * a pulsing dot: an agent is at work, but not on the workflow's steps.
+ * `quota_wait` (a launch deferred until the account's quota allows it) is a
+ * neutral grey pill labelled "Quota wait", without a dot: nothing runs, and the
+ * hub resumes it by itself.
  */
 export function Badge({
 	status,
@@ -38,7 +42,7 @@ export function Badge({
 	return (
 		<span className={`badge badge--${status}`}>
 			{showDot && <span className="badge__dot" aria-hidden="true" />}
-			{label ?? status}
+			{label ?? statusLabel(status)}
 			{manual && (
 				<span
 					className="badge__manual"

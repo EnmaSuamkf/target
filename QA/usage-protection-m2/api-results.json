@@ -1,0 +1,2763 @@
+{
+  "generatedAt": "2026-12-19T19:38:33.300Z",
+  "hub": "http://127.0.0.1:8993",
+  "broker": "the throwaway awb broker (8994); jobs read from $QA_HOME/awb/events.db",
+  "launchMeasure": "rows of the throwaway broker's events table whose body jobId is the step id (one per accepted agent launch)",
+  "hubLog": "/tmp/target-serve/8993.log",
+  "qaHome": "/tmp/target-qa-8993",
+  "workdir": "/tmp/target-qa-8993/work",
+  "simulationFile": "/tmp/target-qa-8993/target/quota-simulation.json",
+  "simulationTimings": {
+    "ttlSeconds": 1,
+    "staleLimitSeconds": 3,
+    "timeoutMs": 1500
+  },
+  "models": {
+    "claude": "haiku",
+    "codex": "gpt-5.6-sol"
+  },
+  "targetDir": "/home/lenovo/Documentos/target",
+  "run": "9765e9",
+  "planned": 12,
+  "passed": 12,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Settings API: defaults, round-trip, invalid values, auth",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 55,
+      "budgetSeconds": 25,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:07.155Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.175Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"thresholdPercent\":80}",
+          "status": 200,
+          "ms": 20,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":80}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.184Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":false,\"thresholdPercent\":85.5}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"enabled\":false,\"thresholdPercent\":85.5}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.187Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":false,\"thresholdPercent\":85.5}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.190Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"thresholdPercent\":0}",
+          "status": 400,
+          "ms": 3,
+          "excerpt": "{\"error\":\"invalid_quota_settings\"}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.193Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"thresholdPercent\":101}",
+          "status": 400,
+          "ms": 3,
+          "excerpt": "{\"error\":\"invalid_quota_settings\"}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.195Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"thresholdPercent\":\"x\"}",
+          "status": 400,
+          "ms": 2,
+          "excerpt": "{\"error\":\"invalid_quota_settings\"}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.197Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"enabled\":false,\"thresholdPercent\":85.5}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.198Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "none",
+          "body": null,
+          "status": 401,
+          "ms": 1,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.200Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "none",
+          "body": "{\"thresholdPercent\":50}",
+          "status": 401,
+          "ms": 2,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "at": "2026-12-19T19:35:07.207Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"thresholdPercent\":90}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "initial": {
+          "enabled": true,
+          "thresholdPercent": 90
+        }
+      }
+    },
+    {
+      "id": "C2",
+      "title": "At the threshold (90/90): the step runs and is done, never quota_wait",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 6263,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:07.269Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c2-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 57,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9-c… (1017 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:07.285Z",
+          "method": "POST",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 16,
+          "excerpt": "{\"step\":{\"id\":\"9f72126c-dbc6-4d3c-b202-0e61e777ec0e\",\"workflowId\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:07.390Z",
+          "method": "POST",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"9f72126c-dbc6-4d3c-b202-0e61e777ec0e\"]}",
+          "status": 200,
+          "ms": 105,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (1019 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:07.399Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (2032 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:08.408Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:09.415Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:10.421Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:11.429Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:12.437Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c2-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.445Z",
+          "method": "GET",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"ce594405-73c4-458d-9264-15d9fa28ddb7\",\"name\":\"QA-UP2-c2-9765e9\",\"agentName\":\"qa-up2-c2-9765e9-ce594405\",\"status\":\"completed\",\"lastSessionId\":\"ef2da721-041d-4de8-a929-f255c94c75cb\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (2138 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.470Z",
+          "method": "DELETE",
+          "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 24,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "result",
+          "value": "QA-OK"
+        }
+      ],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:35:07.208Z",
+            "claude": {
+              "five": 90,
+              "weekly": 90
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  90
+                ],
+                [
+                  "weekly",
+                  90
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "statusesSeen": [
+          "running",
+          "completed"
+        ]
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Five-hour over (91): quota_wait within 5 s, nothing started or launched, no recovery",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 83,
+      "budgetSeconds": 25,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:13.498Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c3-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 22,
+          "excerpt": "{\"workflow\":{\"id\":\"2dbeae3c-6909-45dd-9486-75465ffa8027\",\"name\":\"QA-UP2-c3-9765e9\",\"agentName\":\"qa-up2-c3-9765e9-2dbeae3c\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c3-9765e9-2… (1017 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.506Z",
+          "method": "POST",
+          "path": "/api/workflows/2dbeae3c-6909-45dd-9486-75465ffa8027/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"recoverOnFailure\":true}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"step\":{\"id\":\"dd2ab570-9b90-4bd3-b32e-1f514b4343bf\",\"workflowId\":\"2dbeae3c-6909-45dd-9486-75465ffa8027\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (955 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.525Z",
+          "method": "POST",
+          "path": "/api/workflows/2dbeae3c-6909-45dd-9486-75465ffa8027/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"dd2ab570-9b90-4bd3-b32e-1f514b4343bf\"]}",
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"workflow\":{\"id\":\"2dbeae3c-6909-45dd-9486-75465ffa8027\",\"name\":\"QA-UP2-c3-9765e9\",\"agentName\":\"qa-up2-c3-9765e9-2dbeae3c\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c3-976… (1587 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.529Z",
+          "method": "GET",
+          "path": "/api/workflows/2dbeae3c-6909-45dd-9486-75465ffa8027",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"2dbeae3c-6909-45dd-9486-75465ffa8027\",\"name\":\"QA-UP2-c3-9765e9\",\"agentName\":\"qa-up2-c3-9765e9-2dbeae3c\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c3-976… (2544 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.532Z",
+          "method": "GET",
+          "path": "/api/workflows/2dbeae3c-6909-45dd-9486-75465ffa8027/recoveries",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"recoveries\":[]}"
+        },
+        {
+          "at": "2026-12-19T19:35:13.553Z",
+          "method": "DELETE",
+          "path": "/api/workflows/2dbeae3c-6909-45dd-9486-75465ffa8027",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 21,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:35:13.471Z",
+            "claude": {
+              "five": 91,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  91
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "secondsToQuotaWait": 0.023,
+        "quotaWait": {
+          "id": "3a31eee2-6229-4dae-8492-49e3ecebfea8",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "dd2ab570-9b90-4bd3-b32e-1f514b4343bf",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude five_hour 91% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "five_hour",
+              "scope": null,
+              "usedPercent": 91,
+              "resetsAt": "2026-12-19T21:35:13.000Z"
+            }
+          ],
+          "since": "2026-12-19T19:35:13.515Z",
+          "lastCheckAt": "2026-12-19T19:35:13.515Z",
+          "nextCheckAt": "2026-12-19T21:36:13.000Z",
+          "checks": 1,
+          "pausedByOperator": false
+        }
+      }
+    },
+    {
+      "id": "C4",
+      "title": "Weekly over (91): quota_wait the same way, blockingWindows [weekly 91]",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 53,
+      "budgetSeconds": 25,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:13.573Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c4-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 17,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9-b… (1017 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.584Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"step\":{\"id\":\"1a390ed6-d920-46f2-a98b-e418fee4948e\",\"workflowId\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.601Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"1a390ed6-d920-46f2-a98b-e418fee4948e\"]}",
+          "status": 200,
+          "ms": 17,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-976… (1581 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:13.605Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-976… (2539 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:35:13.554Z",
+            "claude": {
+              "five": 10,
+              "weekly": 91
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  91
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "quotaWait": {
+          "id": "87029261-2285-4827-8f73-88eb9511ae52",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "1a390ed6-d920-46f2-a98b-e418fee4948e",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude weekly 91% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "weekly",
+              "scope": null,
+              "usedPercent": 91,
+              "resetsAt": "2026-12-22T19:35:13.000Z"
+            }
+          ],
+          "since": "2026-12-19T19:35:13.593Z",
+          "lastCheckAt": "2026-12-19T19:35:13.593Z",
+          "nextCheckAt": "2026-12-22T19:36:13.000Z",
+          "checks": 1,
+          "pausedByOperator": false
+        }
+      }
+    },
+    {
+      "id": "C5",
+      "title": "Recheck while still over: resumed false, still quota_wait, checks +1, lastCheckAt updated, nothing launched",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1125,
+      "budgetSeconds": 25,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:13.610Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-976… (2539 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:14.728Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"resumed\":false,\"quotaWait\":{\"id\":\"87029261-2285-4827-8f73-88eb9511ae52\",\"runner\":\"claude\",\"model\":\"haiku\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"stepId\":\"1a390ed6-d920-46f2-a98b-e418fee4948e\",\"operation\":{\"kind\":\"exec\",\"phase\":\"… (593 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:14.731Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-976… (2539 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "before": {
+          "id": "87029261-2285-4827-8f73-88eb9511ae52",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "1a390ed6-d920-46f2-a98b-e418fee4948e",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude weekly 91% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "weekly",
+              "scope": null,
+              "usedPercent": 91,
+              "resetsAt": "2026-12-22T19:35:13.000Z"
+            }
+          ],
+          "since": "2026-12-19T19:35:13.593Z",
+          "lastCheckAt": "2026-12-19T19:35:13.593Z",
+          "nextCheckAt": "2026-12-22T19:36:13.000Z",
+          "checks": 1,
+          "pausedByOperator": false
+        },
+        "after": {
+          "id": "87029261-2285-4827-8f73-88eb9511ae52",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "1a390ed6-d920-46f2-a98b-e418fee4948e",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude weekly 91% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "weekly",
+              "scope": null,
+              "usedPercent": 91,
+              "resetsAt": "2026-12-22T19:35:13.000Z"
+            }
+          ],
+          "since": "2026-12-19T19:35:13.593Z",
+          "lastCheckAt": "2026-12-19T19:35:14.714Z",
+          "nextCheckAt": "2026-12-22T19:36:13.000Z",
+          "checks": 2,
+          "pausedByOperator": false
+        }
+      }
+    },
+    {
+      "id": "C6",
+      "title": "Renewal resumes once: 5 concurrent rechecks (plus the tick) → one dispatch, done, completed, quotaWait null",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 31032,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:14.782Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 48,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:35:14.783Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 49,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:35:14.783Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 49,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:35:14.783Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 48,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:35:14.784Z",
+          "method": "POST",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 49,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:35:14.788Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9… (2032 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:15.797Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:16.804Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:17.808Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:18.815Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:19.823Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c4-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:20.827Z",
+          "method": "GET",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"b0fcf564-3a72-4b91-9ecc-ca4289169ae1\",\"name\":\"QA-UP2-c4-9765e9\",\"agentName\":\"qa-up2-c4-9765e9-b0fcf564\",\"status\":\"completed\",\"lastSessionId\":\"fa7a72a7-63dd-425e-bb10-7a03c2efac9e\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (2138 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:45.763Z",
+          "method": "DELETE",
+          "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 28,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:35:14.732Z",
+            "claude": {
+              "five": 50,
+              "weekly": 50
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  50
+                ],
+                [
+                  "weekly",
+                  50
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "recheckAnswers": [
+          [
+            200,
+            true
+          ],
+          [
+            200,
+            true
+          ],
+          [
+            200,
+            true
+          ],
+          [
+            200,
+            true
+          ],
+          [
+            200,
+            true
+          ]
+        ],
+        "statusesSeen": [
+          "running",
+          "completed"
+        ]
+      }
+    },
+    {
+      "id": "C7",
+      "title": "Manual pause: paused with pausedByOperator; after renewal and two ticks nothing launches; Resume runs it once",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 134363,
+      "budgetSeconds": 220,
+      "requests": [
+        {
+          "at": "2026-12-19T19:35:45.786Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c7-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 19,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9-4… (1017 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:45.803Z",
+          "method": "POST",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 17,
+          "excerpt": "{\"step\":{\"id\":\"9410d903-51d3-4c3b-b99d-41f04f458691\",\"workflowId\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:45.824Z",
+          "method": "POST",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"9410d903-51d3-4c3b-b99d-41f04f458691\"]}",
+          "status": 200,
+          "ms": 21,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-976… (1587 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:45.829Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-976… (2545 chars)"
+        },
+        {
+          "at": "2026-12-19T19:35:45.842Z",
+          "method": "POST",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb/pause",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9-… (1582 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:54.008Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9-… (2540 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:54.065Z",
+          "method": "POST",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb/resume",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"9410d903-51d3-4c3b-b99d-41f04f458691\"]}",
+          "status": 200,
+          "ms": 57,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (1019 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:54.068Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (2032 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:55.077Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:56.082Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:57.090Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:58.098Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:37:59.102Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c7-9765e9… (2168 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:00.107Z",
+          "method": "GET",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"4236fa50-b171-4c21-b3e9-414fefd85acb\",\"name\":\"QA-UP2-c7-9765e9\",\"agentName\":\"qa-up2-c7-9765e9-4236fa50\",\"status\":\"completed\",\"lastSessionId\":\"a83094fb-85ea-4910-b949-75a261e7f5fc\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (2138 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:00.126Z",
+          "method": "DELETE",
+          "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:35:45.764Z",
+            "claude": {
+              "five": 91,
+              "weekly": 10,
+              "fiveResetIn": 8
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          },
+          {
+            "at": "2026-12-19T19:35:45.842Z",
+            "claude": {
+              "five": 20,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  91
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  20
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "waitedForTicksSeconds": 128,
+        "statusesSeen": [
+          "running",
+          "completed"
+        ]
+      }
+    },
+    {
+      "id": "C8",
+      "title": "Manual ▶ run over the limit: deferred with operation.manual true, nothing launched; after renewal it runs once as a ▶ run",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 7191,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-19T19:38:00.153Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c8-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 23,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (1017 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:00.161Z",
+          "method": "POST",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"step\":{\"id\":\"6f58539f-1fef-4a8a-9b38-ac8d874c271e\",\"workflowId\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:00.175Z",
+          "method": "POST",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6/steps/6f58539f-1fef-4a8a-9b38-ac8d874c271e/run",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 14,
+          "excerpt": "{\"step\":{\"id\":\"6f58539f-1fef-4a8a-9b38-ac8d874c271e\",\"workflowId\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:00.180Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-976… (2544 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:00.233Z",
+          "method": "POST",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 49,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:38:00.237Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2029 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:01.245Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2165 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:02.251Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2165 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:03.257Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2165 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:04.265Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2165 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:05.271Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2165 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:06.289Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 19,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c8-9765e9-e… (2181 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:07.297Z",
+          "method": "GET",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"e3a82d05-25c9-4446-9cba-9f1931135cf6\",\"name\":\"QA-UP2-c8-9765e9\",\"agentName\":\"qa-up2-c8-9765e9-e3a82d05\",\"status\":\"completed\",\"lastSessionId\":\"90451d3f-5d51-413e-8ee2-32ddb4221fd5\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (2145 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:07.316Z",
+          "method": "DELETE",
+          "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:38:00.127Z",
+            "claude": {
+              "five": 91,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          },
+          {
+            "at": "2026-12-19T19:38:00.181Z",
+            "claude": {
+              "five": 20,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  91
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  20
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "id": "C9",
+      "title": "Standalone override: step 1 (claude 20) runs; the codex standalone step waits on codex (weekly 95); after codex renewal it runs once on codex",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 11267,
+      "budgetSeconds": 240,
+      "requests": [
+        {
+          "at": "2026-12-19T19:38:07.339Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c9-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 19,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9-d… (1017 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:07.351Z",
+          "method": "POST",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"step\":{\"id\":\"f9c6a33c-51b5-4502-a3f1-c07bbf173f02\",\"workflowId\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:07.373Z",
+          "method": "POST",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"kind\":\"standalone\",\"standaloneRunner\":\"codex\",\"standaloneModel\":\"gpt-5.6-sol\"}",
+          "status": 200,
+          "ms": 22,
+          "excerpt": "{\"step\":{\"id\":\"c7c62395-59e4-4f55-8b94-b4c88562977f\",\"workflowId\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"kind\":\"standalone\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner… (1051 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:07.423Z",
+          "method": "POST",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"f9c6a33c-51b5-4502-a3f1-c07bbf173f02\",\"c7c62395-59e4-4f55-8b94-b4c88562977f\"]}",
+          "status": 200,
+          "ms": 50,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (1019 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:07.429Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (3075 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:08.437Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (3211 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:09.444Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (3211 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:10.447Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (3211 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:11.453Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (3211 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:12.461Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c9-9765e9… (3211 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:13.465Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"quota_wait\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/t… (3744 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:13.522Z",
+          "method": "POST",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 53,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:38:13.527Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/targ… (3233 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:14.538Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/targ… (3379 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:15.545Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/targ… (3379 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:16.548Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/targ… (3379 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:17.554Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"running\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/targ… (3379 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:18.558Z",
+          "method": "GET",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"dc8025bd-f22f-4672-b8ab-8f923e0feea9\",\"name\":\"QA-UP2-c9-9765e9\",\"agentName\":\"qa-up2-c9-9765e9-dc8025bd\",\"status\":\"completed\",\"lastSessionId\":\"9facea39-1667-4b85-8bd3-b9225a670079\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (3310 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:18.584Z",
+          "method": "DELETE",
+          "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 26,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:38:07.317Z",
+            "claude": {
+              "five": 20,
+              "weekly": 20
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 95
+            }
+          },
+          {
+            "at": "2026-12-19T19:38:13.467Z",
+            "claude": {
+              "five": 20,
+              "weekly": 20
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 20
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  20
+                ],
+                [
+                  "weekly",
+                  20
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  95
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  20
+                ],
+                [
+                  "weekly",
+                  20
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  20
+                ]
+              ]
+            ]
+          ]
+        ],
+        "statusesSeen": [
+          "running",
+          "completed"
+        ],
+        "step2Job": {
+          "id": 6,
+          "hook": "qa-up2-c9-9765e9-dc8025bd-standalone-c7c62395",
+          "consumer": "spawn:codex",
+          "receivedAt": "2026-12-19T19:38:13.497Z"
+        }
+      }
+    },
+    {
+      "id": "C10",
+      "title": "Unavailable reading (claude timeout) does not block: the step launches and is done, never quota_wait; a secret-free 'quota unknown' log line",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 7653,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-19T19:38:20.121Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c10-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 30,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-9765e… (1020 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:20.131Z",
+          "method": "POST",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"step\":{\"id\":\"959a4d9d-cd99-4ea4-8650-0822c82cf5c8\",\"workflowId\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:20.176Z",
+          "method": "POST",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"959a4d9d-cd99-4ea4-8650-0822c82cf5c8\"]}",
+          "status": 200,
+          "ms": 45,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (1022 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:20.181Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (2035 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:21.191Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (2171 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:22.198Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (2171 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:23.202Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (2171 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:24.206Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (2171 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:25.211Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c10-976… (2171 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.216Z",
+          "method": "GET",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580\",\"name\":\"QA-UP2-c10-9765e9\",\"agentName\":\"qa-up2-c10-9765e9-f3c21c92\",\"status\":\"completed\",\"lastSessionId\":\"a38cf1ad-2e29-4ffd-b9a9-b4b932666c81\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/… (2141 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.237Z",
+          "method": "DELETE",
+          "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 20,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:38:18.584Z",
+            "claude": {
+              "failure": "timeout"
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "unavailable",
+              "timeout",
+              []
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "statusesSeen": [
+          "running",
+          "completed"
+        ],
+        "unknownLine": "[warn] quota unknown: runner=claude reason=timeout (step 959a4d9d-cd99-4ea4-8650-0822c82cf5c8, workflow f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580, exec) — launching anyway"
+      }
+    },
+    {
+      "id": "C11",
+      "title": "Command-only and branch agent: the QA-echo pipeline runs unblocked; its on-success agent waits, then runs once, pipeline runs stay 1",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 5398,
+      "budgetSeconds": 200,
+      "requests": [
+        {
+          "at": "2026-12-19T19:38:26.240Z",
+          "method": "GET",
+          "path": "/api/auth/status",
+          "auth": "none",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"setupCompleted\":false}"
+        },
+        {
+          "at": "2026-12-19T19:38:26.306Z",
+          "method": "POST",
+          "path": "/api/auth/setup",
+          "auth": "none",
+          "body": "[not recorded]",
+          "status": 200,
+          "ms": 66,
+          "excerpt": "[not recorded]"
+        },
+        {
+          "at": "2026-12-19T19:38:26.308Z",
+          "method": "GET",
+          "path": "/api/pipelines",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"pipelines\":[]}"
+        },
+        {
+          "at": "2026-12-19T19:38:26.323Z",
+          "method": "POST",
+          "path": "/api/pipelines",
+          "auth": "session",
+          "body": "{\"source\":\"name: QA-echo\\nsteps:\\n  - run: echo QA-echo-ok\\n\"}",
+          "status": 200,
+          "ms": 15,
+          "excerpt": "{\"pipeline\":{\"id\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"name\":\"QA-echo\",\"tags\":[],\"inputs\":{},\"origin\":\"local\",\"trusted\":true,\"revoked\":false,\"syncSource\":null,\"syncedAt\":null,\"createdAt\":\"2026-12-19T19:38:26.317Z\",\"updatedAt\":\"2026-12-19… (479 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.342Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c11a-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 16,
+          "excerpt": "{\"workflow\":{\"id\":\"d4c68349-671d-4bbe-ac43-bd603e0bdf7d\",\"name\":\"QA-UP2-c11a-9765e9\",\"agentName\":\"qa-up2-c11a-9765e9-d4c68349\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11a-97… (1023 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.351Z",
+          "method": "POST",
+          "path": "/api/workflows/d4c68349-671d-4bbe-ac43-bd603e0bdf7d/steps",
+          "auth": "admin",
+          "body": "{\"kind\":\"command\",\"description\":\"\",\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"pipelineInputs\":{}}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"step\":{\"id\":\"a2d5466c-e890-45b6-bdc6-40f5d3c0f11a\",\"workflowId\":\"d4c68349-671d-4bbe-ac43-bd603e0bdf7d\",\"kind\":\"command\",\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"pipelineInputs\":{},\"onSuccessTask\":null,\"onFailureTask\":null,\"pip… (1069 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.388Z",
+          "method": "POST",
+          "path": "/api/workflows/d4c68349-671d-4bbe-ac43-bd603e0bdf7d/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"a2d5466c-e890-45b6-bdc6-40f5d3c0f11a\"]}",
+          "status": 200,
+          "ms": 37,
+          "excerpt": "{\"workflow\":{\"id\":\"d4c68349-671d-4bbe-ac43-bd603e0bdf7d\",\"name\":\"QA-UP2-c11a-9765e9\",\"agentName\":\"qa-up2-c11a-9765e9-d4c68349\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11a-… (1025 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.420Z",
+          "method": "GET",
+          "path": "/api/workflows/d4c68349-671d-4bbe-ac43-bd603e0bdf7d",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 32,
+          "excerpt": "{\"workflow\":{\"id\":\"d4c68349-671d-4bbe-ac43-bd603e0bdf7d\",\"name\":\"QA-UP2-c11a-9765e9\",\"agentName\":\"qa-up2-c11a-9765e9-d4c68349\",\"status\":\"completed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11… (2395 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.422Z",
+          "method": "GET",
+          "path": "/api/steps/a2d5466c-e890-45b6-bdc6-40f5d3c0f11a/pipeline-runs",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runs\":[{\"id\":\"5b03d983-3b82-48ba-8e5a-110f034945de\",\"stepId\":\"a2d5466c-e890-45b6-bdc6-40f5d3c0f11a\",\"workflowId\":\"d4c68349-671d-4bbe-ac43-bd603e0bdf7d\",\"attempt\":1,\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"sourceHash\":\"1dec7e94… (591 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.440Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c11b-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 16,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-97… (1023 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.448Z",
+          "method": "POST",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23/steps",
+          "auth": "admin",
+          "body": "{\"kind\":\"command\",\"description\":\"\",\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"pipelineInputs\":{},\"onSuccessTask\":\"Reply exactly QA-OK\"}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"step\":{\"id\":\"45d06bd9-4981-498a-98c6-76805ae4c35d\",\"workflowId\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"kind\":\"command\",\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"pipelineInputs\":{},\"onSuccessTask\":\"Reply exactly QA-OK\",\"onFailu… (1086 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.477Z",
+          "method": "POST",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"45d06bd9-4981-498a-98c6-76805ae4c35d\"]}",
+          "status": 200,
+          "ms": 29,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-… (1025 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.504Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 27,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c1… (2934 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.506Z",
+          "method": "GET",
+          "path": "/api/steps/45d06bd9-4981-498a-98c6-76805ae4c35d/pipeline-runs",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runs\":[{\"id\":\"ac8f17cf-a361-4992-bf87-d57a8e761232\",\"stepId\":\"45d06bd9-4981-498a-98c6-76805ae4c35d\",\"workflowId\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"attempt\":1,\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"sourceHash\":\"1dec7e94… (591 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:26.556Z",
+          "method": "POST",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 48,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-19T19:38:26.560Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-… (2519 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:27.565Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-… (2519 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:28.571Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-… (2519 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:29.575Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-… (2519 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:30.579Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c11b-… (2519 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.582Z",
+          "method": "GET",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"name\":\"QA-UP2-c11b-9765e9\",\"agentName\":\"qa-up2-c11b-9765e9-bae4b3d1\",\"status\":\"completed\",\"lastSessionId\":\"cbc1698e-2fa5-4269-95c9-52487b876e5d\",\"adoptedSessionId\":null,\"mdPath\":\"/tm… (2514 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.585Z",
+          "method": "GET",
+          "path": "/api/steps/45d06bd9-4981-498a-98c6-76805ae4c35d/pipeline-runs",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runs\":[{\"id\":\"ac8f17cf-a361-4992-bf87-d57a8e761232\",\"stepId\":\"45d06bd9-4981-498a-98c6-76805ae4c35d\",\"workflowId\":\"bae4b3d1-fb70-4c9d-b2d8-4916ed349c23\",\"attempt\":1,\"pipelineId\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"sourceHash\":\"1dec7e94… (591 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.611Z",
+          "method": "DELETE",
+          "path": "/api/workflows/d4c68349-671d-4bbe-ac43-bd603e0bdf7d",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 26,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-19T19:38:31.635Z",
+          "method": "DELETE",
+          "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 24,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "accountCreatedNow": true,
+        "simulations": [
+          {
+            "at": "2026-12-19T19:38:26.324Z",
+            "claude": {
+              "five": 95,
+              "weekly": 95
+            },
+            "codex": {
+              "five": 95,
+              "weekly": 95
+            }
+          },
+          {
+            "at": "2026-12-19T19:38:26.422Z",
+            "claude": {
+              "five": 95,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          },
+          {
+            "at": "2026-12-19T19:38:26.507Z",
+            "claude": {
+              "five": 20,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  95
+                ],
+                [
+                  "weekly",
+                  95
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  95
+                ],
+                [
+                  "weekly",
+                  95
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  95
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  20
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "statusesSeen": [
+          "running",
+          "completed"
+        ]
+      }
+    },
+    {
+      "id": "C12",
+      "title": "Status and milestone: listed as quota_wait; its QA- Target's milestone is running, not failed; no planner failure wake",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1612,
+      "budgetSeconds": 45,
+      "requests": [
+        {
+          "at": "2026-12-19T19:38:31.655Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-c12-9765e9\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 17,
+          "excerpt": "{\"workflow\":{\"id\":\"8a978b6b-2baa-4221-a0ab-feee9c844ca5\",\"name\":\"QA-UP2-c12-9765e9\",\"agentName\":\"qa-up2-c12-9765e9-8a978b6b\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c12-9765e… (1020 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.663Z",
+          "method": "POST",
+          "path": "/api/workflows/8a978b6b-2baa-4221-a0ab-feee9c844ca5/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"step\":{\"id\":\"5bf4eac7-8acd-48f6-8b96-ed26e5be85c6\",\"workflowId\":\"8a978b6b-2baa-4221-a0ab-feee9c844ca5\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.678Z",
+          "method": "POST",
+          "path": "/api/workflows/8a978b6b-2baa-4221-a0ab-feee9c844ca5/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"5bf4eac7-8acd-48f6-8b96-ed26e5be85c6\"]}",
+          "status": 200,
+          "ms": 15,
+          "excerpt": "{\"workflow\":{\"id\":\"8a978b6b-2baa-4221-a0ab-feee9c844ca5\",\"name\":\"QA-UP2-c12-9765e9\",\"agentName\":\"qa-up2-c12-9765e9-8a978b6b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c12-… (1590 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.681Z",
+          "method": "GET",
+          "path": "/api/workflows/8a978b6b-2baa-4221-a0ab-feee9c844ca5",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"8a978b6b-2baa-4221-a0ab-feee9c844ca5\",\"name\":\"QA-UP2-c12-9765e9\",\"agentName\":\"qa-up2-c12-9765e9-8a978b6b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c12-… (2548 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.684Z",
+          "method": "GET",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflows\":[{\"id\":\"8a978b6b-2baa-4221-a0ab-feee9c844ca5\",\"name\":\"QA-UP2-c12-9765e9\",\"agentName\":\"qa-up2-c12-9765e9-8a978b6b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c1… (1593 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.691Z",
+          "method": "POST",
+          "path": "/api/targets",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP2-target-9765e9\"}",
+          "status": 201,
+          "ms": 7,
+          "excerpt": "{\"target\":{\"id\":\"abdbb1b2-fc47-4e9b-9f1e-e294d7456e65\",\"name\":\"QA-UP2-target-9765e9\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"releaseTagPattern\":\"\",\"planner\"… (399 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.698Z",
+          "method": "POST",
+          "path": "/api/targets/abdbb1b2-fc47-4e9b-9f1e-e294d7456e65/milestones",
+          "auth": "admin",
+          "body": "{\"title\":\"QA-UP2-M1\"}",
+          "status": 201,
+          "ms": 7,
+          "excerpt": "{\"milestone\":{\"id\":\"8bd22b5d-38b2-4fa2-b18c-c8030b91024f\",\"position\":1,\"title\":\"QA-UP2-M1\",\"description\":\"\",\"createdBy\":\"operator\",\"skipped\":false,\"status\":\"planned\",\"workflows\":[],\"release\":null},\"target\":{\"id\":\"abdbb1b2-fc47-4e9b-9f1e-e29… (778 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:31.707Z",
+          "method": "PATCH",
+          "path": "/api/workflows/8a978b6b-2baa-4221-a0ab-feee9c844ca5/milestone",
+          "auth": "admin",
+          "body": "{\"milestoneId\":\"8bd22b5d-38b2-4fa2-b18c-c8030b91024f\"}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"8a978b6b-2baa-4221-a0ab-feee9c844ca5\",\"name\":\"QA-UP2-c12-9765e9\",\"agentName\":\"qa-up2-c12-9765e9-8a978b6b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up2-c12-… (1751 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:33.211Z",
+          "method": "GET",
+          "path": "/api/targets/abdbb1b2-fc47-4e9b-9f1e-e294d7456e65",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"target\":{\"id\":\"abdbb1b2-fc47-4e9b-9f1e-e294d7456e65\",\"name\":\"QA-UP2-target-9765e9\",\"status\":\"draft\",\"displayStatus\":\"draft\",\"plannerPaused\":false,\"goal\":\"\",\"doneCriteria\":\"\",\"instructions\":\"\",\"workdirs\":[],\"releaseTagPattern\":\"\",\"planner\"… (737 chars)"
+        },
+        {
+          "at": "2026-12-19T19:38:33.239Z",
+          "method": "DELETE",
+          "path": "/api/workflows/8a978b6b-2baa-4221-a0ab-feee9c844ca5",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 26,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-19T19:38:33.247Z",
+          "method": "DELETE",
+          "path": "/api/targets/abdbb1b2-fc47-4e9b-9f1e-e294d7456e65",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"ok\":true,\"unlinkedWorkflowIds\":[],\"archivedPlannerId\":null}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-19T19:38:31.636Z",
+            "claude": {
+              "five": 91,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  91
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "milestone": {
+          "status": "running",
+          "workflows": [
+            [
+              "QA-UP2-c12-9765e9",
+              "quota_wait"
+            ]
+          ]
+        }
+      }
+    }
+  ],
+  "durationMs": 206257,
+  "health": 200,
+  "setupError": null,
+  "preclean": {
+    "simulationFileRemoved": true,
+    "records": {
+      "workflows": 0,
+      "targets": 0,
+      "pipelines": 0
+    }
+  },
+  "cleanup": {
+    "leftovers": {
+      "workflows": 0,
+      "targets": 0,
+      "pipelines": 1
+    },
+    "qaEchoLeftoversDeleted": 0,
+    "qaEchoGone": true,
+    "settingsRestored": true,
+    "sessionLoggedOut": true,
+    "simulationFileRemoved": true,
+    "simulationFileLeft": false
+  },
+  "setup": {
+    "requests": [
+      {
+        "at": "2026-12-19T19:35:07.116Z",
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 16,
+        "excerpt": "{\"workflows\":[]}"
+      },
+      {
+        "at": "2026-12-19T19:35:07.124Z",
+        "method": "GET",
+        "path": "/api/targets?archived=include",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 8,
+        "excerpt": "{\"targets\":[]}"
+      },
+      {
+        "at": "2026-12-19T19:35:07.129Z",
+        "method": "GET",
+        "path": "/api/pipelines",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 4,
+        "excerpt": "{\"pipelines\":[]}"
+      },
+      {
+        "at": "2026-12-19T19:35:07.143Z",
+        "method": "GET",
+        "path": "/api/runners?models=1",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 14,
+        "excerpt": "{\"runners\":[{\"id\":\"claude\",\"installed\":false,\"models\":[{\"id\":\"opus\",\"label\":\"opus\",\"source\":\"seed\"},{\"id\":\"sonnet\",\"label\":\"sonnet\",\"source\":\"seed\"},{\"id\":\"haiku\",\"label\":\"haiku\",\"source\":\"seed\"},{\"id\":\"fable\",\"label\":\"fable\",\"source\":\"seed… (6941 chars)"
+      }
+    ],
+    "details": {
+      "models": {
+        "claude": "haiku",
+        "codex": "gpt-5.6-sol",
+        "claudeListed": [
+          "opus",
+          "sonnet",
+          "haiku",
+          "fable",
+          "claude-opus-5",
+          "claude-sonnet-5",
+          "claude-fable-5",
+          "claude-opus-4-8",
+          "claude-haiku-5"
+        ],
+        "codexListed": [
+          "gpt-5.6-sol",
+          "gpt-5.6-luna",
+          "gpt-6.3-astra",
+          "gpt-6.2-astra",
+          "gpt-6.2-sol",
+          "gpt-6.1-terra",
+          "gpt-6.1-sol",
+          "gpt-6-astra",
+          "gpt-6-sol",
+          "gpt-6-luna"
+        ]
+      }
+    }
+  },
+  "cleanupRequests": [
+    {
+      "at": "2026-12-19T19:38:33.249Z",
+      "method": "DELETE",
+      "path": "/api/workflows/ce594405-73c4-458d-9264-15d9fa28ddb7",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.251Z",
+      "method": "DELETE",
+      "path": "/api/workflows/2dbeae3c-6909-45dd-9486-75465ffa8027",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.253Z",
+      "method": "DELETE",
+      "path": "/api/workflows/b0fcf564-3a72-4b91-9ecc-ca4289169ae1",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.255Z",
+      "method": "DELETE",
+      "path": "/api/workflows/4236fa50-b171-4c21-b3e9-414fefd85acb",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.257Z",
+      "method": "DELETE",
+      "path": "/api/workflows/e3a82d05-25c9-4446-9cba-9f1931135cf6",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.259Z",
+      "method": "DELETE",
+      "path": "/api/workflows/dc8025bd-f22f-4672-b8ab-8f923e0feea9",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.261Z",
+      "method": "DELETE",
+      "path": "/api/workflows/f3c21c92-4bb1-4c59-9c4f-d86e5ddb9580",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.263Z",
+      "method": "DELETE",
+      "path": "/api/workflows/d4c68349-671d-4bbe-ac43-bd603e0bdf7d",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.265Z",
+      "method": "DELETE",
+      "path": "/api/workflows/bae4b3d1-fb70-4c9d-b2d8-4916ed349c23",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.267Z",
+      "method": "DELETE",
+      "path": "/api/workflows/8a978b6b-2baa-4221-a0ab-feee9c844ca5",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.268Z",
+      "method": "DELETE",
+      "path": "/api/targets/abdbb1b2-fc47-4e9b-9f1e-e294d7456e65",
+      "auth": "admin",
+      "body": null,
+      "status": 404,
+      "ms": 1,
+      "excerpt": "{\"error\":\"unknown_target\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.270Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.271Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.273Z",
+      "method": "GET",
+      "path": "/api/pipelines",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"pipelines\":[{\"id\":\"69eac3ba-69d4-4ec0-a418-ceacc7c0560d\",\"name\":\"QA-echo\",\"tags\":[],\"inputs\":{},\"origin\":\"local\",\"trusted\":true,\"revoked\":false,\"syncSource\":null,\"syncedAt\":null,\"createdAt\":\"2026-12-19T19:38:26.317Z\",\"updatedAt\":\"2026-12-… (260 chars)"
+    },
+    {
+      "at": "2026-12-19T19:38:33.280Z",
+      "method": "DELETE",
+      "path": "/api/pipelines/69eac3ba-69d4-4ec0-a418-ceacc7c0560d",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 7,
+      "excerpt": "{\"ok\":true}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.281Z",
+      "method": "DELETE",
+      "path": "/api/pipelines/69eac3ba-69d4-4ec0-a418-ceacc7c0560d",
+      "auth": "admin",
+      "body": null,
+      "status": 404,
+      "ms": 1,
+      "excerpt": "{\"error\":\"unknown_pipeline\"}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.283Z",
+      "method": "GET",
+      "path": "/api/pipelines",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"pipelines\":[]}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.284Z",
+      "method": "GET",
+      "path": "/api/pipelines",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"pipelines\":[]}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.292Z",
+      "method": "PUT",
+      "path": "/api/settings/quota",
+      "auth": "admin",
+      "body": "{\"enabled\":true,\"thresholdPercent\":90}",
+      "status": 200,
+      "ms": 8,
+      "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+    },
+    {
+      "at": "2026-12-19T19:38:33.299Z",
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "auth": "session",
+      "body": "{}",
+      "status": 200,
+      "ms": 7,
+      "excerpt": "{\"ok\":true}"
+    }
+  ]
+}

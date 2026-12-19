@@ -79,7 +79,9 @@ export const OWNER_SNAPSHOT_MAX_AGE_MS = 7 * DAY_MS;
 export const FIRE_PERMISSION = "client.workflows.execute";
 
 /** Instances in these statuses are "the previous run is still going" (D9). */
-const BUSY_STATUSES: readonly WorkflowStatus[] = ["running", "waiting", "paused", "recovering"];
+// `quota_wait` (usage protection): a launch is deferred until the quota allows
+// it and resumes on its own, so the instance is still running its occurrence.
+const BUSY_STATUSES: readonly WorkflowStatus[] = ["running", "waiting", "paused", "recovering", "quota_wait"];
 
 // --- permission gate (D10) -------------------------------------------------
 

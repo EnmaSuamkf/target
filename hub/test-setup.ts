@@ -41,3 +41,11 @@ _impl.spawn = (() => exitingWith(0)) as unknown as typeof _impl.spawn;
 _impl.adapterExists = () => true;
 await refreshAvailableRunners();
 await refreshDockerAvailable(true);
+
+// Usage protection (quota-wait.ts): every agent launch evaluates the quota gate,
+// which would read the real Claude/Codex accounts. Readings are switched off for
+// the whole test process: every launch is allowed, synchronously, so no test
+// reaches a real account, a CLI or the network and none sees its timing change.
+// The quota tests inject a fake reader of their own (`_quotaLaunchImpl.read`).
+const { _quotaLaunchImpl } = await import("./quota-wait.ts");
+_quotaLaunchImpl.read = null;

@@ -142,6 +142,15 @@ the whole wait. The rules below are the ones the code enforces.
   step again. A running workflow with no step running, queued or waiting for
   review is paused. A workflow with another step in flight keeps running.
 
+A retry (after a timeout or a judge's rejection) whose launch is deferred
+because the account is over its quota threshold is not a retry wait: while it
+waits, the retry its timeout or rejection counted is given back (a retry is
+consumed when it launches), its `retry_at` timer is cleared, and a persisted
+quota wait holds it instead, which a restart re-arms rather than clears and
+which launches it once — counting the retry then — without killing the old run
+or waiting the interval again. See [Dispatch gate and
+quota_wait](quota.md#dispatch-gate-and-quota_wait).
+
 Not covered, and recorded as follow-ups: editing a pending step during its retry
 wait (`editStep` accepts a pending step, and only running, queued or waiting steps
 are refused, so the edit is dispatched without being detected), aborting a step

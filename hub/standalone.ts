@@ -281,6 +281,25 @@ export function stepTarget(step: Step, workflow: Workflow): StepTarget {
 }
 
 /**
+ * The runner and model an agent launch of `step` runs with: the ones the quota
+ * gate checks (quota-gate.ts). A standalone step's own settings (its runner,
+ * its model, the workflow's where it inherits), read from the settings rather
+ * than from its hook, which only the dispatch refreshes; every other kind runs
+ * on the workflow's hook. A null runner (the hook is not on this machine) has
+ * no quota readings.
+ */
+export function launchRuntime(step: Step, workflow: Workflow): { runner: string | null; model: string | null } {
+	if (step.kind === "standalone") {
+		const planned = standaloneRuntime(step, workflow);
+		if (planned) return { runner: planned.runner, model: planned.model };
+		const runtime = stepTarget(step, workflow).runtime;
+		return { runner: runtime.harness, model: runtime.model };
+	}
+	const runtime = hookRuntime(workflow.hookUrl);
+	return { runner: runtime.harness, model: runtime.model };
+}
+
+/**
  * The session `step` is on: its own, or — for a step of the shared conversation
  * that has not reported one yet — the workflow's. A standalone step never falls
  * back to the workflow's, which is a conversation it is not part of.

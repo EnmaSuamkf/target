@@ -90,6 +90,13 @@ How they are inherited:
 Inheritance is resolved at **every dispatch**. Change the workflow's model and a
 step that inherits it follows; a step with its own model does not.
 
+Usage protection checks a standalone step's launch (and its judge and retries)
+against the quota of its **own** effective agent and model, not the
+workflow's: a codex step in a claude workflow waits only when the codex account
+is over the threshold, and a model-scoped window applies only when the step's
+model belongs to that family. See [Dispatch gate and
+quota_wait](quota.md#dispatch-gate-and-quota_wait).
+
 On an edit, a setting you leave out keeps its value and `null` makes it
 inherited again. Step payloads return the four settings as they were set, plus
 `standaloneEffective` (`runner`, `model`, `permissionMode`, `sandbox`): what the

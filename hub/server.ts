@@ -60,6 +60,7 @@
  *   PATCH  /api/workflows/:id/recovery-model           → set (or clear with null/"") the Failure recovery model; creates/updates the <agentName>-recovery hook (admin token)
  *   GET    /api/workflows/:id/recoveries               → Failure recovery history (admin token)
  *   POST   /api/workflows/:id/recovery/abort           → stop a running Failure recovery; it settles as gave up (admin token)
+ *   POST   /api/workflows/:id/quota-wait/recheck       → recheck its quota wait now (refresh, every applicable window): 200 {resumed, quotaWait}; 409 {error:"no_quota_wait"} without one (execute, like resume)
  *   POST   /api/workflows/:id/steps/:stepId/reopen     → put a failed step back to pending, retryCount 0, recoveryCount kept (admin token)
  *   POST   /api/recoveries/:id/started|result          → awb's callbacks for a recovery run (?token=<per-recovery callback token>)
  *   *      /api/recovery/:workflowId/...               → the Failure recovery API (Bearer <recovery token> ONLY; see recovery.ts)
@@ -115,6 +116,8 @@
  *   PUT    /api/settings/ui                               → replace UI catalog visibility (admin token)
  *   GET    /api/settings/archive                          → auto-archive preference ({archive_after_days}; default 30, 0 = off)
  *   PUT    /api/settings/archive                          → replace auto-archive preference (admin token; 400 unless a non-negative integer)
+ *   GET    /api/settings/quota                            → usage-protection gate settings {enabled, thresholdPercent} (defaults true / 90; quota-gate.ts)
+ *   PUT    /api/settings/quota                            → save either or both {enabled: boolean, thresholdPercent: 1–100} → the saved settings (execute or manage, like pause; 400 {error:"invalid_quota_settings"})
  *   GET    /api/quota                                     → subscription quota readings {readings:[claude, codex]} (docs/quota.md); ?refresh=1 bypasses the 60 s cache (one shared provider call per account); provider problems are readings with status "unavailable"/"stale", never 5xx
  *   GET    /api/quota/:runner                             → one QuotaReading for claude or codex; 404 {error:"quota_unsupported_runner"} for any other runner; ?refresh=1 as above
  *   GET    /                                           → ui/index.html
@@ -326,6 +329,8 @@ import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pip
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
 import { QUOTA_RUNNERS, ageQuotaReading, isQuotaRunner, readQuota } from "./quota.ts";
+import { QuotaSettingsError, getQuotaSettings, parseQuotaSettingsUpdate, saveQuotaSettings } from "./quota-gate.ts";
+import { getActiveQuotaWait, publicQuotaWait } from "./quota-wait.ts";
 import {
 	applyTemplateResourcesToWorkflow,
 	deleteResourceSet,
@@ -406,6 +411,8 @@ import {
 	onRecoveryResult,
 	onRecoveryStarted,
 	WorkflowRecoveringError,
+	WorkflowQuotaWaitError,
+	recheckQuotaWait,
 	WorkflowArchivedError,
 	WorkflowScheduledArmedError,
 	cancelSchedule,
@@ -894,6 +901,9 @@ function publicWorkflow(workflow: Workflow, links?: Map<string, WorkflowTargetLi
 		model: runtime.model,
 		// Failure recovery's model (its `<agentName>-recovery` hook); null = the CLI's default.
 		recoveryModel: workflow.recoveryModel,
+		// Usage protection: the launch a quota wait holds right now (contract row
+		// G3, without its replay internals), or null. Also while paused.
+		quotaWait: publicQuotaWait(getActiveQuotaWait(workflow.id)),
 		// The Failure recovery running right now, or null.
 		recovery: (() => {
 			const running = workflow.status === "recovering" ? getRunningRecovery(workflow.id) : null;
@@ -1415,6 +1425,10 @@ function sendRunError(res: http.ServerResponse, err: unknown): void {
 		sendJson(res, 409, { error: "recovering", message: err.message });
 		return;
 	}
+	if (err instanceof WorkflowQuotaWaitError) {
+		sendJson(res, 409, { error: "quota_wait", message: err.message });
+		return;
+	}
 	if (err instanceof WorkflowArchivedError) {
 		sendJson(res, 409, { error: "archived", message: err.message });
 		return;
@@ -1440,6 +1454,10 @@ function sendWorkflowError(res: http.ServerResponse, err: unknown): void {
 	}
 	if (err instanceof WorkflowRecoveringError) {
 		sendJson(res, 409, { error: "recovering", message: err.message });
+		return;
+	}
+	if (err instanceof WorkflowQuotaWaitError) {
+		sendJson(res, 409, { error: "quota_wait", message: err.message });
 		return;
 	}
 	if (err instanceof WorkflowEscalationError) {
@@ -4415,6 +4433,45 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		return;
 	}
 
+	// --- /api/settings/quota ---
+	//
+	// Usage protection (quota-gate.ts): whether an agent launch is checked
+	// against the selected account's subscription quota, and the percentage a
+	// window must exceed (strictly) to defer it. Behind the access gate like
+	// every settings route (401 login_required without the operator). The write
+	// changes what the hub may launch, so it takes the same permission check as
+	// pausing a workflow. Either field may be left out (it keeps its stored
+	// value); a bad value saves nothing and answers 400 invalid_quota_settings.
+
+	if (parts[1] === "settings" && parts[2] === "quota" && !parts[3]) {
+		if (req.method === "GET") {
+			sendJson(res, 200, getQuotaSettings());
+			return;
+		}
+		if (req.method === "PUT" || req.method === "PATCH") {
+			if (!requirePermission(cfg, req, res, "client.workflows.execute", "client.workflows.manage")) {
+				return;
+			}
+			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+				let settings: ReturnType<typeof getQuotaSettings>;
+				try {
+					settings = saveQuotaSettings(parseQuotaSettingsUpdate(body));
+				} catch (err) {
+					if (err instanceof QuotaSettingsError || err instanceof RangeError) {
+						sendJson(res, 400, { error: "invalid_quota_settings" });
+						return;
+					}
+					throw err;
+				}
+				log(`quota settings updated (usage protection ${settings.enabled ? "on" : "off"}, threshold ${settings.thresholdPercent}%)`);
+				sendJson(res, 200, settings);
+			});
+			return;
+		}
+		sendJson(res, 404, { error: "not_found" });
+		return;
+	}
+
 	// --- /api/settings/ui ---
 	//
 	// Whether TCP / RCI catalog UI is shown (header, workflow, template attach).
@@ -5315,6 +5372,32 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			return;
 		}
 		sendJson(res, 200, { recoveries: listRecoveries(workflowId).map(publicRecovery) });
+		return;
+	}
+
+	// --- /api/workflows/:id/quota-wait/recheck (usage protection, contract row G4) ---
+	//
+	// Reads the deferred launch's quota again with refresh and evaluates every
+	// applicable window: still blocked, the wait is updated and kept; otherwise
+	// the deferred operation is resumed, exactly once (workflow.ts
+	// `recheckQuotaWait`). A wait the operator paused is only re-read: Resume
+	// launches it. Same permission as Resume.
+
+	if (workflowId && parts[3] === "quota-wait" && parts[4] === "recheck" && !parts[5] && req.method === "POST") {
+		if (!requirePermission(cfg, req, res, "client.workflows.execute")) {
+			return;
+		}
+		if (!getWorkflow(workflowId)) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		if (!getActiveQuotaWait(workflowId)) {
+			sendJson(res, 409, { error: "no_quota_wait" });
+			return;
+		}
+		void recheckQuotaWait(workflowId, cfg, log, "api")
+			.then((result) => sendJson(res, 200, { resumed: result.resumed, quotaWait: result.quotaWait }))
+			.catch((err: unknown) => sendWorkflowError(res, err));
 		return;
 	}
 

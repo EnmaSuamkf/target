@@ -30,6 +30,7 @@ const STATUS_LABELS: Record<WorkflowStatus, string> = {
 	waiting: "Waiting",
 	running: "Running",
 	recovering: "Recovering",
+	quota_wait: "Quota wait",
 	paused: "Paused",
 	draft: "Draft",
 	failed: "Failed",
@@ -38,9 +39,10 @@ const STATUS_LABELS: Record<WorkflowStatus, string> = {
 
 /**
  * Statuses only offered while something has them: `draft` is not part of the
- * everyday set, and `recovering` lasts only while a Failure recovery runs.
+ * everyday set, `recovering` lasts only while a Failure recovery runs, and
+ * `quota_wait` only while a launch waits for quota.
  */
-const OCCASIONAL_STATUSES: ReadonlySet<WorkflowStatus> = new Set(["draft", "recovering"]);
+const OCCASIONAL_STATUSES: ReadonlySet<WorkflowStatus> = new Set(["draft", "recovering", "quota_wait"]);
 
 /**
  * `All N` plus one tab per status in STATUS_ORDER order. A status with no

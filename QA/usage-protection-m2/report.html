@@ -1,0 +1,167 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>QA report — Usage protection M2 (quota_wait)</title><style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:2rem auto;max-width:1150px;color:#1f2937;line-height:1.45;padding:0 1rem}
+h1{font-size:1.5rem;margin-bottom:.2rem}h2{font-size:1.15rem;margin-top:2rem;border-bottom:1px solid #e5e7eb;padding-bottom:.3rem}
+table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.88rem}th,td{border:1px solid #e5e7eb;padding:.35rem .5rem;text-align:left;vertical-align:top}
+th{background:#f9fafb}.pass{color:#047857;font-weight:600}.fail{color:#b91c1c;font-weight:600}
+.badge{display:inline-block;padding:.1rem .6rem;border-radius:999px;font-weight:600}.badge.passed{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}.badge.failed{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+code{background:#f3f4f6;padding:0 .25rem;border-radius:3px;font-size:.85em}.case{border:1px solid #e5e7eb;border-radius:6px;padding:.6rem .9rem;margin:.8rem 0}
+.case h3{margin:.1rem 0 .4rem;font-size:1rem}dl{display:grid;grid-template-columns:8rem 1fr;gap:.2rem .8rem;margin:0}dt{font-weight:600;color:#4b5563}dd{margin:0}
+pre{background:#f9fafb;border:1px solid #e5e7eb;padding:.5rem;overflow:auto;font-size:.8rem;white-space:pre-wrap}</style></head><body>
+<h1>QA report — Usage protection M2: block launches above 90%, quota_wait, automatic resume</h1>
+<table><tr><th style="width:14rem">Workflow</th><td>Usage protection M2 1/1 · target (block launches above 90%, quota_wait, automatic resume) — <code>7ec4ff1f-d3c6-4168-b2e1-1b0bbe4c5765</code></td></tr><tr><th style="width:14rem">Agent / model</th><td>claude / claude-opus-5-5</td></tr><tr><th style="width:14rem">Sandbox</th><td>host</td></tr><tr><th style="width:14rem">Permissions</th><td>auto</td></tr><tr><th style="width:14rem">Subagents</th><td>none (every step inline)</td></tr><tr><th style="width:14rem">Pipelines used</th><td>git-checkout-base, npm-install, npm-typecheck, npm-test, git-pr, npm-build, target-qa-stack, npm-serve-stop, git-merge</td></tr><tr><th style="width:14rem">ClickUp</th><td>no ClickUp</td></tr><tr><th style="width:14rem">Target / milestone</th><td>Target · Usage protection (<code>e95e3204-b324-41fb-bb23-63460494b375</code>) — milestone 2 "Block launches above 90% and persist automatic resume in Target" (<code>18ec7d2b-3c22-42c8-9612-11907935340f</code>)</td></tr><tr><th style="width:14rem">Date</th><td>2026-12-19</td></tr><tr><th style="width:14rem">Overall status</th><td><span class="badge passed">passed</span></td></tr></table>
+
+<h2>Creation summary</h2>
+<ul>
+<li>Created by the Target's planner (build-workflow, autonomous mode) on 2026-12-19 for milestone 2 of "Target · Usage protection", after milestone 1 was merged and released (v0.1.0).</li>
+<li>Agent claude, model claude-opus-5-5, recovery model claude-opus-5-5, sandbox host, workdir <code>/home/lenovo/Documentos/target</code>, permission mode auto, no subagents, Failure recovery on every step.</li>
+<li>Development steps: D1 gate and settings, D2 deferral at the launch points, D3 recheck and resume, D4 end-to-end tests, D5 status and docs, D6 QA script.</li>
+<li>PR review: R0 diff notes, R1 Codex gpt-6.3-astra review (9 findings), R2 fixes in commit <code>58b0427</code> with one reply per comment on PR #154.</li>
+<li>Merge gate: the PR update after QA (manual review by the operator). Release: v0.2.0, tag target-usage-protection-v0.2.0 (tag pending). No Slack, no ClickUp.</li>
+</ul>
+
+<h2>Tested environment</h2>
+<table>
+<tr><th style="width:14rem">Repository / branch</th><td><code>/home/lenovo/Documentos/target</code> on <code>feat/target-usage-protection-m2</code> at <code>58b0427</code> (PR #154)</td></tr>
+<tr><th>Hub under test</th><td>throwaway hub <code>http://127.0.0.1:8993</code> (TARGET_HOME <code>/tmp/target-qa-8993/target</code>, log <code>/tmp/target-serve/8993.log</code>), started by the target-qa-stack pipeline from the working tree</td></tr>
+<tr><th>Broker</th><td>throwaway awb broker <code>http://127.0.0.1:8994</code> (AWB_HOME <code>/tmp/target-qa-8993/awb</code>)</td></tr>
+<tr><th>Script</th><td><code>QA/usage-protection-m2/api-cases.mjs</code> (run 943695, 210 s); details in <code>QA/usage-protection-m2/api-results.json</code></td></tr>
+<tr><th>Models used</th><td>claude <code>haiku</code> (cheapest listed by GET /api/runners), codex <code>gpt-5.6-sol</code> (first listed); every agent step "Reply exactly QA-OK", no subagent, permission mode auto, workdir <code>/tmp/target-qa-8993/work</code></td></tr>
+<tr><th>Simulated limits</th><td>only through <code>/tmp/target-qa-8993/target/quota-simulation.json</code> (both runners simulated, TTL 1 s, stale limit 3 s, timeout 1.5 s), deleted before and after the run</td></tr>
+<tr><th>Launch count</th><td>rows of the throwaway broker's job list (<code>$QA_HOME/awb/events.db</code>, table events) whose body jobId is the step id — one per accepted agent launch, none for pipelines</td></tr>
+<tr><th>Live hub</th><td>8893 / 8890 and <code>~/.target</code> were not touched</td></tr>
+</table>
+
+<h2>Cases</h2>
+<p>Last run: <code>QA SUMMARY planned=12 passed=12 failed=0</code></p>
+<div class="case"><h3>C1 — Settings API: defaults, round-trip, invalid values, auth <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>GET /api/settings/quota</code> <code>PUT /api/settings/quota</code></dd>
+<dt>Steps</dt><dd>GET the settings; PUT {thresholdPercent: 80}; PUT {enabled: false, thresholdPercent: 85.5}; GET; PUT 0, 101 and &quot;x&quot;; GET; GET and PUT without a token; PUT the defaults back.</dd>
+<dt>Expected</dt><dd>Defaults enabled true / 90; valid PUTs round-trip; 0, 101 and &quot;x&quot; → 400 invalid_quota_settings and nothing saved; 401 without a token; defaults restored.</dd>
+<dt>Actual</dt><dd>Initial {enabled: true, thresholdPercent: 90}; PUT 80 → 200 {true, 80}; PUT both → 200 {false, 85.5} and read back; 0, 101, &quot;x&quot; → 400 invalid_quota_settings with the settings unchanged; no token → 401 (GET and PUT); restore → 200 {true, 90}.</dd>
+<dt>Result</dt><dd class="pass">pass (0 s, 11 requests)</dd>
+<dt>Excerpts</dt><dd><pre>GET /api/settings/quota → 200  {&quot;enabled&quot;:true,&quot;thresholdPercent&quot;:90}
+PUT /api/settings/quota → 200  {&quot;enabled&quot;:true,&quot;thresholdPercent&quot;:80}
+PUT /api/settings/quota → 200  {&quot;enabled&quot;:false,&quot;thresholdPercent&quot;:85.5}
+GET /api/settings/quota → 200  {&quot;enabled&quot;:false,&quot;thresholdPercent&quot;:85.5}</pre></dd>
+</dl></div>
+<div class="case"><h3>C2 — At the threshold (90/90): the step runs and is done, never quota_wait <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude five_hour 90 and weekly 90 (codex 10/10); create QA-UP2-c2 with one claude step &quot;Reply exactly QA-OK&quot;; start it; poll until completed.</dd>
+<dt>Expected</dt><dd>The step starts and is done; the workflow is never quota_wait.</dd>
+<dt>Actual</dt><dd>Statuses seen: running → completed; step done; quotaWait null throughout; launches (broker jobs for the step) 1.</dd>
+<dt>Result</dt><dd class="pass">pass (10 s, 15 requests)</dd>
+<dt>Excerpts</dt><dd><pre>(see api-results.json)</pre></dd>
+</dl></div>
+<div class="case"><h3>C3 — Five-hour over (91): quota_wait within 5 s, nothing started or launched, no recovery <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>GET /api/workflows/:id/recoveries</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude five_hour 91, weekly 10; create QA-UP2-c3 (step with recoverOnFailure); start; poll up to 5 s.</dd>
+<dt>Expected</dt><dd>quota_wait within 5 s; step pending, no startedAt, retryCount 0, no session; nothing reached the broker; quotaWait runner claude, operation exec, blockingWindows [five_hour 91], thresholdPercent 90, nextCheckAt ≥ resetsAt; no Failure recovery.</dd>
+<dt>Actual</dt><dd>quota_wait after 0.03 s; step pending, startedAt null, retryCount 0, sessionId null; broker jobs 0; quotaWait {runner claude, model haiku, operation {exec, exec, false, null}, reason &quot;claude five_hour 91% &gt; 90%&quot;, blockingWindows [five_hour 91 resets 21:26:11Z], thresholdPercent 90, nextCheckAt 21:27:11Z, checks 1}; GET …/recoveries empty and recovery null.</dd>
+<dt>Result</dt><dd class="pass">pass (0 s, 6 requests)</dd>
+<dt>Excerpts</dt><dd><pre>(see api-results.json)</pre></dd>
+</dl></div>
+<div class="case"><h3>C4 — Weekly over (91): quota_wait the same way, blockingWindows [weekly 91] <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude five_hour 10, weekly 91; create QA-UP2-c4; start; poll up to 5 s (this workflow is kept for C5 and C6).</dd>
+<dt>Expected</dt><dd>quota_wait the same way, blockingWindows [weekly 91].</dd>
+<dt>Actual</dt><dd>quota_wait at once; step pending, never started; quotaWait reason &quot;claude weekly 91% &gt; 90%&quot;, blockingWindows [weekly 91 resets 2026-12-22T19:26:11Z], nextCheckAt 2026-12-22T19:27:11Z; broker jobs 0.</dd>
+<dt>Result</dt><dd class="pass">pass (0 s, 4 requests)</dd>
+<dt>Excerpts</dt><dd><pre>(see api-results.json)</pre></dd>
+</dl></div>
+<div class="case"><h3>C5 — Recheck while still over: resumed false, still quota_wait, checks +1, lastCheckAt updated, nothing launched <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>GET /api/workflows/:id</code> <code>POST /api/workflows/:id/quota-wait/recheck</code></dd>
+<dt>Steps</dt><dd>While still weekly 91: POST /api/workflows/:id/quota-wait/recheck on the C4 workflow.</dd>
+<dt>Expected</dt><dd>resumed false, still quota_wait, checks incremented, lastCheckAt updated, nothing launched.</dd>
+<dt>Actual</dt><dd>200 {resumed: false}; checks 1 → 2; lastCheckAt 19:26:11.453Z → 19:26:12.581Z; status quota_wait; broker jobs 0.</dd>
+<dt>Result</dt><dd class="pass">pass (1 s, 3 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:false,&quot;quotaWait&quot;:{&quot;id&quot;:&quot;821e7896-7340-48fe-b817-e846dd5f48fe&quot;,&quot;runner&quot;:&quot;claude&quot;,&quot;model&quot;:&quot;haiku&quot;,&quot;accountKey&quot;:&quot;d9f3405d7545a794d437cc93c8554d14&quot;,&quot;stepId&quot;:&quot;300bf9f4-09dd-4c2d-aec2-61278f9b0e9d&quot;,&quot;operation&quot;:{&quot;ki</pre></dd>
+</dl></div>
+<div class="case"><h3>C6 — Renewal resumes once: 5 concurrent rechecks (plus the tick) → one dispatch, done, completed, quotaWait null <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows/:id/quota-wait/recheck</code> <code>GET /api/workflows/:id</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude 50/50; send 5 concurrent rechecks to the C4 workflow; poll until completed; keep waiting until at least one hub tick (30 s) has passed since the rechecks; count launches.</dd>
+<dt>Expected</dt><dd>The step is dispatched exactly once, finishes done, the workflow completes and quotaWait becomes null.</dd>
+<dt>Actual</dt><dd>All 5 rechecks answered 200 {resumed: true} (they share one recheck); statuses running → completed; step done; quotaWait null; broker jobs for the step exactly 1 after the tick period.</dd>
+<dt>Result</dt><dd class="pass">pass (31 s, 13 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}
+POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}
+POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}
+POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}</pre></dd>
+</dl></div>
+<div class="case"><h3>C7 — Manual pause: paused with pausedByOperator; after renewal and two ticks nothing launches; Resume runs it once <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>POST /api/workflows/:id/pause</code> <code>POST /api/workflows/:id/resume</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude five_hour 91 resetting in 8 s; create QA-UP2-c7 and start it; Pause; simulate 20/10 (renewal); wait until the wait's nextCheckAt plus two tick periods (128 s) checking launches; then Resume.</dd>
+<dt>Expected</dt><dd>Pause → paused with pausedByOperator true; after renewal and at least two ticks nothing launched; Resume → runs once and completes.</dd>
+<dt>Actual</dt><dd>paused, quotaWait.pausedByOperator true; no broker job during 128 s of ticks past nextCheckAt, still paused; Resume → 200 with quotaWait null; completed; broker jobs 1.</dd>
+<dt>Result</dt><dd class="pass">pass (134 s, 15 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/workflows/:id/pause → 200  {&quot;workflow&quot;:{&quot;id&quot;:&quot;2bc085e8-0c44-42ca-941c-37f3269cacf9&quot;,&quot;name&quot;:&quot;QA-UP2-c7-943695&quot;,&quot;agentName&quot;:&quot;qa-up2-c7-943695-2bc085e8&quot;,&quot;status&quot;:&quot;paused&quot;,&quot;lastSessionId&quot;:null,&quot;adoptedSessionId&quot;:null,&quot;mdPath&quot;:&quot;/tmp/target-qa-8993/targ
+POST /api/workflows/:id/resume → 200  {&quot;workflow&quot;:{&quot;id&quot;:&quot;2bc085e8-0c44-42ca-941c-37f3269cacf9&quot;,&quot;name&quot;:&quot;QA-UP2-c7-943695&quot;,&quot;agentName&quot;:&quot;qa-up2-c7-943695-2bc085e8&quot;,&quot;status&quot;:&quot;running&quot;,&quot;lastSessionId&quot;:null,&quot;adoptedSessionId&quot;:null,&quot;mdPath&quot;:&quot;/tmp/target-qa-8993/tar</pre></dd>
+</dl></div>
+<div class="case"><h3>C8 — Manual ▶ run over the limit: deferred with operation.manual true, nothing launched; after renewal it runs once as a ▶ run <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/steps/:id/run</code> <code>GET /api/workflows/:id</code> <code>POST /api/workflows/:id/quota-wait/recheck</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude 91/10; create QA-UP2-c8; POST …/steps/:id/run (▶) on the pending step; then simulate 20/10 and recheck.</dd>
+<dt>Expected</dt><dd>Deferred with operation.manual true, nothing launched; after renewal it runs once as a manual run.</dd>
+<dt>Actual</dt><dd>quota_wait with operation {exec, exec, manual: true, branch: null}; broker jobs 0; recheck → resumed true; the step done with manualRun true; broker jobs 1.</dd>
+<dt>Result</dt><dd class="pass">pass (6 s, 13 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/workflows/:id/steps/:id/run → 200  {&quot;step&quot;:{&quot;id&quot;:&quot;30541d16-963f-4a0d-a6eb-11ae6e5440bb&quot;,&quot;workflowId&quot;:&quot;c02d6e15-c45f-4f8e-838a-230704852734&quot;,&quot;kind&quot;:&quot;task&quot;,&quot;pipelineId&quot;:null,&quot;pipelineInputs&quot;:null,&quot;onSuccessTask&quot;:null,&quot;onFailureTask&quot;:null,&quot;pipeline&quot;:null,&quot;st
+POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}</pre></dd>
+</dl></div>
+<div class="case"><h3>C9 — Standalone override: step 1 (claude 20) runs; the codex standalone step waits on codex (weekly 95); after codex renewal it runs once on codex <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>POST /api/workflows/:id/quota-wait/recheck</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude 20/20, codex weekly 95; create QA-UP2-c9 (claude) with step 1 (claude) and step 2 standalone codex (gpt-5.6-sol); start both; after codex renewal (codex 10/20) recheck.</dd>
+<dt>Expected</dt><dd>Step 1 runs and is done, then quota_wait with runner codex and the step 2 id; after codex renewal step 2 runs once on codex and is done.</dd>
+<dt>Actual</dt><dd>Step 1 done (1 job); quota_wait with runner codex, stepId of step 2, blockingWindows [weekly 95]; step 2 jobs 0; recheck → resumed true; workflow completed; step 2 jobs exactly 1, consumer spawn:codex on its own standalone hook.</dd>
+<dt>Result</dt><dd class="pass">pass (11 s, 19 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}</pre></dd>
+</dl></div>
+<div class="case"><h3>C10 — Unavailable reading (claude timeout) does not block: the step launches and is done, never quota_wait; a secret-free 'quota unknown' log line <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Simulate a claude timeout (failure &quot;timeout&quot;, timeout 1.5 s, own account); create QA-UP2-c10 and start it; read the hub log /tmp/target-serve/8993.log.</dd>
+<dt>Expected</dt><dd>The step launches and is done, never quota_wait; the hub log has a quota &quot;unknown&quot; line without secrets.</dd>
+<dt>Actual</dt><dd>running → completed, never quota_wait; broker jobs 1; log line &quot;[warn] quota unknown: runner=claude reason=timeout (step …, workflow …, exec) — launching anyway&quot;; no log line carries the admin token or the fake credential markers.</dd>
+<dt>Result</dt><dd class="pass">pass (8 s, 11 requests)</dd>
+<dt>Excerpts</dt><dd><pre>(see api-results.json)</pre></dd>
+</dl></div>
+<div class="case"><h3>C11 — Command-only and branch agent: the QA-echo pipeline runs unblocked; its on-success agent waits, then runs once, pipeline runs stay 1 <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>GET /api/auth/status</code> <code>POST /api/auth/setup</code> <code>GET /api/pipelines</code> <code>POST /api/pipelines</code> <code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>GET /api/steps/:id/pipeline-runs</code> <code>POST /api/workflows/:id/quota-wait/recheck</code> <code>DELETE /api/workflows/:id</code></dd>
+<dt>Steps</dt><dd>Throwaway hub only: POST /api/auth/setup (QA-UP2 operator) → session; save QA-echo (echo QA-echo-ok) with the session (approved); (a) QA-UP2-c11a with only that command step, claude and codex at 95; (b) QA-UP2-c11b with the same step and onSuccessTask &quot;Reply exactly QA-OK&quot;, claude 95; then renewal (20/10) and recheck.</dd>
+<dt>Expected</dt><dd>(a) The pipeline runs and the workflow completes, never quota_wait. (b) The pipeline runs once, then quota_wait with operation branch on_success; after renewal the branch agent runs once and the pipeline run count stays 1.</dd>
+<dt>Actual</dt><dd>(a) completed, never quota_wait, pipeline runs 1, broker jobs 0. (b) pipeline run 1, then quota_wait {branch, on_success, false, on_success}, broker jobs 0; recheck → resumed true; completed; branch agent jobs exactly 1; pipeline runs still 1.</dd>
+<dt>Result</dt><dd class="pass">pass (6 s, 25 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/workflows/:id/quota-wait/recheck → 200  {&quot;resumed&quot;:true,&quot;quotaWait&quot;:null}</pre></dd>
+</dl></div>
+<div class="case"><h3>C12 — Status and milestone: listed as quota_wait; its QA- Target's milestone is running, not failed; no planner failure wake <span class="pass">pass</span></h3><dl>
+<dt>Endpoints</dt><dd><code>POST /api/workflows</code> <code>POST /api/workflows/:id/steps</code> <code>POST /api/workflows/:id/start</code> <code>GET /api/workflows/:id</code> <code>GET /api/workflows</code> <code>POST /api/targets</code> <code>POST /api/targets/:id/milestones</code> <code>PATCH /api/workflows/:id/milestone</code> <code>GET /api/targets/:id</code> <code>DELETE /api/workflows/:id</code> <code>DELETE /api/targets/:id</code></dd>
+<dt>Steps</dt><dd>Simulate claude 91/10; create QA-UP2-c12 and start it; GET /api/workflows; create the QA-UP2 Target, a milestone, link the workflow; GET the Target.</dd>
+<dt>Expected</dt><dd>Listed with status quota_wait; the Target's milestone shows running (not failed); no planner, no failure wake; the Target is deleted at the end.</dd>
+<dt>Actual</dt><dd>Listed as quota_wait with its quotaWait; milestone status running, its workflow quota_wait; planner null, queuedWakes empty, no &quot;fail&quot; log entry; broker jobs 0; Target and workflow deleted.</dd>
+<dt>Result</dt><dd class="pass">pass (2 s, 11 requests)</dd>
+<dt>Excerpts</dt><dd><pre>POST /api/targets → 201  {&quot;target&quot;:{&quot;id&quot;:&quot;dd75dfd0-2cf3-4d25-acc5-c747242445e9&quot;,&quot;name&quot;:&quot;QA-UP2-target-943695&quot;,&quot;status&quot;:&quot;draft&quot;,&quot;displayStatus&quot;:&quot;draft&quot;,&quot;plannerPaused&quot;:false,&quot;goal&quot;:&quot;&quot;,&quot;doneCriteria&quot;:&quot;&quot;,&quot;instructions&quot;:&quot;&quot;,&quot;workdirs&quot;:[],&quot;releaseTagP
+POST /api/targets/:id/milestones → 201  {&quot;milestone&quot;:{&quot;id&quot;:&quot;eb0f156c-0127-4356-afb9-e7f5c807930a&quot;,&quot;position&quot;:1,&quot;title&quot;:&quot;QA-UP2-M1&quot;,&quot;description&quot;:&quot;&quot;,&quot;createdBy&quot;:&quot;operator&quot;,&quot;skipped&quot;:false,&quot;status&quot;:&quot;planned&quot;,&quot;workflows&quot;:[],&quot;release&quot;:null},&quot;target&quot;:{&quot;id&quot;:&quot;dd75dfd</pre></dd>
+</dl></div>
+
+<h2>Coverage</h2>
+<table><tr><th>Planned</th><th>Executed</th><th>Passed</th><th>Failed</th></tr><tr><td>12</td><td>12</td><td>12</td><td>0</td></tr></table>
+<table><tr><th>Case</th><th>Title</th><th>Result</th></tr><tr><td>C1</td><td>Settings API: defaults, round-trip, invalid values, auth</td><td class="pass">pass</td></tr><tr><td>C2</td><td>At the threshold (90/90): the step runs and is done, never quota_wait</td><td class="pass">pass</td></tr><tr><td>C3</td><td>Five-hour over (91): quota_wait within 5 s, nothing started or launched, no recovery</td><td class="pass">pass</td></tr><tr><td>C4</td><td>Weekly over (91): quota_wait the same way, blockingWindows [weekly 91]</td><td class="pass">pass</td></tr><tr><td>C5</td><td>Recheck while still over: resumed false, still quota_wait, checks +1, lastCheckAt updated, nothing launched</td><td class="pass">pass</td></tr><tr><td>C6</td><td>Renewal resumes once: 5 concurrent rechecks (plus the tick) → one dispatch, done, completed, quotaWait null</td><td class="pass">pass</td></tr><tr><td>C7</td><td>Manual pause: paused with pausedByOperator; after renewal and two ticks nothing launches; Resume runs it once</td><td class="pass">pass</td></tr><tr><td>C8</td><td>Manual ▶ run over the limit: deferred with operation.manual true, nothing launched; after renewal it runs once as a ▶ run</td><td class="pass">pass</td></tr><tr><td>C9</td><td>Standalone override: step 1 (claude 20) runs; the codex standalone step waits on codex (weekly 95); after codex renewal it runs once on codex</td><td class="pass">pass</td></tr><tr><td>C10</td><td>Unavailable reading (claude timeout) does not block: the step launches and is done, never quota_wait; a secret-free 'quota unknown' log line</td><td class="pass">pass</td></tr><tr><td>C11</td><td>Command-only and branch agent: the QA-echo pipeline runs unblocked; its on-success agent waits, then runs once, pipeline runs stay 1</td><td class="pass">pass</td></tr><tr><td>C12</td><td>Status and milestone: listed as quota_wait; its QA- Target's milestone is running, not failed; no planner failure wake</td><td class="pass">pass</td></tr></table>
+
+<h2>Automated tests (D4 end-to-end)</h2>
+<p><code>cd hub &amp;&amp; node --test --import ./test-setup.ts quota-wait-e2e.test.ts</code>, run once during this QA step: 23 tests, 23 pass, 0 fail. Restart persistence, laptop sleep, judge, retry, timeout retry, recovery, branch, races, effective runner, milestone/scheduler and manual pause are covered here (fake quota readings, fake clock, fake dispatch recorder).</p>
+<table><tr><th>Area</th><th>Test</th><th>Result</th></tr><tr><td>threshold</td><td>DC2 five_hour: 90% is allowed — the step is dispatched and the workflow never waits</td><td class="pass">pass</td></tr><tr><td>threshold</td><td>DC2 five_hour: 91% blocks — not started, quota_wait, retryCount unchanged, no Failure recovery, not failed</td><td class="pass">pass</td></tr><tr><td>threshold</td><td>DC2 weekly: 90% is allowed — the step is dispatched and the workflow never waits</td><td class="pass">pass</td></tr><tr><td>threshold</td><td>DC2 weekly: 91% blocks — not started, quota_wait, retryCount unchanged, no Failure recovery, not failed</td><td class="pass">pass</td></tr><tr><td>command-only</td><td>DC2 command-only: a workflow of only a command step runs its pipeline unchanged while claude and codex are both over</td><td class="pass">pass</td></tr><tr><td>exec</td><td>DC3 resume once: engine exec</td><td class="pass">pass</td></tr><tr><td>manual run</td><td>DC3 resume once: manual ▶ run (resumed as a ▶ run)</td><td class="pass">pass</td></tr><tr><td>judge</td><td>DC3 resume once: judge — the exec work is not repeated</td><td class="pass">pass</td></tr><tr><td>retry</td><td>DC3 resume once: judge-rejection retry — the same retry reason, the retry counted once</td><td class="pass">pass</td></tr><tr><td>timeout retry</td><td>DC3 resume once: timeout retry</td><td class="pass">pass</td></tr><tr><td>branch</td><td>DC3 resume once: branch agent on_success — the pipeline is not re-run</td><td class="pass">pass</td></tr><tr><td>branch</td><td>DC3 resume once: branch agent on_failure — the pipeline is not re-run</td><td class="pass">pass</td></tr><tr><td>recovery</td><td>DC3 resume once: Failure recovery agent, gated on the workflow's runner with the recovery model</td><td class="pass">pass</td></tr><tr><td>planner step</td><td>DC3 resume once: Target planner wake step</td><td class="pass">pass</td></tr><tr><td>restart</td><td>DC3 hub restart: the wait survives a restart on the same database and resumes once; completed work, selection, session, phase and a later review gate are preserved</td><td class="pass">pass</td></tr><tr><td>sleep</td><td>DC3 laptop sleep: a wait due in 10 minutes, the clock jumps 8 hours, the first tick rechecks once and resumes once</td><td class="pass">pass</td></tr><tr><td>races</td><td>DC3 no duplicate launches: the recheck API, the tick and the boot path racing → one dispatch</td><td class="pass">pass</td></tr><tr><td>effective runner</td><td>effective runner: a standalone codex step in a claude workflow is gated on codex</td><td class="pass">pass</td></tr><tr><td>effective runner</td><td>effective runner: a standalone claude step in a codex workflow is gated on claude</td><td class="pass">pass</td></tr><tr><td>effective runner</td><td>effective runner: a model-scoped window holds only launches on the matching model</td><td class="pass">pass</td></tr><tr><td>milestone/scheduler</td><td>milestone: a quota_wait workflow keeps its milestone running — no failed milestone, no planner failure wake</td><td class="pass">pass</td></tr><tr><td>milestone/scheduler</td><td>scheduler: a scheduled workflow in quota_wait does not fire a second instance</td><td class="pass">pass</td></tr><tr><td>manual pause</td><td>manual pause during a wait: no auto-resume after renewal; Resume runs it once</td><td class="pass">pass</td></tr></table>
+
+<h2>QA data created and deleted</h2>
+<ul>
+<li>Workflows <code>QA-UP2-c2…c12-943695</code> (11, C4's carried on to C5 and C6): each deleted at the end of its case; the final check found 0 workflows on the throwaway hub.</li>
+<li>Target <code>QA-UP2-target-943695</code> with milestone <code>QA-UP2-M1</code> (C12): deleted; 0 Targets left.</li>
+<li>Pipeline <code>QA-echo</code> (C11, saved and approved by the session): deleted; 0 pipelines left.</li>
+<li>QA account <code>QA-UP2 operator</code> on the throwaway hub only (C11, created through POST /api/auth/setup): its session was logged out at the end. The hub has no API to delete its single account, so the account row and its random password file (<code>/tmp/target-qa-8993/target/qa-up2-account.json</code>, mode 0600) stay inside the throwaway TARGET_HOME, which the QA stack discards; the password, recovery token and cookie were never printed or written to the results.</li>
+<li>Simulation file <code>/tmp/target-qa-8993/target/quota-simulation.json</code>: deleted before and after the run (checked: absent). <code>~/.target</code> has no simulation file.</li>
+<li>Results file: no admin token, password, cookie, bearer value or fake credential marker (checked with grep).</li>
+</ul>
+
+<h2>Settings touched and restored</h2>
+<ul><li>Quota settings (C1): set to 80, then enabled false / 85.5, then restored to enabled true / thresholdPercent 90 by C1 and again by the final cleanup. Checked after the run: <code>GET /api/settings/quota</code> → <code>{"enabled":true,"thresholdPercent":90}</code>.</li></ul>
+
+<h2>Fixes made during QA</h2>
+<p>None: every case passed on the first run of this attempt, so no hub code or script was changed and no stack restart was needed. (The code-review fixes of R2 are in commit <code>58b0427</code>, which is what this stack runs.)</p>
+
+<h2>Manual-test note</h2>
+<p>After the merge and a restart of the real hub: set the threshold below the account's current real usage with <code>PUT /api/settings/quota {"thresholdPercent": &lt;below current&gt;}</code>, start a trivial workflow ("Reply exactly OK") and see it go <code>quota_wait</code> with a neutral "Quota wait" badge and a <code>quotaWait</code> object on <code>GET /api/workflows/:id</code>; then <code>PUT /api/settings/quota {"thresholdPercent": 90}</code> and <code>POST /api/workflows/:id/quota-wait/recheck</code> — it answers resumed true and the step runs once. Also try Pause while it waits (nothing resumes on its own) and Resume.</p>
+</body></html>

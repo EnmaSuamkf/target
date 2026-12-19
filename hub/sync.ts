@@ -597,7 +597,9 @@ function osHostname(): string {
 }
 
 function clientAvailability(): "idle" | "busy" {
-	const busy = listWorkflows().some((w) => w.status === "running" || w.status === "waiting" || w.status === "recovering");
+	const busy = listWorkflows().some(
+		(w) => w.status === "running" || w.status === "waiting" || w.status === "recovering" || w.status === "quota_wait",
+	);
 	return busy ? "busy" : "idle";
 }
 
@@ -607,7 +609,12 @@ async function sendHeartbeat(
 	fetchImpl: FetchLike,
 ): Promise<void> {
 	const activeRemoteIds = listWorkflows()
-		.filter((w) => w.origin === "remote" && w.remoteId && (w.status === "running" || w.status === "waiting" || w.status === "recovering"))
+		.filter(
+			(w) =>
+				w.origin === "remote" &&
+				w.remoteId &&
+				(w.status === "running" || w.status === "waiting" || w.status === "recovering" || w.status === "quota_wait"),
+		)
 		.map((w) => w.remoteId as string);
 	const body = JSON.stringify({
 		status: clientAvailability(),

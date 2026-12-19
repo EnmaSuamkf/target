@@ -36,8 +36,16 @@ import type { ScheduleSpec } from "./schedule.ts";
  * good and the hub dispatched a recovery agent to fix the plan. Nothing else is
  * dispatched on the workflow meanwhile; the recovery ends by relaunching it
  * (`running`) or by giving up (`failed`). See recovery.ts.
+ *
+ * `quota_wait` is usage protection (quota-gate.ts, quota-wait.ts): an agent
+ * launch of the workflow was deferred because the selected Claude/Codex
+ * account is above its quota threshold. Nothing of that launch started; the
+ * deferred operation is persisted in `quota_waits` and resumes once the quota
+ * allows it. Not terminal and not a failure, and distinct from `waiting`
+ * (a human's manual review) and from a schedule. A workflow the operator
+ * paused keeps `paused` even while it has a quota wait.
  */
-export type WorkflowStatus = "draft" | "running" | "paused" | "waiting" | "recovering" | "completed" | "failed";
+export type WorkflowStatus = "draft" | "running" | "paused" | "waiting" | "recovering" | "quota_wait" | "completed" | "failed";
 /** `waiting`: the step's work is done and verified, but its manual-review gate is holding it (see WorkflowStatus). */
 export type StepStatus = "pending" | "queued" | "running" | "waiting" | "done" | "failed";
 /**
@@ -625,6 +633,17 @@ let db: DatabaseSync | null = null;
 const REPORT_LEGACY_DIGEST_BACKFILL_KEY = "report:legacy_digest_backfill_ids";
 
 /**
+ * Closes the database handle; the next `open()` opens the file again and runs
+ * its migrations, exactly as a new hub process would. Only the tests call it
+ * (a hub restart: what survives it is what the file holds).
+ */
+export function closeDatabase(): void {
+	if (!db) return;
+	db.close();
+	db = null;
+}
+
+/**
  * Exported for `account.ts`, which owns the auth/sessions tables the same way
  * this module owns workflows/steps/templates. Nothing else should reach for it.
  */
@@ -1044,6 +1063,50 @@ export function open(): DatabaseSync {
 		);
 		CREATE INDEX IF NOT EXISTS idx_recoveries_workflow ON recoveries(workflow_id, started_at);
 	`);
+	// Usage protection (quota-wait.ts): an agent launch deferred because the
+	// account's quota is above the threshold. One row per wait, kept as history
+	// once cleared; at most ONE active (uncleared) row per workflow, enforced by
+	// the partial unique index. `replay` holds what is needed to launch the
+	// exact operation later (dispatch options, branch task, recovery kind and
+	// reason) and never leaves the hub; `blocking_windows` is the G3 JSON array.
+	database.exec(`
+		CREATE TABLE IF NOT EXISTS quota_waits (
+			id                 TEXT PRIMARY KEY,
+			workflow_id        TEXT NOT NULL,
+			step_id            TEXT NOT NULL,
+			runner             TEXT NOT NULL,
+			model              TEXT,
+			account_key        TEXT,
+			operation_kind     TEXT NOT NULL,
+			operation_phase    TEXT NOT NULL,
+			operation_manual   INTEGER NOT NULL DEFAULT 0,
+			operation_branch   TEXT,
+			reason             TEXT NOT NULL,
+			threshold_percent  REAL NOT NULL,
+			blocking_windows   TEXT NOT NULL DEFAULT '[]',
+			since              TEXT NOT NULL,
+			last_check_at      TEXT NOT NULL,
+			next_check_at      TEXT NOT NULL,
+			checks             INTEGER NOT NULL DEFAULT 1,
+			paused_by_operator INTEGER NOT NULL DEFAULT 0,
+			replay             TEXT NOT NULL DEFAULT '{}',
+			claimed_at         TEXT,
+			outcome            TEXT,
+			cleared_at         TEXT,
+			updated_at         TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_quota_waits_active ON quota_waits(workflow_id) WHERE cleared_at IS NULL;
+		CREATE INDEX IF NOT EXISTS idx_quota_waits_next_check ON quota_waits(cleared_at, next_check_at);
+	`);
+	// `claimed_at`: a resume in progress (claimed, not yet launched). A row left
+	// claimed by a hub that stopped mid-launch is re-armed at boot.
+	if (
+		!(database.prepare("PRAGMA table_info(quota_waits)").all() as Record<string, unknown>[]).some(
+			(c) => String(c.name) === "claimed_at",
+		)
+	) {
+		database.exec("ALTER TABLE quota_waits ADD COLUMN claimed_at TEXT;");
+	}
 	const existingTemplateColumns = new Set(
 		(database.prepare("PRAGMA table_info(templates)").all() as Record<string, unknown>[]).map((c) => String(c.name)),
 	);
@@ -3017,6 +3080,86 @@ export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now()):
 }
 
 /**
+ * Takes a step out of flight for a quota wait (quota-wait.ts): its launch was
+ * deferred, so nothing is running. A judge or branch agent whose launch was
+ * deferred left the step `running`/`queued` in that phase: it goes back to
+ * `pending` with its clocks cleared, so neither the timeout sweep nor a boot
+ * reconciliation ever reads it as in flight, while its phase, result (the exec
+ * result the judge grades, the pipeline report the branch agent reads),
+ * error, session and retry count are kept. A pending step only loses its
+ * retry timer (`retry_at`): the wait owns that retry now, and the boot check
+ * for orphan retry timers must not take it for one. Any other status (a
+ * failed step whose recovery was deferred, a done step a ▶ run would re-run)
+ * is left as it is. Returns the status the step had.
+ *
+ * `releaseRetry` (a retry after a judge's rejection or a timeout): the retry
+ * `beginRetry` counted is given back while the wait holds it — a retry is
+ * consumed when it launches, and entering a quota wait consumes none
+ * (contract row G6). The resume takes it again (`consumeHeldRetry`).
+ */
+export function holdStepForQuotaWait(id: string, options: { releaseRetry?: boolean } = {}): StepStatus | null {
+	const row = open().prepare("SELECT status FROM steps WHERE id = ?").get(id) as { status?: string } | undefined;
+	if (!row) return null;
+	open()
+		.prepare(
+			`UPDATE steps SET
+			 status = CASE WHEN status IN ('running', 'queued') THEN 'pending' ELSE status END,
+			 started_at = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE started_at END,
+			 queued_at = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE queued_at END,
+			 last_progress_at = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE last_progress_at END,
+			 last_progress_kind = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE last_progress_kind END,
+			 last_progress_token = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE last_progress_token END,
+			 retry_count = CASE WHEN ? = 1 AND retry_count > 0 THEN retry_count - 1 ELSE retry_count END,
+			 retry_at = NULL
+			 WHERE id = ?`,
+		)
+		.run(options.releaseRetry ? 1 : 0, id);
+	return String(row.status) as StepStatus;
+}
+
+/** The resume of a held retry takes back the retry its hold gave back (see `holdStepForQuotaWait`). */
+export function consumeHeldRetry(id: string): void {
+	open().prepare("UPDATE steps SET retry_count = retry_count + 1 WHERE id = ? AND status = 'pending'").run(id);
+}
+
+/**
+ * Puts a step a quota wait held in its judge or branch phase back in flight for
+ * the resume of that launch: `pending` → `running` in the phase it was held
+ * in, its clocks seeded now (the watchdog measures the agent being launched),
+ * its result, error, session and retry count untouched. Only a `pending` step;
+ * returns whether it took.
+ */
+export function resumeHeldStep(id: string): boolean {
+	const now = new Date().toISOString();
+	return (
+		open()
+			.prepare(
+				`UPDATE steps SET status = 'running', started_at = ?, last_progress_at = ?,
+				 last_progress_kind = NULL, last_progress_token = NULL, retry_at = NULL
+				 WHERE id = ? AND status = 'pending'`,
+			)
+			.run(now, now, id).changes > 0
+	);
+}
+
+/**
+ * The operator aborted a step whose launch a quota wait held: nothing was in
+ * flight, so it is recorded `failed` with the error (its result and session
+ * kept, like an aborted run; no "interrupted" note, since no run was cut
+ * short). Only a `pending` step; returns whether it took.
+ */
+export function failHeldStep(id: string, error: string): boolean {
+	return (
+		open()
+			.prepare(
+				`UPDATE steps SET status = 'failed', error = ?, finished_at = ?, retry_at = NULL
+				 WHERE id = ? AND status = 'pending'`,
+			)
+			.run(redactSecrets(error), new Date().toISOString(), id).changes > 0
+	);
+}
+
+/**
  * Clears the retry wait of every `pending` step that still carries a `retry_at`,
  * and returns those steps. Only the boot path calls this: the wait's timer lives
  * in memory, so a stored `retry_at` seen at boot has no timer behind it. Steps in
@@ -4804,6 +4947,86 @@ export function saveArchiveSettings(input: { archiveAfterDays: unknown }): Archi
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		)
 		.run(ARCHIVE_SETTINGS_KEY, JSON.stringify({ archiveAfterDays }), settings.updatedAt);
+	return settings;
+}
+
+// --- Usage protection: the quota gate (Settings) ---------------------------
+//
+// Whether the hub checks the selected Claude/Codex account's subscription
+// quota before an agent launch, and the percentage above which a window
+// blocks it (see quota-gate.ts, docs/quota.md). Stored like every other
+// setting: one JSON blob under its own `settings` key. Defaults: on, 90 %.
+
+const QUOTA_SETTINGS_KEY = "quota";
+
+/** Default quota-gate settings when the operator never saved any. */
+export const DEFAULT_QUOTA_SETTINGS: Readonly<{ enabled: boolean; thresholdPercent: number }> = Object.freeze({
+	enabled: true,
+	thresholdPercent: 90,
+});
+
+export interface StoredQuotaSettings {
+	enabled: boolean;
+	/** A window blocks a launch only when its usedPercent is strictly greater than this (1–100). */
+	thresholdPercent: number;
+	/** Null until saved at least once. Not part of the API object. */
+	updatedAt: string | null;
+}
+
+/** A valid threshold: a finite number from 1 to 100 (fractions allowed). Anything else is null. */
+export function normalizeQuotaThresholdPercent(raw: unknown): number | null {
+	if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 1 || raw > 100) return null;
+	return raw;
+}
+
+/**
+ * The stored quota-gate settings, or the defaults (on, 90) when none were
+ * saved. A malformed stored field reads as its default: an unreadable setting
+ * must never silently switch usage protection off.
+ */
+export function getStoredQuotaSettings(): StoredQuotaSettings {
+	const row = open().prepare("SELECT * FROM settings WHERE key = ?").get(QUOTA_SETTINGS_KEY) as
+		| Record<string, unknown>
+		| undefined;
+	if (!row) return { ...DEFAULT_QUOTA_SETTINGS, updatedAt: null };
+	const updatedAt = row.updated_at == null ? null : String(row.updated_at);
+	try {
+		const parsed = JSON.parse(String(row.value)) as Record<string, unknown>;
+		return {
+			enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_QUOTA_SETTINGS.enabled,
+			thresholdPercent: normalizeQuotaThresholdPercent(parsed.thresholdPercent) ?? DEFAULT_QUOTA_SETTINGS.thresholdPercent,
+			updatedAt,
+		};
+	} catch {
+		return { ...DEFAULT_QUOTA_SETTINGS, updatedAt };
+	}
+}
+
+/**
+ * Persists the quota-gate settings. A field left out keeps its stored value.
+ * Throws a RangeError for an `enabled` that is not a boolean or a threshold
+ * that is not a number from 1 to 100 (nothing is written then).
+ */
+export function saveStoredQuotaSettings(input: { enabled?: unknown; thresholdPercent?: unknown }): StoredQuotaSettings {
+	const current = getStoredQuotaSettings();
+	let enabled = current.enabled;
+	let thresholdPercent = current.thresholdPercent;
+	if (input.enabled !== undefined) {
+		if (typeof input.enabled !== "boolean") throw new RangeError("enabled must be a boolean");
+		enabled = input.enabled;
+	}
+	if (input.thresholdPercent !== undefined) {
+		const threshold = normalizeQuotaThresholdPercent(input.thresholdPercent);
+		if (threshold === null) throw new RangeError("thresholdPercent must be a number from 1 to 100");
+		thresholdPercent = threshold;
+	}
+	const settings: StoredQuotaSettings = { enabled, thresholdPercent, updatedAt: new Date().toISOString() };
+	open()
+		.prepare(
+			`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		)
+		.run(QUOTA_SETTINGS_KEY, JSON.stringify({ enabled, thresholdPercent }), settings.updatedAt);
 	return settings;
 }
 

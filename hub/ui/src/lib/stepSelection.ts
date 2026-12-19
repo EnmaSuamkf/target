@@ -89,7 +89,15 @@ export function workflowRunActive(
 	steps: readonly SelectableStep[],
 ): boolean {
 	// `recovering`: a Failure recovery may relaunch any moment and select every pending step itself.
-	if (workflowStatus === "running" || workflowStatus === "waiting" || workflowStatus === "recovering") return true;
+	// `quota_wait`: the deferred launch resumes by itself and the engine carries on from it.
+	if (
+		workflowStatus === "running" ||
+		workflowStatus === "waiting" ||
+		workflowStatus === "recovering" ||
+		workflowStatus === "quota_wait"
+	) {
+		return true;
+	}
 	return steps.some((step) => STEP_IN_FLIGHT.has(step.status));
 }
 

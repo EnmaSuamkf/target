@@ -814,7 +814,9 @@ export function WorkflowDetail({
 										? "A step is waiting for your review — Continue it to carry on, or Abort it to stop here."
 										: recovering
 											? "A Failure recovery is fixing the plan. It relaunches the workflow itself, or gives up."
-											: "Already running."
+											: workflow.status === "quota_wait"
+												? "Waiting for quota: the deferred step runs by itself once the account's quota allows it."
+												: "Already running."
 									: !stepsFullyLoaded
 										? "Loading steps — wait until every step is listed before starting."
 										: selectedCount === 0

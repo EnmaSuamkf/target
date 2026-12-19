@@ -302,8 +302,8 @@ test("overlap: the previous run is still going → the due run is skipped and re
 	assert.equal(notice.kind, "skipped");
 	assert.equal(notice.reason, "busy");
 	assert.equal(notice.detail.busyInstanceId, first.id);
-	// Waiting and paused count as busy too.
-	for (const status of ["waiting", "paused"] as const) {
+	// Waiting, paused and a quota wait (a deferred launch that resumes on its own) count as busy too.
+	for (const status of ["waiting", "paused", "quota_wait"] as const) {
 		setWorkflowStatus(first.id, status);
 		assert.deepEqual((await tick(new Date(after.nextRunAt!))).skipped, [gen2], status);
 		open().prepare("UPDATE workflows SET next_run_at = ?, scheduled_for = ? WHERE id = ?").run(
