@@ -322,6 +322,27 @@ test("provider failures are 200 readings (unavailable or stale), never 5xx, and 
 	assert.equal(stale.json.fetchedAt, good.json.fetchedAt);
 });
 
+test("GET /api/quota ages both readings when it answers, although one runner finished long before the other", async () => {
+	let release!: () => void;
+	codex.gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const pending = get("/api/quota?refresh=1");
+	try {
+		await until(() => claude.calls === 1 && codex.calls === 1);
+		await new Promise((resolve) => setTimeout(resolve, 1_200));
+	} finally {
+		release();
+	}
+	const res = await pending;
+	assert.equal(res.status, 200);
+	const [claudeReading, codexReading] = res.json.readings;
+	assert.equal(claudeReading.status, "ok");
+	assert.ok(claudeReading.ageSeconds >= 1, `claude's reading is aged as of the answer: ageSeconds ${claudeReading.ageSeconds}`);
+	assert.equal(codexReading.status, "ok");
+	assert.equal(codexReading.ageSeconds, 0);
+});
+
 test("no fake token, email, account id, credential path or raw output in any response body or log line", async () => {
 	assert.ok(bodies.length >= 45, `every earlier response body was collected (${bodies.length})`);
 	for (const body of bodies) assertNoSecrets(body);

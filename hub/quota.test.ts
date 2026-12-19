@@ -24,7 +24,11 @@ const {
 	QUOTA_RUNNERS,
 	QuotaFailure,
 	_quotaImpl,
+	ageQuotaReading,
 	httpStatusReason,
+	isQuotaPlan,
+	isQuotaScope,
+	isoFromProviderTime,
 	isQuotaReason,
 	isQuotaRunner,
 	placeholderQuotaProvider,
@@ -285,18 +289,29 @@ test("10 concurrent reads of one account share one provider call, also with refr
 	assert.ok(readings.every((r) => r.status === "ok"));
 
 	codex.gate = deferred();
+	codex.answer = answer([{ minutes: 300, pct: 95, reset: T0 / 1000 + 3600 }]);
 	const calledAgain = codex.nextCall();
 	const refreshes = Array.from({ length: 10 }, () => readQuota("codex", { refresh: true }));
 	await calledAgain;
 	await flush();
-	// While that refresh is in flight, a plain read within the TTL is answered from the cache at once.
-	const duringRefresh = await readQuota("codex");
-	assert.equal(duringRefresh.fetchedAt, readings[0].fetchedAt);
+	// A plain read while that refresh is in flight joins it too (Q3), although
+	// the cached reading (12%) is still within its TTL: it gets the refreshed 95%.
+	let plainSettled = false;
+	const duringRefresh = readQuota("codex").then((reading) => {
+		plainSettled = true;
+		return reading;
+	});
+	await flush();
+	assert.equal(plainSettled, false, "the plain read waits for the call in flight instead of the cache");
 	assert.equal(codex.calls, 2);
 	codex.gate.resolve();
 	const refreshed = await Promise.all(refreshes);
-	assert.equal(codex.calls, 2, "ten refreshes → exactly one more provider call");
+	const plainRead = await duringRefresh;
+	assert.equal(codex.calls, 2, "ten refreshes and a plain read → exactly one more provider call");
 	assert.equal(new Set(refreshed.map((r) => r.fetchedAt)).size, 1);
+	assert.ok(refreshed.every((r) => r.status === "ok" && r.windows[0].usedPercent === 95));
+	assert.equal(plainRead.status, "ok");
+	assert.equal(plainRead.windows[0].usedPercent, 95, "the plain read got the refreshed value, not the cached 12%");
 	assert.equal(logs.length, 2, "one log line per provider call");
 });
 
@@ -543,6 +558,90 @@ test("readQuota rejects a runner outside QUOTA_RUNNERS (a caller bug, not a prov
 	await assert.rejects(readQuota("cursor" as QuotaRunner), TypeError);
 });
 
+test("an answer with no usable window is malformed and keeps the last good reading as the stale fallback", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: T0 });
+	const good = await readQuota("codex");
+	assert.equal(good.status, "ok");
+	codex.answer = answer([{ minutes: 1440, pct: 5, reset: null }]); // only an unsupported length: no usable window
+	t.mock.timers.tick(5_000);
+	const empty = await readQuota("codex", { refresh: true });
+	assert.equal(empty.status, "stale");
+	assert.equal(empty.reason, "malformed");
+	assert.deepEqual(empty.windows, good.windows, "the last good windows, not an empty ok");
+	assert.equal(empty.fetchedAt, good.fetchedAt);
+	codex.accountId = "acct-new";
+	assertUnavailable(await readQuota("codex"), "malformed");
+});
+
+test("identifier-shaped plan or scope strings never reach a reading", async () => {
+	assert.equal(isQuotaPlan("max"), true);
+	assert.equal(isQuotaPlan("self_serve_business_usage_based"), true);
+	assert.equal(isQuotaScope("gpt-5.3-codex-spark"), true);
+	assert.equal(isQuotaScope("opus"), true);
+	const identifiers = [
+		"123e4567-e89b-12d3-a456-426614174000",
+		"sk-ant-oat01-abcdef",
+		"ghp_abcdefgh",
+		"eyJhbGciOiJIUzI1NiJ9",
+		"user@example.invalid",
+		"a1b2c3d4e5f6a7b8",
+		"acct-12345678",
+		"x/y",
+		"9max",
+	];
+	for (const value of identifiers) {
+		assert.equal(isQuotaPlan(value), false, value);
+		assert.equal(isQuotaScope(value), false, value);
+	}
+	// A plan that looks like an id is dropped (the local plan is used instead).
+	codex.provider.parse = () => ({ windows: [{ kind: "five_hour", scope: null, usedPercent: 1, resetsAt: null, windowMinutes: 300 }], plan: "123e4567-e89b-12d3-a456-426614174000" });
+	const reading = await readQuota("codex");
+	assert.equal(reading.status, "ok");
+	assert.equal(reading.plan, "pro");
+	// A scope that looks like a credential makes the answer malformed instead of showing it.
+	codex.provider.parse = () => ({ windows: [{ kind: "weekly", scope: "sk-ant-oat01-abcdef", usedPercent: 1, resetsAt: null, windowMinutes: 10080 }] });
+	codex.accountId = "acct-scope";
+	const scoped = await readQuota("codex");
+	assertUnavailable(scoped, "malformed");
+	assert.ok(!JSON.stringify(scoped).includes("sk-ant"));
+});
+
+test("reset strings must be ISO 8601 with a time zone", () => {
+	assert.equal(isoFromProviderTime("2026-12-19T21:19:19+02:00"), "2026-12-19T19:19:19.000Z");
+	assert.equal(isoFromProviderTime("2026-12-19T19:19:19Z"), "2026-12-19T19:19:19.000Z");
+	assert.equal(isoFromProviderTime("2026-12-19T19:19:19.123456+00:00"), "2026-12-19T19:19:19.123Z");
+	for (const bad of ["0", "2026", "2026-12-19", "Sat Dec 19 2026", "2026-12-19T19:19:19", "tomorrow", ""]) {
+		assert.throws(
+			() => isoFromProviderTime(bad),
+			(err: unknown) => err instanceof QuotaFailure && err.reason === "malformed",
+			bad,
+		);
+	}
+});
+
+test("ageQuotaReading: ageSeconds as of now, and a stale reading past the stale limit becomes unavailable", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: T0 });
+	const good = await readQuota("codex");
+	t.mock.timers.tick(12_000);
+	const aged = ageQuotaReading(good);
+	assert.equal(aged.ageSeconds, 12);
+	assert.equal(aged.status, "ok");
+	assert.equal(good.ageSeconds, 0, "the original reading is not changed");
+
+	codex.failWith = new QuotaFailure("timeout");
+	t.mock.timers.tick(60_000);
+	const stale = await readQuota("codex", { refresh: true });
+	assert.equal(stale.status, "stale");
+	t.mock.timers.tick(600_000 - 72_000 - 1_000);
+	assert.equal(ageQuotaReading(stale).status, "stale");
+	t.mock.timers.tick(1_000);
+	const gone = ageQuotaReading(stale);
+	assertUnavailable(gone, "timeout");
+	assert.equal(gone.accountKey, stale.accountKey);
+	const unavailable = { ...gone };
+	assert.deepEqual(ageQuotaReading(unavailable), unavailable, "an unavailable reading is returned as is");
+});
+
 // ---------------------------------------------------------------------------
 // quota-simulation.json
 
@@ -698,6 +797,23 @@ test("simulation file: TTL and stale-limit overrides shorten the defaults only w
 	t.mock.timers.tick(30_000);
 	assert.equal((await readQuota("codex")).fetchedAt, real.fetchedAt);
 	assert.equal(codex.calls, 1);
+});
+
+test("a simulation file that cannot be checked (not just absent) never falls back to the real accounts", async () => {
+	// A symlink to itself: stat fails with ELOOP (as it would with EACCES or EIO), even as root.
+	fs.symlinkSync(path.basename(quotaSimulationPath()), quotaSimulationPath());
+	try {
+		for (const runner of QUOTA_RUNNERS) {
+			const reading = await readQuota(runner, { refresh: true });
+			assertUnavailable(reading, "provider_error");
+			assert.equal(reading.source, "simulated");
+		}
+		assert.equal(codex.calls + claude.calls, 0, "no real provider was asked");
+		assert.equal(logs.length, 1);
+		assert.match(logs[0], /^quota simulation file is invalid/);
+	} finally {
+		fs.rmSync(quotaSimulationPath(), { force: true });
+	}
 });
 
 test("an invalid simulation file never falls back to the real accounts", async () => {

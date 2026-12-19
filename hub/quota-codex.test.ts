@@ -57,7 +57,7 @@ function fakeJwt(claims: Record<string, unknown>): string {
 	return `${encode({ alg: "none" })}.${encode(claims)}.fake-signature`;
 }
 
-function chatgptAuth(accountId: string, plan = "plus"): Record<string, unknown> {
+function chatgptAuth(accountId: string, plan = "plus", overrides: { accessToken?: string; lastRefresh?: string } = {}): Record<string, unknown> {
 	return {
 		auth_mode: "chatgpt",
 		OPENAI_API_KEY: null,
@@ -66,11 +66,12 @@ function chatgptAuth(accountId: string, plan = "plus"): Record<string, unknown> 
 				email: FAKE_EMAIL,
 				"https://api.openai.com/auth": { chatgpt_account_id: accountId, chatgpt_plan_type: plan, chatgpt_user_id: "FAKE-USER-ID" },
 			}),
-			access_token: FAKE_ACCESS,
+			access_token: overrides.accessToken ?? FAKE_ACCESS,
 			refresh_token: FAKE_REFRESH,
 			account_id: accountId,
 		},
-		last_refresh: "2026-12-19T00:00:00Z",
+		// A recent refresh, so codex has no reason to renew the login (see the freshness test).
+		last_refresh: overrides.lastRefresh ?? new Date().toISOString(),
 	};
 }
 
@@ -95,6 +96,7 @@ class FakeChild extends EventEmitter {
 	received: Message[] = [];
 	kills: string[] = [];
 	exitOnKill = true;
+	exiting = false;
 
 	constructor(respond: Responder) {
 		super();
@@ -126,10 +128,14 @@ class FakeChild extends EventEmitter {
 
 	kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
 		this.kills.push(signal);
-		if (this.exitOnKill && this.exitCode === null && this.signalCode === null) {
-			this.signalCode = signal;
-			this.stdout.end();
-			this.emit("exit", null, signal);
+		if (this.exitOnKill && this.exitCode === null && this.signalCode === null && !this.exiting) {
+			// Like a real process: the exit is reported later, not inside kill().
+			this.exiting = true;
+			setImmediate(() => {
+				this.signalCode = signal;
+				this.stdout.end();
+				this.emit("exit", null, signal);
+			});
 		}
 		return true;
 	}
@@ -474,6 +480,86 @@ test("timeout: no answer within 10 s → timeout, and the child is killed (SIGTE
 	assert.equal(child.stdin.writableEnded, true);
 	t.mock.timers.tick(2_000);
 	assert.deepEqual(child.kills, ["SIGTERM", "SIGKILL"]);
+});
+
+test("a login codex would renew is token_expired and codex is not started (the hub never causes a refresh)", async () => {
+	const now = Math.floor(Date.now() / 1000);
+	// Access token expired (or within a minute of it): no child.
+	writeAuth(chatgptAuth(FAKE_ID_A, "plus", { accessToken: fakeJwt({ exp: now - 10 }) }));
+	assert.deepEqual([readCodexIdentity().accountId, readCodexIdentity().reason], [FAKE_ID_A, "token_expired"]);
+	writeAuth(chatgptAuth(FAKE_ID_A, "plus", { accessToken: fakeJwt({ exp: now + 30 }) }));
+	assert.equal(readCodexIdentity().reason, "token_expired");
+	// Last refreshed 8+ days ago: codex would renew it on start, so no child either.
+	writeAuth(chatgptAuth(FAKE_ID_A, "plus", { accessToken: fakeJwt({ exp: now + 3600 }), lastRefresh: new Date(Date.now() - 9 * 86400_000).toISOString() }));
+	assert.equal(readCodexIdentity().reason, "token_expired");
+	const expired = await readQuota("codex", { refresh: true });
+	assertUnavailable(expired, "token_expired");
+	assert.equal(expired.accountKey, quotaAccountKey("codex", FAKE_ID_A));
+	assert.equal(spawnCalls.length, 0, "codex was never started for a login it would renew");
+	// A fresh login: the read goes ahead.
+	writeAuth(chatgptAuth(FAKE_ID_A, "plus", { accessToken: fakeJwt({ exp: now + 3600 }), lastRefresh: new Date(Date.now() - 86400_000).toISOString() }));
+	assert.equal(readCodexIdentity().reason, undefined);
+	assert.equal((await readQuota("codex", { refresh: true })).status, "ok");
+	assert.equal(spawnCalls.length, 1);
+});
+
+test("a login switched while codex starts is never filed under the previous account", async () => {
+	responder = (message, child) => {
+		if (message.method === "initialize") {
+			child.send({ id: message.id, result: { userAgent: "fake" } });
+			return;
+		}
+		if (message.method === "account/rateLimits/read") {
+			// Account B logs in between identify() (A) and the answer.
+			writeAuth(chatgptAuth(FAKE_ID_B, "pro"));
+			const answer = fixture();
+			answer.rateLimits.primary.usedPercent = 77;
+			child.send({ id: message.id, result: answer });
+		}
+	};
+	const reading = await readQuota("codex");
+	assertUnavailable(reading, "provider_error");
+	assert.equal(reading.accountKey, quotaAccountKey("codex", FAKE_ID_A));
+	// B's own read (the login is now B) gets B's own key; A was never given B's windows.
+	responder = answering(fixture());
+	const b = await readQuota("codex");
+	assert.equal(b.status, "ok");
+	assert.equal(b.accountKey, quotaAccountKey("codex", FAKE_ID_B));
+	writeAuth(chatgptAuth(FAKE_ID_A));
+	const a = await readQuota("codex");
+	assert.ok(a.windows.every((w) => w.usedPercent !== 77), "A never shows B's 77%");
+});
+
+test("the process group gets SIGKILL after the grace even when codex itself exited on SIGTERM", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	await fetchCodexRateLimits(readCodexIdentity(), new AbortController().signal);
+	const child = children[0];
+	assert.deepEqual(child.kills, ["SIGTERM"]);
+	await flush();
+	assert.notEqual(child.signalCode, null, "codex exited on SIGTERM");
+	t.mock.timers.tick(2_000);
+	assert.deepEqual(child.kills, ["SIGTERM", "SIGKILL"], "what codex started in its group is killed too");
+});
+
+test("a stdout or stderr error ends the read as provider_error instead of crashing the hub", async () => {
+	responder = (message, child) => {
+		if (message.method === "initialize") setImmediate(() => child.stdout.emit("error", new Error("EPIPE")));
+	};
+	await rejectsWith(fetchCodexRateLimits(readCodexIdentity(), new AbortController().signal), "provider_error");
+	assert.deepEqual(children.at(-1)?.kills, ["SIGTERM"]);
+	responder = (message, child) => {
+		if (message.method === "initialize") child.stderr.emit("error", new Error("EPIPE"));
+		appServer(() => ({ result: fixture() }))(message, child);
+	};
+	assert.deepEqual(await fetchCodexRateLimits(readCodexIdentity(), new AbortController().signal), FIXTURE, "a stderr error is ignored");
+});
+
+test("an answer whose windows all have unsupported lengths is malformed, not an empty ok", async () => {
+	const odd = fixture();
+	odd.rateLimits.primary.windowDurationMins = 1440;
+	odd.rateLimits.secondary.windowDurationMins = 60;
+	responder = answering(odd);
+	assertUnavailable(await readQuota("codex"), "malformed");
 });
 
 // ---------------------------------------------------------------------------

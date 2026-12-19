@@ -50,6 +50,16 @@ export function codexHome(): string {
 // ---------------------------------------------------------------------------
 // Identity (local files only)
 
+/**
+ * Codex renews a ChatGPT login on its own when its access token has expired,
+ * and proactively once it is about a week old. The hub never lets a quota read
+ * be the reason it does: with an access token expired (or about to) or a login
+ * last refreshed this long ago, the read answers token_expired and codex is not
+ * started (a run of codex renews it, as it always does).
+ */
+const CODEX_REFRESH_AFTER_MS = 8 * 24 * 60 * 60 * 1000;
+const ACCESS_TOKEN_MARGIN_MS = 60_000;
+
 /** auth_mode values that are a ChatGPT (subscription) login. Absent = older auth.json, treated the same. */
 const CHATGPT_AUTH_MODES = new Set(["chatgpt", "chatgptAuthTokens"]);
 
@@ -63,6 +73,8 @@ interface CodexCredential {
  *  - API-key login (auth_mode "apikey", or only OPENAI_API_KEY) or another
  *    non-ChatGPT mode → unsupported_auth (accountId null: no plan windows)
  *  - unreadable / unparsable file, or a ChatGPT login without an account id → malformed
+ *  - a login codex would renew before answering (access token expired, or last
+ *    refreshed 8+ days ago) → token_expired with the account id, codex not started
  */
 export function readCodexIdentity(home: string = codexHome()): QuotaIdentity {
 	let text: string;
@@ -87,22 +99,36 @@ export function readCodexIdentity(home: string = codexHome()): QuotaIdentity {
 	const claims = idTokenAuthClaims(tokens.id_token);
 	const accountId = nonEmptyString(tokens.account_id) ?? nonEmptyString(claims?.chatgpt_account_id);
 	if (!accountId) return { accountId: null, reason: "malformed" };
+	const plan = planName(claims?.chatgpt_plan_type);
+	const accessExp = jwtPayload(tokens.access_token)?.exp;
+	if (typeof accessExp === "number" && Number.isFinite(accessExp) && accessExp * 1000 <= Date.now() + ACCESS_TOKEN_MARGIN_MS) {
+		return { accountId, plan, reason: "token_expired" };
+	}
+	const lastRefresh = typeof auth.last_refresh === "string" ? Date.parse(auth.last_refresh) : Number.NaN;
+	if (Number.isFinite(lastRefresh) && Date.now() - lastRefresh >= CODEX_REFRESH_AFTER_MS) {
+		return { accountId, plan, reason: "token_expired" };
+	}
 	const credential: CodexCredential = { home };
-	return { accountId, plan: planName(claims?.chatgpt_plan_type), credential };
+	return { accountId, plan, credential };
+}
+
+/** The decoded payload of a JWT (not verified: it is Codex's own local file), or null. */
+function jwtPayload(token: unknown): Record<string, unknown> | null {
+	if (typeof token !== "string") return null;
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+		return isObject(payload) ? payload : null;
+	} catch {
+		return null;
+	}
 }
 
 /** The `https://api.openai.com/auth` claim of the id_token (decoded, not verified: it is Codex's own local file). */
 function idTokenAuthClaims(idToken: unknown): Record<string, unknown> | null {
-	if (typeof idToken !== "string") return null;
-	const parts = idToken.split(".");
-	if (parts.length !== 3) return null;
-	try {
-		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-		const claim = isObject(payload) ? payload["https://api.openai.com/auth"] : null;
-		return isObject(claim) ? claim : null;
-	} catch {
-		return null;
-	}
+	const claim = jwtPayload(idToken)?.["https://api.openai.com/auth"];
+	return isObject(claim) ? claim : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +258,9 @@ export function fetchCodexRateLimits(identity: QuotaIdentity, signal: AbortSigna
 			if (message.id === READ_ID) {
 				if (message.error !== undefined) return finish(new QuotaFailure(rpcErrorReason(message.error)));
 				if (!("result" in message)) return finish(new QuotaFailure("malformed"));
+				// The login may have changed between identify() and the child reading
+				// auth.json: never file another account's windows under this one's key.
+				if (readCodexIdentity(home).accountId !== identity.accountId) return finish(new QuotaFailure("provider_error"));
 				finish(null, message.result);
 			}
 		};
@@ -241,6 +270,9 @@ export function fetchCodexRateLimits(identity: QuotaIdentity, signal: AbortSigna
 		});
 		child.stdin?.on("error", () => {
 			// EPIPE when the child is gone; its end of stdout reports that.
+		});
+		child.stderr?.on("error", () => {
+			// a discarded stream: its errors are not ours to report
 		});
 		child.stderr?.resume(); // drained and discarded, never read
 		let buffer = "";
@@ -271,6 +303,10 @@ export function fetchCodexRateLimits(identity: QuotaIdentity, signal: AbortSigna
 			buffer += chunk;
 			consume(false);
 		});
+		child.stdout?.on("error", () => {
+			// A broken pipe must end the read, never crash the hub.
+			finish(new QuotaFailure("provider_error"));
+		});
 		child.stdout?.on("end", () => {
 			consume(true);
 			// The child closed its output without answering the read.
@@ -288,20 +324,21 @@ export function fetchCodexRateLimits(identity: QuotaIdentity, signal: AbortSigna
 	});
 }
 
-/** Ends stdin, sends SIGTERM to the child's group, and SIGKILL if it is still running after the grace. */
+/**
+ * Ends stdin, sends SIGTERM to the child's process group, and SIGKILL to the
+ * group after the grace. Both go to the GROUP even when codex itself has
+ * already exited: something it started may still run there and ignore SIGTERM.
+ * A group that is already empty answers ESRCH, which is ignored.
+ */
 function closeChild(child: ChildProcess): void {
 	try {
 		child.stdin?.end();
 	} catch {
 		// already closed
 	}
-	if (child.exitCode !== null || child.signalCode !== null) return;
 	_codexQuotaImpl.killTree(child, "SIGTERM");
-	const timer = setTimeout(() => {
-		if (child.exitCode === null && child.signalCode === null) _codexQuotaImpl.killTree(child, "SIGKILL");
-	}, _codexQuotaImpl.closeGraceMs);
+	const timer = setTimeout(() => _codexQuotaImpl.killTree(child, "SIGKILL"), _codexQuotaImpl.closeGraceMs);
 	timer.unref?.();
-	child.once("exit", () => clearTimeout(timer));
 }
 
 /**

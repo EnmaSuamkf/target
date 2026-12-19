@@ -64,7 +64,7 @@ recorded (sanitized fixtures in `hub/fixtures/quota/`):
 | --- | --- | --- |
 | `runner` | `"claude" \| "codex"` | The runner (`QUOTA_RUNNERS`; `isQuotaRunner()` tells whether a runner has quota readings). |
 | `accountKey` | `string \| null` | Opaque, stable per account: 32 hex chars of SHA-256 over the runner and the account id. `null` when nobody is logged in. Never an email, id, token or path. |
-| `plan` | `string \| null` | Non-secret plan name (`max`, `pro`, `plus`, …) from the provider's answer or the local login, else `null`. |
+| `plan` | `string \| null` | Non-secret plan name (`max`, `pro`, `plus`, …) from the provider's answer or the local login, else `null`. Only a name: a value shaped like an identifier or secret is dropped (`isQuotaPlan`). |
 | `status` | `"ok" \| "stale" \| "unavailable"` | See below. |
 | `reason` | reason code or `null` | `null` when `ok`; otherwise one of the reason codes. |
 | `source` | `"codex-app-server" \| "claude-oauth-usage" \| "simulated"` | Where the windows come from. |
@@ -77,7 +77,7 @@ Each window:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `kind` | `"five_hour" \| "weekly"` | The window. |
-| `scope` | `string \| null` | `null` for the account-wide window; a model family (e.g. `"opus"`) for a model-scoped one. |
+| `scope` | `string \| null` | `null` for the account-wide window; a model family (e.g. `"opus"`) for a model-scoped one. Only a name (`isQuotaScope`): never an identifier or secret. |
 | `usedPercent` | number | Exactly as the provider reports it: no rounding, no clamping (90 stays 90, 90.4 stays 90.4, above 100 is kept). |
 | `resetsAt` | ISO 8601 UTC or `null` | When the window resets; `null` only when the provider gives none. |
 | `windowMinutes` | number or `null` | 300 for five hours, 10080 for a week, when known. |
@@ -97,6 +97,16 @@ Rules:
   shown as 0 %. Only window lengths of exactly 300 minutes (five hours) and
   10080 minutes (a week) map to a kind (`windowKindForMinutes`); any other
   length is left out.
+- An `ok` reading has at least one window. An answer with no usable window
+  (none reported, or only unsupported lengths) is `malformed`, so it never
+  replaces the last good reading that can still be served `stale`.
+- `plan` and `scope` are names only: letters first, no UUID-like, long hex or
+  long digit runs, no token prefixes (`sk-`, `ghp_`, `eyJ`, …), no `@`, `/` or
+  `\`. A plan that fails this is dropped; a window whose scope fails it makes
+  the answer `malformed` (a provider's own unusable bucket name is left out).
+- Reset times given as strings must be ISO 8601 date-times with a time zone
+  (`Z` or `±hh:mm`); anything else (`"0"`, `"tomorrow"`, a bare date) is
+  `malformed`.
 - Windows are sorted: five-hour first, then weekly; account-wide before
   model-scoped, model-scoped by name.
 
@@ -128,9 +138,9 @@ A reason code means **unknown, never limited**: it says why there is no
 | Stale limit | 10 min | After a failed refresh, the last good reading of the same account is `stale` until its `fetchedAt` is this old; then `unavailable`. |
 | Timeout | 10 s | Each provider call is aborted after this long (`timeout`); its child process or request is cleaned up. |
 
-- Concurrent reads of one account while a provider call is in flight share
-  that one call, also with `refresh: true`. A plain read whose cache is still
-  fresh is answered at once, even while a refresh is in flight.
+- Every read of an account while a provider call for it is in flight shares
+  that one call, plain or `refresh: true`, even when the cached reading is
+  still within its TTL (a plain read then gets the refreshed value).
 - Failures are cached for the TTL too (no hammering of a failing provider).
   Whether a cached failure shows as `stale` or `unavailable` is decided when
   the reading is returned.
@@ -171,7 +181,11 @@ admin bearer token (`Authorization: Bearer <adminToken>` from the hub's
 | `GET /api/quota/:runner` | `200 <reading>` for `claude` or `codex`; `404 {"error":"quota_unsupported_runner"}` for any other runner (`cursor`, `copilot`, `free-code`, unknown names) |
 
 - `?refresh=1` (or `?refresh=true`) bypasses the 60 s cache. Concurrent
-  refreshes of one account still share one provider call.
+  reads of one account still share one provider call.
+- `GET /api/quota` answers when both readings are there, and ages both as of
+  that moment (`ageQuotaReading`): a reading that was ready early (while the
+  other runner timed out) has the right `ageSeconds`, and a `stale` one that
+  reached the stale limit meanwhile is sent as `unavailable`.
 - A provider problem is never a 5xx: it is a `200` reading with status
   `unavailable` (or `stale`) and a reason code.
 - No body contains a token, API key, email, account id, credential file path
@@ -283,10 +297,15 @@ cycle; `hub/quota.ts` re-exports them.
 2. the `initialized` notification,
 3. `account/rateLimits/read` with `{ excludeResetCreditDetails: true }`.
 
-The child is closed in every case (answer, error, timeout): stdin is ended
-and its process group gets SIGTERM, then SIGKILL if it is still running two
-seconds later. It runs in its own process group so nothing it starts is left
-behind. Its environment holds only system basics, proxy/CA settings and the
+The child is closed in every case (answer, error, timeout): stdin is ended,
+its process group gets SIGTERM, and two seconds later the group gets SIGKILL,
+even when codex itself has exited by then (something it started may still run
+there and ignore SIGTERM). It runs in its own process group so nothing it
+starts is left behind; an error on its stdout ends the read as
+`provider_error`, never the hub. When the answer arrives, `auth.json` is read
+again: if the logged-in account changed while codex was starting, the answer
+is dropped (`provider_error`) instead of being filed under the previous
+account's `accountKey`. Its environment holds only system basics, proxy/CA settings and the
 `CODEX_*` / `OPENAI_*` variables codex itself reads, with `CODEX_HOME` set;
 no credential is ever on its command line, and hub secrets are not passed.
 stderr is discarded unread; stdout lines that are not protocol messages are
@@ -346,10 +365,17 @@ window and `secondary` the 10080-minute one.
 | `auth_mode` `"apikey"`, or only `OPENAI_API_KEY`, or another non-ChatGPT mode | `unsupported_auth`, `accountKey` null, codex is not started |
 | ChatGPT login (`auth_mode` `"chatgpt"` / `"chatgptAuthTokens"` / absent, with `tokens`) | account id = `tokens.account_id`, else the id_token's `chatgpt_account_id` claim; plan = the id_token's `chatgpt_plan_type` claim |
 | unparsable, or a ChatGPT login without an account id | `malformed` |
+| a login codex would renew before answering: `tokens.access_token` (a JWT) expires within a minute, or `last_refresh` is 8 or more days old | `token_expired` with the `accountKey`, codex is not started |
 
-A login kept in the OS keyring instead of `auth.json` reads as
-`not_logged_in`. Codex itself may refresh its own login while answering, as it
-does during a run; the hub never touches the file.
+Codex renews a ChatGPT login on its own when its access token has expired, and
+proactively once the login is about a week old, rewriting `auth.json`. The hub
+never lets a quota read be the reason: in those cases it answers
+`token_expired` without starting codex (the next codex run renews the login,
+as it always does). The hub itself never writes, refreshes or rotates the
+file. What remains is a token the backend rejects although it looks fresh
+locally: codex could then renew it during the read, exactly as it would during
+a run. A login kept in the OS keyring instead of `auth.json` reads as
+`not_logged_in`.
 
 **Failures.**
 
@@ -485,9 +511,11 @@ real answer, and the reading says `source: "simulated"`.
 - **When it applies**: it is read on every `readQuota` call, so edits apply at
   the next refresh (use `?refresh=1` after a change). Without the file nothing
   changes, and its timing overrides apply only while it exists.
-- **Invalid file**: a file that cannot be read or does not validate makes
-  **both** runners answer `unavailable` / `provider_error` (source
-  `simulated`): it never falls back to the real accounts. One warning is
+- **Invalid file**: a file that cannot be checked or read (only "not found"
+  means "no simulation"; a permission, I/O or symlink-loop error does not) or
+  that does not validate makes **both** runners answer `unavailable` /
+  `provider_error` (source `simulated`): it never falls back to the real
+  accounts. One warning is
   logged per file version, without its content. An invalid runner entry only
   affects that runner.
 
@@ -601,5 +629,6 @@ Notes for M2 and M3:
 - Known limits: a macOS keychain login (Claude) or an OS-keyring login (Codex)
   reads as `not_logged_in`; a Claude access token that expired since the last
   Claude run reads as `token_expired` until Claude Code refreshes it on its
-  next run (the hub never refreshes it). Codex itself may refresh its own
-  login while answering, as it does during a run.
+  next run (the hub never refreshes it). Likewise a Codex login that codex
+  would renew (expired access token, or last refreshed 8+ days ago) reads as
+  `token_expired` until a codex run renews it.

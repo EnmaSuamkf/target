@@ -64,17 +64,21 @@ export function windowKindForMinutes(minutes: number): QuotaWindowKind | null {
 	return null;
 }
 
+/** An ISO 8601 date-time with a time zone (Z or ±hh:mm), the only string form a reset time may take. */
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
+
 /**
  * A provider's reset time as ISO 8601 UTC. Numbers are epoch seconds (a value
  * above 1e11 — beyond the year 5000 in seconds — is taken as epoch
- * milliseconds); strings must parse as a date. null stays null. Anything else
- * throws QuotaFailure("malformed").
+ * milliseconds); strings must be an ISO 8601 date-time with a time zone
+ * (`Date.parse` alone would take "0" for the year 2000). null stays null.
+ * Anything else throws QuotaFailure("malformed").
  */
 export function isoFromProviderTime(value: unknown): string | null {
 	if (value === null) return null;
 	let ms: number;
 	if (typeof value === "number" && Number.isFinite(value)) ms = value > 1e11 ? value : value * 1000;
-	else if (typeof value === "string" && value.trim() !== "") ms = Date.parse(value);
+	else if (typeof value === "string" && ISO_DATE_TIME.test(value.trim())) ms = Date.parse(value.trim());
 	else throw new QuotaFailure("malformed");
 	if (!Number.isFinite(ms)) throw new QuotaFailure("malformed");
 	const date = new Date(ms);
@@ -82,9 +86,43 @@ export function isoFromProviderTime(value: unknown): string | null {
 	return date.toISOString();
 }
 
-const SCOPE_SHAPE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/;
+/**
+ * Shapes of identifiers and secrets that must never be shown as a plan or a
+ * scope, even when a provider puts one there: UUID-like or long hex runs,
+ * long digit runs, known token prefixes, and anything with "@", "/" or "\\".
+ */
+const IDENTIFIER_SHAPES = [
+	/[0-9a-f]{8}-[0-9a-f]{4}/i,
+	/[0-9a-f]{12,}/i,
+	/\d{6,}/,
+	/^(sk|rk)-/i,
+	/^(ghp|gho|ghs|ghu|ghr)_/i,
+	/^github_pat_/i,
+	/^xox[a-z]-/i,
+	/^eyJ/,
+	/[@/\\]/,
+];
 
-/** Whether a model scope name is safe to show: 1–40 letters, digits, space, "_", "." or "-", starting alphanumeric. */
+/** Whether a string looks like an identifier or a secret rather than a name. */
+export function looksLikeIdentifier(value: string): boolean {
+	return IDENTIFIER_SHAPES.some((shape) => shape.test(value));
+}
+
+const SCOPE_SHAPE = /^[A-Za-z][A-Za-z0-9 _.-]{0,39}$/;
+const PLAN_SHAPE = /^[A-Za-z][A-Za-z0-9 _.+-]{0,31}$/;
+
+/**
+ * Whether a model scope name is safe to show: 1–40 letters, digits, space,
+ * "_", "." or "-", starting with a letter, and not identifier-shaped.
+ */
 export function isQuotaScope(value: unknown): value is string {
-	return typeof value === "string" && SCOPE_SHAPE.test(value);
+	return typeof value === "string" && SCOPE_SHAPE.test(value) && !looksLikeIdentifier(value);
+}
+
+/**
+ * Whether a plan name is safe to show: 1–32 letters, digits, space, "_", ".",
+ * "+" or "-", starting with a letter, and not identifier-shaped.
+ */
+export function isQuotaPlan(value: unknown): value is string {
+	return typeof value === "string" && PLAN_SHAPE.test(value) && !looksLikeIdentifier(value);
 }

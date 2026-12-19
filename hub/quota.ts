@@ -49,6 +49,7 @@ import {
 	QUOTA_REASONS,
 	QuotaFailure,
 	httpStatusReason,
+	isQuotaPlan,
 	isQuotaReason,
 	isQuotaScope,
 	isoFromProviderTime,
@@ -60,7 +61,7 @@ import {
 // The reason codes, the failure class and the window helpers live in the
 // leaf module quota-shared.ts (so the providers can use them without an import
 // cycle); this module is their public entry.
-export { QUOTA_REASONS, QuotaFailure, httpStatusReason, isQuotaReason, isQuotaScope, isoFromProviderTime, windowKindForMinutes };
+export { QUOTA_REASONS, QuotaFailure, httpStatusReason, isQuotaPlan, isQuotaReason, isQuotaScope, isoFromProviderTime, windowKindForMinutes };
 export type { QuotaReason, QuotaWindowKind };
 
 // ---------------------------------------------------------------------------
@@ -261,21 +262,28 @@ let warnedInvalidSimulation: number | null = null;
 /** Reads the simulation file; null when it does not exist. Never throws. */
 function loadSimulation(): LoadedSimulation | null {
 	const file = quotaSimulationPath();
-	let stat: fs.Stats;
+	let stat: fs.Stats | null = null;
 	try {
 		stat = fs.statSync(file);
-	} catch {
-		warnedInvalidSimulation = null;
-		return null;
+	} catch (err) {
+		// Only a file that is not there means "no simulation". Any other error
+		// (permissions, I/O, a symlink loop) is an unusable file: the runners answer
+		// provider_error and the real accounts are never asked instead.
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			warnedInvalidSimulation = null;
+			return null;
+		}
 	}
 	const invalid = (): LoadedSimulation => {
-		if (warnedInvalidSimulation !== stat.mtimeMs) {
-			warnedInvalidSimulation = stat.mtimeMs;
+		const version = stat?.mtimeMs ?? -1;
+		if (warnedInvalidSimulation !== version) {
+			warnedInvalidSimulation = version;
 			_quotaImpl.log(`quota simulation file is invalid; simulated runners answer provider_error`, "warning");
 		}
 		return { timings: { ...QUOTA_DEFAULTS }, runners: { claude: "invalid", codex: "invalid" } };
 	};
-	if (!stat.isFile() || stat.size > SIMULATION_MAX_BYTES) return invalid();
+	if (!stat || !stat.isFile() || stat.size > SIMULATION_MAX_BYTES) return invalid();
 	let data: unknown;
 	try {
 		data = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -511,19 +519,44 @@ export async function readQuota(runner: QuotaRunner, options: { refresh?: boolea
 
 		const state = accountState(cacheKey);
 		const fresh = state.last !== null && Date.now() - state.last.atMs < timings.ttlMs;
-		if (!fresh || options.refresh) {
-			if (!state.inFlight) {
-				const current = state;
-				current.inFlight = callProvider(runner, provider, identity, accountKey, current, timings).finally(() => {
-					current.inFlight = null;
-				});
-			}
+		if (state.inFlight) {
+			// Any read of this account while a provider call is in flight shares
+			// that call (Q3), plain or refresh, even when the cache is still fresh.
 			await state.inFlight;
+		} else if (!fresh || options.refresh) {
+			const current = state;
+			current.inFlight = callProvider(runner, provider, identity, accountKey, current, timings).finally(() => {
+				current.inFlight = null;
+			});
+			await current.inFlight;
 		}
 		return readingFromState(runner, provider.source, accountKey, identity, state, timings);
 	} catch {
 		return unavailableReading(runner, real.source, null, null, "provider_error");
 	}
+}
+
+/**
+ * The same reading as of now: `ageSeconds` recomputed from `fetchedAt`, and a
+ * "stale" reading that has meanwhile reached the stale limit turned into
+ * "unavailable" (same reason, no windows). For a caller that held a reading
+ * while waiting for something else (GET /api/quota waits for both runners).
+ */
+export function ageQuotaReading(reading: QuotaReading): QuotaReading {
+	if (reading.fetchedAt === null) return reading;
+	const fetchedAtMs = Date.parse(reading.fetchedAt);
+	if (!Number.isFinite(fetchedAtMs)) return reading;
+	const age = Date.now() - fetchedAtMs;
+	if (reading.status === "stale") {
+		let staleLimitMs: number = QUOTA_DEFAULTS.staleLimitMs;
+		try {
+			staleLimitMs = loadSimulation()?.timings.staleLimitMs ?? staleLimitMs;
+		} catch {
+			// keep the default
+		}
+		if (age >= staleLimitMs) return { ...reading, status: "unavailable", fetchedAt: null, ageSeconds: null, windows: [] };
+	}
+	return { ...reading, ageSeconds: Math.max(0, Math.floor(age / 1000)) };
 }
 
 async function resolveIdentity(provider: QuotaProvider): Promise<QuotaIdentity> {
@@ -647,13 +680,12 @@ function unavailableReading(
 // ---------------------------------------------------------------------------
 // Validation of what a provider's parse returns
 
-const PLAN_SHAPE = /^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,39}$/;
 
-/** A plan name that is safe to show (short, no "@", no path), else null. */
+/** A plan name that is safe to show (short, a name not an identifier: see isQuotaPlan), else null. */
 function sanitizePlan(value: unknown): string | null {
 	if (typeof value !== "string") return null;
 	const plan = value.trim();
-	return PLAN_SHAPE.test(plan) ? plan : null;
+	return isQuotaPlan(plan) ? plan : null;
 }
 
 /**
@@ -663,6 +695,9 @@ function sanitizePlan(value: unknown): string | null {
  */
 function validateParsed(parsed: unknown): { windows: QuotaWindow[]; plan: string | null } {
 	if (!isPlainObject(parsed) || !Array.isArray(parsed.windows)) throw new QuotaFailure("malformed");
+	// A usage answer with no usable window is not a reading: it must not replace
+	// the last good one (which may still be served stale).
+	if (parsed.windows.length === 0) throw new QuotaFailure("malformed");
 	const windows = parsed.windows.map(validateWindow);
 	windows.sort(compareWindows);
 	return { windows, plan: sanitizePlan(parsed.plan) };

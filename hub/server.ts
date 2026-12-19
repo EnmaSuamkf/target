@@ -325,7 +325,7 @@ import { deliverPendingWakes, queueOperatorNoteWake } from "./target-wake.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
-import { QUOTA_RUNNERS, isQuotaRunner, readQuota } from "./quota.ts";
+import { QUOTA_RUNNERS, ageQuotaReading, isQuotaRunner, readQuota } from "./quota.ts";
 import {
 	applyTemplateResourcesToWorkflow,
 	deleteResourceSet,
@@ -2589,7 +2589,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				sendJson(res, 200, await readQuota(runner, { refresh }));
 				return;
 			}
-			const readings = await Promise.all(QUOTA_RUNNERS.map((each) => readQuota(each, { refresh })));
+			// One runner can answer long before the other (a timeout): age both as
+			// of now, so the earlier one's ageSeconds and stale status stay true.
+			const readings = (await Promise.all(QUOTA_RUNNERS.map((each) => readQuota(each, { refresh })))).map(ageQuotaReading);
 			sendJson(res, 200, { readings });
 		})().catch(() => {
 			// Only a hub bug lands here (providers never throw through readQuota).
