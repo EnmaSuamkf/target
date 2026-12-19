@@ -1,11 +1,12 @@
 # Subscription quota readings
 
 Before a launch, the hub needs to know how much of the **subscription** of the
-Claude or Codex account a runner uses is already spent. This milestone (M1 of
-"Target · Usage protection") reads that and serves it over the hub API. It does
-not block or defer anything yet: the 90 % threshold, deferral and automatic
-resume (M2) and the UI / target-server display (M3) build on what is described
-here.
+Claude or Codex account a runner uses is already spent. Milestone 1 of
+"Target · Usage protection" reads that and serves it over the hub API (most of
+this page). Milestone 2 uses those readings to hold agent launches above the
+threshold and resume them by themselves: see [Dispatch gate and
+quota_wait](#dispatch-gate-and-quota_wait) at the end. The UI / target-server
+display of a wait (milestone 3) builds on both.
 
 What a reading is, and what it is not:
 
@@ -632,3 +633,243 @@ Notes for M2 and M3:
   next run (the hub never refreshes it). Likewise a Codex login that codex
   would renew (expired access token, or last refreshed 8+ days ago) reads as
   `token_expired` until a codex run renews it.
+
+## Dispatch gate and quota_wait
+
+Milestone 2: before any **agent** launch the hub checks the selected account's
+quota; above the threshold the launch is deferred into a persisted **quota
+wait**, the workflow shows `quota_wait`, and the hub launches the same
+operation exactly once when the quota allows it. Code: `hub/quota-gate.ts`
+(settings and the decision), `hub/quota-wait.ts` (the gate at a launch, the
+stored waits, the API object, the report event), `hub/runner.ts` (`dispatchStep`)
+and `hub/workflow.ts` (entering, rechecking and resuming a wait, the operator
+controls), `hub/daemon.ts` (boot and the tick). Tests:
+`hub/quota-gate.test.ts`, `hub/quota-settings-routes.test.ts`,
+`hub/quota-wait-deferral.test.ts`, `hub/quota-wait-resume.test.ts` and the end
+to end `hub/quota-wait-e2e.test.ts`.
+
+### The threshold and its settings
+
+- A window **blocks** only when its `usedPercent` is **strictly greater** than
+  the threshold: at 90, 90 is allowed and 90.4 or 91 blocks (the unrounded
+  value is compared, see `usedPercent` above).
+- Settings, stored with the other hub settings (key `quota`):
+  `{ "enabled": true, "thresholdPercent": 90 }` by default. A valid threshold
+  is a number from 1 to 100 (fractions allowed). `enabled: false` lets every
+  launch through without reading anything. An unreadable stored value reads as
+  the defaults, so protection is never switched off by accident.
+- `GET /api/settings/quota` → `{ enabled, thresholdPercent }`.
+  `PUT /api/settings/quota` with either or both fields → the saved settings;
+  a bad value (`0`, `101`, `"x"`, a non-boolean `enabled`, an empty body) is
+  `400 {"error":"invalid_quota_settings"}` and saves nothing. Same operator
+  auth as every route (401 `login_required`); the PUT needs the same
+  permission as pausing a workflow (`client.workflows.execute` or `manage`).
+  The settings in force at each check are used: a recheck after a change
+  evaluates the new threshold.
+
+### Which windows apply, and the decision
+
+The gate (`evaluateQuotaGate`) takes the launch's **effective** runner and
+model and that runner's reading:
+
+- The account-wide `five_hour` and `weekly` windows always apply.
+- A model-scoped window (`scope` set, e.g. `opus`) applies only when the
+  effective model belongs to that family: the scope name appears in the model
+  id or alias, ignoring case (`claude-opus-5-5`, `opus`, `Claude-Opus-5-5[1m]`
+  match `opus`; `haiku` and `sonnet` do not). No model, `default` or a model of
+  another family gets the account-wide windows only.
+- A window whose own `resetsAt` has already passed no longer blocks: its usage
+  was reset at that time.
+- **allow** — a runner without quota readings (`cursor`, `copilot`,
+  `free-code`, …), the gate switched off, or no applicable window over the
+  threshold.
+- **wait** — an `ok` or `stale` reading with at least one applicable window
+  over the threshold. `nextCheckAt` is the latest `resetsAt` among the
+  blocking windows plus 60 s, or now + 15 minutes when a blocking window has
+  none.
+- **unknown** — an `unavailable` reading (any reason code) or none at all. An
+  unknown quota is not a limit: the launch goes ahead, and the hub logs one
+  line without secrets, e.g.
+  `quota unknown: runner=claude reason=timeout (step …, workflow …, exec) — launching anyway`.
+
+### Which launches are gated
+
+Every agent launch, for its effective runner and model, before anything of
+the launch happens:
+
+| Launch | Path | Checked on |
+| --- | --- | --- |
+| the engine's next step, a Target planner's wake step | `advance` → `dispatchStep` | the workflow's runner and model |
+| a ▶ run | `runStep` → `dispatchStep` | same |
+| a judge (engine or ▶) | `onStepResult` / `onManualRun` → `dispatchStep` | same |
+| a retry after a judge's rejection (engine or ▶) | `onJudgeVerdict` / `onManualJudgeVerdict` → `dispatchStep` | same |
+| a retry after a timeout | `retryTimedOutStep` → `dispatchStep` | same |
+| a command step's on-success / on-failure agent (also after a failed attempt's pipeline retry) | `startBranchAgent` → `dispatchStep` | same |
+| a standalone step (its launch, judge and retries) | `dispatchStep` | the step's OWN runner and model (`launchRuntime`) |
+| the Failure recovery agent | `beginRecovery` | the workflow's runner with its **recovery** model |
+
+A command step's **pipeline** is never gated: it runs in the hub, not on an
+account. Its branch agents are agent launches and are gated.
+
+### Entering a wait
+
+Entering a wait starts nothing: no token rotation, no standalone hook, no
+session reset, no hook call, no `step.started` event, no retry consumed, no
+failure, no Failure recovery, no timeout. What it does:
+
+- the step is never left `running` or `queued`: a deferred judge or branch
+  agent goes back to `pending` keeping its phase, its exec result or pipeline
+  report, its session and its retry count; a deferred retry keeps its retry
+  count (the one its rejection or timeout already used) and loses only its
+  retry timer, so the boot check for orphan retry timers ignores it; a
+  deferred ▶ run leaves the step untouched (its reset happens when it runs); a
+  deferred recovery leaves the step `failed`, as it already was;
+- one row is stored in `quota_waits` (at most one active per workflow), with
+  the G3 fields below plus the replay data: dispatch mode, `resumeSession`, the
+  retry reason, the timed-out flag, the manual flag, the branch and its task,
+  the recovery's failure kind and reason (its recovery id once it has
+  launched), the step's and the workflow's status when it was deferred;
+- the workflow becomes `quota_wait` (a workflow the operator paused stays
+  `paused` and its wait is marked `pausedByOperator`);
+- `workflow.quota_wait` (state `waiting`) and the usual
+  `workflow.status_changed` (`to: "quota_wait"`) are queued.
+
+While a wait holds a workflow, Start and ▶ answer
+`409 {"error":"quota_wait"}`, a step the hub appends (a Target wake) queues
+behind it, and a step added by hand comes in unticked, as during a run.
+Nobody can force a workflow INTO `quota_wait`.
+
+### The wait on the API
+
+Every workflow object of `GET /api/workflows` and `GET /api/workflows/:id`
+carries `quotaWait` (null when there is none), without the replay data:
+
+```json
+{
+  "id": "4f0c…",
+  "runner": "claude",
+  "model": "haiku",
+  "accountKey": "5c1e0f6a9b2d4c7e8f0a1b2c3d4e5f60",
+  "stepId": "8b1d…",
+  "operation": { "kind": "exec", "phase": "exec", "manual": false, "branch": null },
+  "reason": "claude five_hour 91% > 90%",
+  "thresholdPercent": 90,
+  "blockingWindows": [
+    { "kind": "five_hour", "scope": null, "usedPercent": 91, "resetsAt": "2026-12-19T17:40:00.000Z" }
+  ],
+  "since": "2026-12-19T15:40:02.311Z",
+  "lastCheckAt": "2026-12-19T15:40:02.311Z",
+  "nextCheckAt": "2026-12-19T17:41:00.000Z",
+  "checks": 1,
+  "pausedByOperator": false
+}
+```
+
+`operation.kind` is `exec`, `judge`, `retry` (after a judge's rejection),
+`timeout_retry`, `branch` or `recovery`; `phase` is `exec`, `judge`,
+`on_success` or `on_failure`; `manual` marks a ▶ run; `branch` is set only for
+`branch`.
+
+### Rechecks, the tick, boot and sleep
+
+- **A recheck** reads the effective runner again **with refresh** and
+  evaluates every applicable window with the current settings.
+  - Still over: the wait's `reason`, `blockingWindows`, `lastCheckAt`,
+    `nextCheckAt` and `checks` are updated and nothing launches.
+  - Quota available: the wait is **claimed** in one statement (only while it
+    is active and not paused) and only the caller that wins launches the
+    deferred operation, **once**, with its stored options and through the same
+    path it was deferred from, without the gate (a resume never loops back into
+    a wait). Nothing that already happened is done again: no pipeline before a
+    branch agent, no exec before a judge, no retry consumed, no kill or retry
+    interval before a timeout retry. The workflow first gets the status the
+    operation needs: `running`, `recovering` for a recovery, a ▶ run's own
+    badge. A resumed recovery's id is recorded on the cleared wait.
+  - Unavailable reading: the wait is kept, with a **5-minute backoff**, until
+    every blocking window's own `resetsAt` has passed; after that an
+    unavailable reading lets it resume (the confirmed limit has reset by its
+    own reset time).
+  - Concurrent rechecks of a wait share one recheck, and the claim keeps the
+    launch single even when they do not: the API, the tick and the boot pass at
+    the same moment launch once.
+- **The tick**: every 30 s (unref'd) the hub rechecks every unpaused wait whose
+  `nextCheckAt` has come. It compares the wall clock with the stored time on
+  each tick — no long timer — so a laptop that slept past `nextCheckAt`
+  rechecks on its first tick after waking, once.
+- **Boot**: waits are persisted, so boot re-arms them and never clears them
+  (unlike retry waits, whose timers die with the process). Each workflow's
+  badge is put back in line with its wait, and the waits whose time passed
+  while the hub was down are rechecked right after boot.
+
+### The operator
+
+| Action | What happens to the wait |
+| --- | --- |
+| Pause | the workflow goes `paused`, the wait is kept with `pausedByOperator: true`; nothing resumes on its own (the tick skips it; a recheck only records the reading) |
+| Resume | immediate recheck: still blocked → back to `quota_wait` (no longer paused); otherwise the deferred operation runs once |
+| Abort the deferred step | cleared without launching; the step ends `failed` (`aborted`) and the workflow fails (a ▶ run's gets its badge back) |
+| Restart | cleared without launching; the restarted run is gated on its own |
+| Delete | cleared without launching, then removed with the workflow |
+| Archive | a `quota_wait` workflow can be archived: the wait is cleared without launching and the badge says what the steps add up to |
+| Edit, remove or force the status of the deferred step; deselect it | cleared without launching; the engine continues as after Resume |
+| Force the workflow's status | `paused` keeps the wait (paused); any other status clears it |
+| Continue a manual review, schedules | unaffected: a quota wait never approves, skips or re-opens a review |
+
+A cleared wait queues `workflow.quota_wait` with state `cleared` and outcome
+`resumed` or `cancelled`; the row stays as history (deleted with its
+workflow).
+
+### Recheck route
+
+`POST /api/workflows/:id/quota-wait/recheck` (same permission as Resume) reads
+with refresh and evaluates every applicable window:
+
+- `200 {"resumed": false, "quotaWait": {…}}` — still blocked (updated), or
+  paused by the operator (only the reading is recorded);
+- `200 {"resumed": true, "quotaWait": null}` — the deferred operation was
+  launched;
+- `409 {"error":"no_quota_wait"}` — the workflow has no wait (also a recheck
+  that arrives after another one resumed it); `404 {"error":"unknown_workflow"}`.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8893/api/workflows/$ID/quota-wait/recheck
+```
+
+### Report events
+
+`workflow.quota_wait` (snake_case, like the other events) with data
+`{ state: "waiting" | "cleared", outcome: null | "resumed" | "cancelled", runner, model, step_id, operation, reason, threshold_percent, blocking_windows: [{ kind, scope, used_percent, resets_at }], since, next_check_at, last_check_at, checks, paused_by_operator }`,
+queued when a wait starts, when a recheck changes it, when the operator pauses
+or resumes it, and when it clears. The workflow's `workflow.status_changed`
+events carry `quota_wait` as a plain status.
+
+### Elsewhere in the hub
+
+- Milestones (`targets-store.ts`) treat a `quota_wait` workflow as active: a
+  milestone is never `failed` or `done` because of it, and the planner gets no
+  failure wake.
+- The scheduler counts `quota_wait` as busy: a series whose previous instance
+  waits for quota skips its next run (`busy`) instead of firing a second one.
+- The sync heartbeat counts it as busy and active.
+- The hub UI shows it as a neutral "Quota wait" badge and offers it as a status
+  filter while something has it. The wait panel, the settings page and the
+  controls are milestone 3.
+
+### What milestone 3 may rely on (G1–G6)
+
+- **G1** — `WorkflowStatus` (hub and UI) includes `quota_wait`: a workflow is
+  `quota_wait` while a launch is deferred for quota and it is not paused by the
+  operator. Step statuses are unchanged; the deferred step is never `queued`
+  or `running` while waiting.
+- **G2** — `hub/quota-gate.ts` exports `getQuotaSettings()`,
+  `applicableWindows(reading, model)` and `evaluateQuotaGate(input)` with the
+  decision shape and rules above.
+- **G3** — the persisted wait (`quota_waits`, at most one active per workflow)
+  and the `quotaWait` object above on every workflow of the API.
+- **G4** — `GET`/`PUT /api/settings/quota` and
+  `POST /api/workflows/:id/quota-wait/recheck` as described.
+- **G5** — the `workflow.quota_wait` event and `quota_wait` in the status
+  events.
+- **G6** — entering a wait starts nothing; resume happens exactly once per
+  wait; waits survive restarts and follow the wall clock; the operator
+  interplay, milestones and scheduler as described above.

@@ -14,10 +14,12 @@ export const STATUS_ORDER: Record<WorkflowStatus, number> = {
 	// A Failure recovery is fixing a failed step's plan: active work, listed with `running`.
 	recovering: 1,
 	running: 2,
-	paused: 3,
-	draft: 4,
-	failed: 5,
-	completed: 6,
+	// A launch deferred for quota: active (it resumes by itself), listed after running.
+	quota_wait: 3,
+	paused: 4,
+	draft: 5,
+	failed: 6,
+	completed: 7,
 };
 
 export type StatusFilter = "all" | WorkflowStatus;

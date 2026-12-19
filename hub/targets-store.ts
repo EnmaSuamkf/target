@@ -393,19 +393,21 @@ function addColumnIfMissing(db: DatabaseSync, table: string, column: string, def
  *
  *  1. `skipped` — the skip flag is set;
  *  2. `planned` — no linked workflows;
- *  3. `failed`  — some workflow failed and none is running or recovering;
+ *  3. `failed`  — some workflow failed and none is running, recovering or
+ *                 waiting for quota (`quota_wait`: a deferred launch that
+ *                 resumes on its own, so the milestone is still active);
  *  4. `done`    — all are completed;
  *  5. `waiting` — some is waiting (a manual-review gate);
  *  6. `ready`   — all are drafts (nothing started);
- *  7. `running` — anything else: some running/recovering/paused, or a mix of
- *                 completed and not started.
+ *  7. `running` — anything else: some running/recovering/paused/quota_wait,
+ *                 or a mix of completed and not started.
  */
 export function deriveMilestoneStatus(skipped: boolean, workflowStatuses: readonly WorkflowStatus[]): MilestoneStatus {
 	if (skipped) return "skipped";
 	if (workflowStatuses.length === 0) return "planned";
 	const some = (status: WorkflowStatus) => workflowStatuses.includes(status);
 	const all = (status: WorkflowStatus) => workflowStatuses.every((s) => s === status);
-	if (some("failed") && !some("running") && !some("recovering")) return "failed";
+	if (some("failed") && !some("running") && !some("recovering") && !some("quota_wait")) return "failed";
 	if (all("completed")) return "done";
 	if (some("waiting")) return "waiting";
 	if (all("draft")) return "ready";

@@ -234,9 +234,11 @@ export function scheduleAvailability(
 		workflow.status === "running" ||
 		workflow.status === "waiting" ||
 		workflow.status === "paused" ||
-		workflow.status === "recovering"
+		workflow.status === "recovering" ||
+		workflow.status === "quota_wait"
 	) {
-		return { mode: "disabled", reason: `This workflow is ${workflow.status} — it can be scheduled once it stops.` };
+		const state = workflow.status === "quota_wait" ? "waiting for quota" : workflow.status;
+		return { mode: "disabled", reason: `This workflow is ${state} — it can be scheduled once it stops.` };
 	}
 	return { mode: hasLiveSchedule(workflow) ? "edit" : "create" };
 }

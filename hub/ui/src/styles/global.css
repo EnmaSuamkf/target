@@ -290,6 +290,14 @@ kbd,
 	color: var(--info-700);
 	opacity: 0.75;
 }
+/* A launch deferred for quota: neutral grey, no dot — nothing runs, and the hub
+   resumes it on its own. Not capitalised word by word: its label is "Quota wait". */
+.badge--quota_wait {
+	background: var(--gray-100);
+	border-color: var(--gray-300);
+	color: var(--gray-700);
+	text-transform: none;
+}
 .badge--paused {
 	background: var(--warn-50);
 	border-color: var(--warn-200);

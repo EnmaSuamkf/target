@@ -26,7 +26,10 @@ import {
 	autoArchive,
 	expireStale,
 	failCommandStepsLeftByRestart,
+	rearmQuotaWaits,
 	reconcileOrphanRetryWaits,
+	runQuotaWaitTick,
+	startQuotaWaitTicker,
 } from "./workflow.ts";
 import { TARGET_VERSION } from "./version.ts";
 
@@ -99,6 +102,19 @@ export function startHub(): void {
 	} catch (err) {
 		log(`retry wait restart check failed: ${String(err)}`, "warning");
 	}
+	// Quota waits (usage protection), unlike retry waits, outlive the process:
+	// they are persisted, so boot re-arms them and never clears them. The tick
+	// rechecks every unpaused wait whose next check has come on the wall clock,
+	// so one whose time passed while the hub was down (or the laptop slept) is
+	// rechecked right after boot, and then every QUOTA_WAIT_TICK_MS.
+	try {
+		const rearmed = rearmQuotaWaits(log);
+		if (rearmed.length > 0) log(`re-armed ${rearmed.length} quota wait(s) left by the previous run`);
+	} catch (err) {
+		log(`quota wait re-arm failed: ${String(err)}`, "warning");
+	}
+	startQuotaWaitTicker(cfg, log);
+	void runQuotaWaitTick(cfg, log, "boot").catch((err: unknown) => log(`boot quota wait recheck failed: ${String(err)}`, "warning"));
 	const server = createServer(cfg, log);
 	server.listen(cfg.port, cfg.host, () => {
 		log(`target hub v${TARGET_VERSION} listening on http://${cfg.host}:${cfg.port}`);

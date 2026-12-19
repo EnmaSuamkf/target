@@ -45,6 +45,7 @@ import { recordHubNote } from "./step-notes.ts";
 import { loadEffectiveReportConfig } from "./remote-config.ts";
 import {
 	inheritedRuntime,
+	launchRuntime,
 	NOT_ON_THIS_MACHINE,
 	standaloneEscalation,
 	standaloneRuntime,
@@ -180,7 +181,7 @@ import { runPipeline, type JobStepState, type PipelineRunResult } from "./pipeli
 import { resolveSecrets } from "./pipeline-secrets.ts";
 import { buildPipelineReport, commandLogPath, jobStepSummaries } from "./command-report.ts";
 import type { PipelineSpec } from "./pipeline-yaml.ts";
-import { markStepRunning, promoteQueuedToRunning, setPendingReport } from "./db.ts";
+import { failHeldStep, holdStepForQuotaWait, markStepRunning, promoteQueuedToRunning, resumeHeldStep, setPendingReport } from "./db.ts";
 import { getPipeline, isTrusted, pipelineInputProblems, pipelineSpec, type Pipeline } from "./pipeline-store.ts";
 import {
 	formatInZone,
@@ -195,6 +196,30 @@ import { registerSecret } from "./redact.ts";
 import { hubHostForStep } from "./sandbox-net.ts";
 import { forgetProbe, humanizeSeconds, probeStepProgress, pruneProbes, stepActivity } from "./progress.ts";
 import { dispatchStep, type Logger } from "./runner.ts";
+import { isQuotaRunner } from "./quota.ts";
+import {
+	_quotaLaunchImpl,
+	claimQuotaWait,
+	clearQuotaWait,
+	deleteQuotaWaits,
+	gateLaunch,
+	getActiveQuotaWait,
+	getQuotaWait,
+	insertQuotaWait,
+	isPendingGate,
+	listActiveQuotaWaits,
+	publicQuotaWait,
+	quotaUnknownLine,
+	recordQuotaRecheck,
+	reportQuotaWait,
+	setQuotaDeferralHandler,
+	setQuotaWaitPaused,
+	setQuotaWaitReplay,
+	type PublicQuotaWait,
+	type QuotaDeferral,
+	type QuotaWait,
+	type QuotaWaitReplay,
+} from "./quota-wait.ts";
 import { lockStepResults, stepResultsDir, unlockStepResults, writeStepResults } from "./step-results.ts";
 
 export class WorkflowError extends Error {}
@@ -484,27 +509,520 @@ async function retryTimedOutStep(step: Step, workflow: Workflow, cfg: HubConfig,
 		cancelRetry(step.id, step.workflowId, log);
 		return;
 	}
-	reportStepEvent(current, "step.started", {
-		phase: "exec",
-		manual_run: current.manualRun === true,
-		use_subagent: current.useSubagent,
-		attempt: current.retryCount + 1,
-		max_retries: current.maxRetries,
-		after_timeout: true,
-	});
-	await dispatchStep(current, workflow, cfg, log, {
+	await launchTimeoutRetry(current, workflow, cfg, log);
+}
+
+/**
+ * The launch of a timeout retry, once the timed-out run was killed and the
+ * retry interval waited out: shared by `retryTimedOutStep` and the resume of a
+ * timeout retry a quota wait deferred (`quotaCleared`), which never kills or
+ * waits again.
+ */
+async function launchTimeoutRetry(current: Step, workflow: Workflow, cfg: HubConfig, log: Logger, quotaCleared = false): Promise<void> {
+	const launch = await dispatchStep(current, workflow, cfg, log, {
 		resumeSession: true,
 		manual: current.manualRun,
 		timedOut: true,
+		quotaCleared,
+		// Reported only once the quota gate let the retry through.
+		onLaunch: (launching) => {
+			reportStepEvent(launching, "step.started", {
+				phase: "exec",
+				manual_run: launching.manualRun === true,
+				use_subagent: launching.useSubagent,
+				attempt: launching.retryCount + 1,
+				max_retries: launching.maxRetries,
+				after_timeout: true,
+			});
+			return launching;
+		},
 	});
+	// Deferred for quota (held by its wait) or called off: nothing to settle.
+	if (launch === "deferred" || launch === "cancelled") return;
 	if (current.manualRun) {
 		// A manual ▶ run stays outside the sequential engine: a dead dispatch
 		// already marked the step failed, so just reconcile; otherwise refresh.
-		if (getStep(step.id)?.status === "failed") settleManual(step.workflowId, log);
-		else writeStatusMd(step.workflowId);
+		if (getStep(current.id)?.status === "failed") settleManual(current.workflowId, log);
+		else writeStatusMd(current.workflowId);
 	} else {
-		failWorkflowIfDispatchDied(step.id, step.workflowId, "timeout retry", log);
+		failWorkflowIfDispatchDied(current.id, current.workflowId, "timeout retry", log);
 	}
+}
+
+// --- usage protection: entering a quota wait ---------------------------------
+//
+// Every agent launch evaluates the quota gate (quota-gate.ts) for its effective
+// runner and model before anything of it happens: dispatchStep (runner.ts) for
+// every step launch, beginRecovery below for the Failure recovery agent. A
+// "wait" lands here. Entering a wait starts nothing — no token, no hook call,
+// no `step.started`, no retry consumed, no session or phase change beyond the
+// deferred operation's own, no failure, no recovery, no timeout — it only
+// takes the step out of flight (`holdStepForQuotaWait`), stores the operation
+// (quota-wait.ts) and marks the workflow `quota_wait` (contract rows G1, G3,
+// G5, G6). Rechecking and resuming are milestone 2's D3.
+
+/**
+ * A run asked for while the workflow holds a quota wait: its deferred
+ * operation is what runs next, once the quota allows it. 409 `quota_wait`.
+ */
+export class WorkflowQuotaWaitError extends WorkflowError {
+	constructor(message = "this workflow is waiting for quota: its deferred step runs once the quota allows it") {
+		super(message);
+		this.name = "WorkflowQuotaWaitError";
+	}
+}
+
+function refuseQuotaWait(workflow: Workflow): void {
+	if (workflow.status === "quota_wait" || getActiveQuotaWait(workflow.id)) throw new WorkflowQuotaWaitError();
+}
+
+/**
+ * Enters the quota wait for a launch the gate deferred. Returns whether a wait
+ * now holds the operation (false: the step is gone, or the workflow already
+ * holds another step's operation, which keeps its one active wait).
+ *
+ * A workflow the operator paused stays `paused` and its wait is marked
+ * `pausedByOperator`; any other status (running, recovering, a ▶ run's draft
+ * or settled badge) becomes `quota_wait`.
+ */
+function enterQuotaWait(deferral: QuotaDeferral): boolean {
+	const { step, workflow, check, operation, replay, log } = deferral;
+	const gate = check.gate;
+	if (gate.decision !== "wait" || !isQuotaRunner(gate.runner) || gate.nextCheckAt === null) return false;
+	const runner = gate.runner;
+	const nextCheckAt = gate.nextCheckAt;
+	const at = new Date(_quotaLaunchImpl.clock()).toISOString();
+	const entered = atomically(() => {
+		const current = getWorkflow(workflow.id);
+		if (!current) return null;
+		const existing = getActiveQuotaWait(workflow.id);
+		if (existing) return { wait: existing, created: false };
+		const stepStatus = holdStepForQuotaWait(step.id);
+		if (stepStatus === null) return null;
+		const paused = current.status === "paused";
+		const stored = insertQuotaWait({
+			workflowId: workflow.id,
+			stepId: step.id,
+			runner,
+			model: gate.model,
+			accountKey: check.reading?.accountKey ?? null,
+			operation,
+			reason: gate.reason,
+			thresholdPercent: gate.thresholdPercent,
+			blockingWindows: gate.blockingWindows,
+			nextCheckAt,
+			pausedByOperator: paused,
+			replay: { ...replay, stepStatus: replay.stepStatus ?? stepStatus, workflowStatus: replay.workflowStatus ?? current.status },
+			at,
+		});
+		if (stored.created && !paused) setWorkflowStatus(workflow.id, "quota_wait");
+		return stored;
+	});
+	if (!entered) {
+		log(`${deferral.where}: over the quota (${gate.reason}), but the step is gone; nothing launched`, "warning");
+		return false;
+	}
+	if (!entered.created) {
+		// One deferred operation per workflow. The same one deferred twice (two
+		// callers racing for the same launch) is already held.
+		const same = entered.wait.stepId === step.id && entered.wait.operation.kind === operation.kind;
+		if (same) {
+			const now = getWorkflow(workflow.id)?.status;
+			if (now !== undefined && now !== "paused" && now !== "quota_wait") setWorkflowStatus(workflow.id, "quota_wait");
+		}
+		log(
+			same
+				? `${deferral.where}: already held by quota wait ${entered.wait.id}`
+				: `${deferral.where}: over the quota (${gate.reason}), but quota wait ${entered.wait.id} already holds step ${entered.wait.stepId}; nothing launched`,
+			same ? "info" : "error",
+		);
+		return same;
+	}
+	reportQuotaWait(entered.wait, "waiting");
+	writeStatusMd(workflow.id);
+	log(
+		`quota wait ${entered.wait.id}: ${deferral.where} (${operation.kind}${operation.manual ? ", manual" : ""}) deferred — ${gate.reason}; next check at ${nextCheckAt}`,
+		"warning",
+	);
+	return true;
+}
+
+setQuotaDeferralHandler(enterQuotaWait);
+
+// --- usage protection: rechecking and resuming a quota wait ------------------
+//
+// A wait is rechecked on the wall clock (contract row G6): a periodic tick
+// compares now with each unpaused wait's `nextCheckAt`, so a hub that was down,
+// or a laptop that slept, past that time rechecks right away; boot re-arms the
+// persisted waits and never clears them. The operator can recheck at any time
+// (POST /api/workflows/:id/quota-wait/recheck) and Resume rechecks at once.
+//
+// A recheck re-reads the effective runner WITH refresh and evaluates every
+// applicable window with the current settings (the D1 gate). Still blocked: the
+// wait is updated. Quota available: the wait is CLAIMED in one statement
+// (`claimQuotaWait`) and only the claimer launches the deferred operation, once,
+// with its stored options, through the very helper it was deferred from, with
+// the gate skipped (`quotaCleared`: no loop back into a wait) and nothing that
+// already happened done again (no pipeline before a branch agent, no work
+// before a judge, no retry consumed, no kill or interval before a timeout
+// retry). An unavailable reading keeps waiting, 5 minutes at a time, until
+// every blocking window's own reset time has passed; then it lets it resume.
+
+/** While an unavailable reading keeps a wait (a blocking window has not reset yet), the next recheck is this much later. */
+export const QUOTA_UNAVAILABLE_BACKOFF_MS = 5 * 60_000;
+/** How often the wall-clock tick looks for waits whose next check is due. */
+export const QUOTA_WAIT_TICK_MS = 30_000;
+
+/** What a recheck answers (POST …/quota-wait/recheck, contract row G4). */
+export interface QuotaRecheckResult {
+	/** The deferred operation was claimed and launched by this recheck. */
+	resumed: boolean;
+	/** The workflow's active wait after the recheck: null once it resumed or was cleared. */
+	quotaWait: PublicQuotaWait | null;
+}
+
+/** Who asked for a recheck (for the log line). */
+export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume";
+
+/**
+ * The hub's engine context for the paths that clear a wait and must let the
+ * engine continue (an edit or a deselect of the deferred step) but are not
+ * handed a config or logger themselves. Set by `startQuotaWaitTicker`.
+ */
+let quotaRuntime: { cfg: HubConfig; log: Logger } | null = null;
+
+export function setQuotaWaitRuntime(runtime: { cfg: HubConfig; log: Logger } | null): void {
+	quotaRuntime = runtime;
+}
+
+/** Rechecks in flight, per wait: a second caller joins the first instead of reading again. */
+const rechecksInFlight = new Map<string, Promise<QuotaRecheckResult>>();
+
+/**
+ * Rechecks the workflow's active quota wait (no-op answer when it has none).
+ * Concurrent callers — the API, the tick, the boot pass, an operator Resume —
+ * share one recheck; the claim inside it is what makes the resume happen once
+ * even across callers that do not share it.
+ */
+export function recheckQuotaWait(
+	workflowId: string,
+	cfg: HubConfig,
+	log: Logger,
+	trigger: QuotaRecheckTrigger = "api",
+): Promise<QuotaRecheckResult> {
+	const wait = getActiveQuotaWait(workflowId);
+	if (!wait) return Promise.resolve({ resumed: false, quotaWait: null });
+	const running = rechecksInFlight.get(wait.id);
+	if (running) return running;
+	const recheck = performQuotaRecheck(wait.id, cfg, log, trigger).finally(() => rechecksInFlight.delete(wait.id));
+	rechecksInFlight.set(wait.id, recheck);
+	return recheck;
+}
+
+/** The status a ▶ operation's workflow goes back to: the badge it had before its launch was deferred. */
+function manualStatus(replay: QuotaWaitReplay): WorkflowStatus {
+	const before = replay.workflowStatus;
+	return before === null || before === "quota_wait" || before === "paused" || before === "recovering" ? "draft" : before;
+}
+
+/** An operation the sequential engine owns (as opposed to a ▶ run's or a recovery). */
+function engineOperation(wait: QuotaWait): boolean {
+	return !wait.operation.manual && wait.operation.kind !== "recovery";
+}
+
+/** Why the deferred operation can no longer be launched as it was deferred, or null when it can. */
+function replayProblem(wait: QuotaWait, step: Step): string | null {
+	const { kind, phase, manual } = wait.operation;
+	if (kind === "recovery") return step.status === "failed" && wait.replay.recovery ? null : "its step is no longer failed";
+	if (kind === "exec" && manual) {
+		return step.status === "running" || step.status === "queued" || step.status === "waiting" ? "its step is busy" : null;
+	}
+	if (step.status !== "pending") return "its step is no longer pending";
+	if ((kind === "judge" || kind === "branch") && step.phase !== phase) return `its step is no longer in its ${phase} phase`;
+	if (kind === "branch" && !wait.replay.branchTask) return "its branch task is missing";
+	return null;
+}
+
+/**
+ * One recheck of one wait, not coalesced with others (the hub calls
+ * `recheckQuotaWait`; exported for the exactly-once tests, which race this
+ * directly against itself).
+ */
+export async function performQuotaRecheck(
+	waitId: string,
+	cfg: HubConfig,
+	log: Logger,
+	trigger: QuotaRecheckTrigger = "api",
+): Promise<QuotaRecheckResult> {
+	const wait = getQuotaWait(waitId);
+	if (!wait) return { resumed: false, quotaWait: null };
+	const workflowId = wait.workflowId;
+	const current = (): PublicQuotaWait | null => publicQuotaWait(getActiveQuotaWait(workflowId));
+	if (wait.clearedAt !== null) return { resumed: false, quotaWait: current() };
+	const workflow = getWorkflow(workflowId);
+	const step = getStep(wait.stepId);
+	const problem = !workflow ? "its workflow is gone" : !step ? "its step is gone" : replayProblem(wait, step);
+	if (problem || !workflow || !step) {
+		const cleared = cancelQuotaWait(workflowId, problem ?? "it cannot be launched", log);
+		if (cleared && workflow) continueAfterCancelledWait(cleared, "cancelled");
+		return { resumed: false, quotaWait: current() };
+	}
+
+	// The effective runner and model, as the launch would use them now.
+	const runtime =
+		wait.operation.kind === "recovery"
+			? { runner: hookRuntime(workflow.hookUrl).harness, model: workflow.recoveryModel }
+			: launchRuntime(step, workflow);
+	const pending = gateLaunch(runtime.runner, runtime.model, { refresh: true });
+	const check = isPendingGate(pending) ? await pending : pending;
+	const now = _quotaLaunchImpl.clock();
+	const at = new Date(now).toISOString();
+	const where = `quota wait ${wait.id} (workflow ${workflowId}, ${trigger} recheck)`;
+	let decision = check.gate.decision;
+
+	if (decision === "unknown") {
+		// G6: an unavailable reading is not a confirmed renewal. It lets the launch
+		// go only once every blocking window's own reset time has passed.
+		const resets = wait.blockingWindows.map((w) => (w.resetsAt === null ? Number.NaN : Date.parse(w.resetsAt)));
+		const allReset = resets.length > 0 && resets.every((r) => Number.isFinite(r) && r <= now);
+		log(
+			quotaUnknownLine(check, where, allReset ? "every blocking window has reset: resuming" : "still waiting (5-minute backoff)"),
+			"warning",
+		);
+		if (!allReset) {
+			const kept = recordQuotaRecheck(wait.id, {
+				runner: wait.runner,
+				model: wait.model,
+				accountKey: check.reading?.accountKey ?? null,
+				reason: `${check.gate.reason}; still waiting until the limit resets`,
+				blockingWindows: wait.blockingWindows,
+				lastCheckAt: at,
+				nextCheckAt: new Date(now + QUOTA_UNAVAILABLE_BACKOFF_MS).toISOString(),
+			});
+			if (kept) {
+				reportQuotaWait(kept, "waiting");
+				writeStatusMd(workflowId);
+			}
+			return { resumed: false, quotaWait: current() };
+		}
+		decision = "allow";
+	}
+
+	if (decision === "wait" && check.gate.nextCheckAt !== null && isQuotaRunner(check.gate.runner)) {
+		const kept = recordQuotaRecheck(wait.id, {
+			runner: check.gate.runner,
+			model: check.gate.model,
+			accountKey: check.reading?.accountKey ?? null,
+			reason: check.gate.reason,
+			blockingWindows: check.gate.blockingWindows,
+			lastCheckAt: at,
+			nextCheckAt: check.gate.nextCheckAt,
+		});
+		if (kept) {
+			reportQuotaWait(kept, "waiting");
+			writeStatusMd(workflowId);
+			log(`${where}: still over (${kept.reason}); next check at ${kept.nextCheckAt}`);
+		}
+		return { resumed: false, quotaWait: current() };
+	}
+
+	// The quota allows it. A wait the operator paused is only recorded as
+	// checked: nothing resumes until the operator's Resume.
+	const latest = getQuotaWait(wait.id);
+	if (latest?.pausedByOperator) {
+		const kept = recordQuotaRecheck(wait.id, {
+			runner: latest.runner,
+			model: latest.model,
+			accountKey: check.reading?.accountKey ?? null,
+			reason: `${check.gate.reason}; paused by the operator (Resume launches it)`,
+			blockingWindows: [],
+			lastCheckAt: at,
+			nextCheckAt: at,
+		});
+		if (kept) reportQuotaWait(kept, "waiting");
+		return { resumed: false, quotaWait: current() };
+	}
+	const claimed = claimQuotaWait(wait.id, at);
+	if (!claimed) return { resumed: false, quotaWait: current() };
+	await resumeClaimedQuotaWait(claimed, cfg, log, where);
+	return { resumed: true, quotaWait: current() };
+}
+
+/**
+ * Launches the operation of a wait THIS caller claimed: the workflow back to the
+ * status the operation needs (`running`, `recovering` for a recovery, the ▶
+ * run's own badge), then the launch through its original helper with its
+ * stored options and the gate skipped.
+ */
+async function resumeClaimedQuotaWait(wait: QuotaWait, cfg: HubConfig, log: Logger, where: string): Promise<void> {
+	reportQuotaWait(wait, "cleared", "resumed");
+	const workflow = getWorkflow(wait.workflowId);
+	const step = getStep(wait.stepId);
+	if (!workflow || !step) return;
+	const { operation, replay } = wait;
+	log(`${where}: the quota allows it — resuming the ${operation.kind}${operation.manual ? " (▶ run)" : ""} of step ${step.id}`);
+	setWorkflowStatus(workflow.id, operation.kind === "recovery" ? "recovering" : operation.manual ? manualStatus(replay) : "running");
+	writeStatusMd(workflow.id);
+	const wf = getWorkflow(workflow.id) ?? workflow;
+	try {
+		switch (operation.kind) {
+			case "exec":
+				if (operation.manual) await launchManualRun(step, wf, cfg, log, true);
+				else await launchEngineStep(step, wf, cfg, log, true);
+				break;
+			case "judge": {
+				if (!resumeHeldStep(step.id)) break;
+				const judging = getStep(step.id);
+				if (judging) await launchJudge(judging, wf, cfg, log, true);
+				break;
+			}
+			case "retry":
+				await launchJudgeRetry(step, wf, replay.retryReason ?? "", operation.manual, cfg, log, true);
+				break;
+			case "timeout_retry":
+				await launchTimeoutRetry(step, wf, cfg, log, true);
+				break;
+			case "branch": {
+				const branchTask = replay.branchTask;
+				if (!branchTask || !resumeHeldStep(step.id)) break;
+				const branching = getStep(step.id);
+				if (branching) await launchBranchAgent(branching, wf, branchTask.branch, branchTask.task, cfg, log, true);
+				break;
+			}
+			case "recovery": {
+				const recovery = replay.recovery;
+				if (!recovery) break;
+				await beginRecovery(step.id, recovery.failureKind as RecoveryFailureKind, recovery.reason, cfg, log, {
+					quotaCleared: true,
+					onCreated: (recoveryId) => setQuotaWaitReplay(wait.id, { ...replay, recoveryId }),
+				});
+				break;
+			}
+		}
+	} catch (err) {
+		log(`${where}: the resumed launch could not start: ${String((err as Error).message ?? err)}`, "error");
+	}
+}
+
+/**
+ * Clears the workflow's active quota wait WITHOUT launching it (outcome
+ * `cancelled`) and reports it. Returns the cleared wait, or null when there was
+ * none (or a concurrent resume or cancel won). The caller decides the status.
+ */
+function cancelQuotaWait(workflowId: string, why: string, log?: Logger): QuotaWait | null {
+	const wait = getActiveQuotaWait(workflowId);
+	if (!wait) return null;
+	const cleared = clearQuotaWait(wait.id, "cancelled", new Date(_quotaLaunchImpl.clock()).toISOString());
+	if (!cleared) return null;
+	reportQuotaWait(cleared, "cleared", "cancelled");
+	(log ?? quotaRuntime?.log)?.(`quota wait ${wait.id} of workflow ${workflowId} cleared without launching: ${why}`);
+	return cleared;
+}
+
+/**
+ * After a wait was cleared without launching by an edit, a deselect or a
+ * removal of its step (or because it could no longer be launched), the
+ * workflow carries on as it would after Resume: an engine operation's workflow
+ * runs on (`running` + the engine picks its next step), a ▶ run's gets its own
+ * badge back, a deferred recovery's ends `failed` (no recovery ran). A workflow
+ * the operator paused stays paused.
+ */
+function continueAfterCancelledWait(wait: QuotaWait, why: string): void {
+	const workflow = getWorkflow(wait.workflowId);
+	if (!workflow) return;
+	if (workflow.status === "paused") {
+		writeStatusMd(workflow.id);
+		return;
+	}
+	if (wait.operation.kind === "recovery") {
+		setWorkflowStatus(workflow.id, "failed");
+		writeStatusMd(workflow.id);
+		return;
+	}
+	if (wait.operation.manual) {
+		setWorkflowStatus(workflow.id, manualStatus(wait.replay));
+		reconcileStatus(workflow.id);
+		writeStatusMd(workflow.id);
+		return;
+	}
+	const runtime = quotaRuntime;
+	if (!runtime) {
+		// Nothing here can drive the engine: the operator resumes it.
+		setWorkflowStatus(workflow.id, "paused");
+		writeStatusMd(workflow.id);
+		return;
+	}
+	setWorkflowStatus(workflow.id, "running");
+	writeStatusMd(workflow.id);
+	void advance(workflow.id, runtime.cfg, runtime.log).catch((err: unknown) =>
+		runtime.log(`workflow ${workflow.id} could not continue after its quota wait was ${why}: ${String(err)}`, "error"),
+	);
+}
+
+/** The deferred step was edited, removed or deselected: its wait goes and the engine continues. */
+function dropQuotaWaitOfChangedStep(workflowId: string, stepId: string, why: string): void {
+	const wait = getActiveQuotaWait(workflowId);
+	if (!wait || wait.stepId !== stepId) return;
+	const cleared = cancelQuotaWait(workflowId, why);
+	if (cleared) continueAfterCancelledWait(cleared, why);
+}
+
+/**
+ * The wall-clock tick: rechecks every unpaused wait whose `nextCheckAt` has come
+ * (or is unreadable). Compares the clock with the stored time on every tick, so
+ * nothing depends on a long timer surviving a sleep. Returns how many waits it
+ * rechecked.
+ */
+export async function runQuotaWaitTick(cfg: HubConfig, log: Logger, trigger: QuotaRecheckTrigger = "tick"): Promise<number> {
+	const now = _quotaLaunchImpl.clock();
+	const due = listActiveQuotaWaits().filter((w) => !w.pausedByOperator && !(Date.parse(w.nextCheckAt) > now));
+	await Promise.all(
+		due.map((w) =>
+			recheckQuotaWait(w.workflowId, cfg, log, trigger).catch((err: unknown) => {
+				log(`quota wait ${w.id} recheck failed: ${String(err)}`, "error");
+				return null;
+			}),
+		),
+	);
+	return due.length;
+}
+
+/**
+ * Starts the periodic tick (unref'd: it never keeps the process alive) and
+ * registers the engine context. Returns the function that stops it.
+ */
+export function startQuotaWaitTicker(cfg: HubConfig, log: Logger, intervalMs = QUOTA_WAIT_TICK_MS): () => void {
+	setQuotaWaitRuntime({ cfg, log });
+	const timer = setInterval(() => {
+		void runQuotaWaitTick(cfg, log).catch((err: unknown) => log(`quota wait tick failed: ${String(err)}`, "warning"));
+	}, intervalMs);
+	timer.unref();
+	return () => clearInterval(timer);
+}
+
+/**
+ * Boot: the persisted waits are re-armed, never cleared (unlike retry waits,
+ * whose timers die with the process). Each workflow's badge is put back in line
+ * with its wait (`quota_wait`, or `paused` for one the operator paused); a wait
+ * whose workflow is gone is cancelled. The first tick (run right after this by
+ * the daemon) rechecks the ones whose time passed while the hub was down.
+ */
+export function rearmQuotaWaits(log: Logger): QuotaWait[] {
+	const rearmed: QuotaWait[] = [];
+	for (const wait of listActiveQuotaWaits()) {
+		const workflow = getWorkflow(wait.workflowId);
+		if (!workflow) {
+			cancelQuotaWait(wait.workflowId, "its workflow is gone", log);
+			continue;
+		}
+		const status: WorkflowStatus = wait.pausedByOperator ? "paused" : "quota_wait";
+		if (workflow.status !== status) setWorkflowStatus(workflow.id, status);
+		log(
+			`quota wait ${wait.id} of workflow ${workflow.id} re-armed (${wait.operation.kind} of step ${wait.stepId}${wait.pausedByOperator ? ", paused by the operator" : ""}): ${wait.reason}; next check at ${wait.nextCheckAt}`,
+		);
+		rearmed.push(wait);
+	}
+	return rearmed;
 }
 
 // --- manual review gate ------------------------------------------------
@@ -708,6 +1226,8 @@ export function forceStepStatus(
 		throw new WorkflowError("this step still has a job in flight — abort it first, then set its status");
 	}
 	if (!overrideStepStatus(stepId, status)) throw new WorkflowError("step disappeared");
+	// The operator decided the deferred step's outcome: its waiting launch goes.
+	dropQuotaWaitOfChangedStep(workflowId, stepId, `its step was set ${status} by the operator`);
 	// Back to pending is a new run, which a standalone step starts in a new
 	// session. The override keeps the retry count, so without this its next run
 	// would pass for a retry of the last one and resume that one's session.
@@ -755,6 +1275,17 @@ export function forceWorkflowStatus(workflowId: string, status: OverridableWorkf
 	const inFlight = listSteps(workflowId).find((s) => s.status === "running" || s.status === "queued");
 	if (inFlight) {
 		throw new WorkflowError("a step is still in flight — stop or abort it first, then set the workflow's status");
+	}
+	// A launch waiting for quota: forced `paused` keeps it, marked paused by the
+	// operator (as Pause does); any other forced status drops it without launching.
+	const wait = getActiveQuotaWait(workflowId);
+	if (wait) {
+		if (status === "paused") {
+			const paused = setQuotaWaitPaused(wait.id, true, new Date(_quotaLaunchImpl.clock()).toISOString());
+			if (paused) reportQuotaWait(paused, "waiting");
+		} else {
+			cancelQuotaWait(workflowId, `the operator set the workflow ${status}`, log);
+		}
 	}
 	setWorkflowStatus(workflowId, status, { manual: true });
 	writeStatusMd(workflowId);
@@ -1073,7 +1604,9 @@ export function isArchivable(workflow: Workflow): boolean {
 	// would hide (and, since archived workflows refuse to run, silently stop)
 	// the schedule.
 	if (workflow.scheduleState === "armed") return false;
-	return workflow.status === "completed" || workflow.status === "failed";
+	// A workflow waiting for quota may be archived too: archiving drops its
+	// deferred launch, which never runs (contract row G6).
+	return workflow.status === "completed" || workflow.status === "failed" || workflow.status === "quota_wait";
 }
 
 /**
@@ -1114,8 +1647,18 @@ export function archiveWorkflow(workflowId: string, now: Date = new Date()): Wor
 		throw new WorkflowNotArchivableError(
 			workflow.scheduleState === "armed"
 				? "an armed scheduled workflow can't be archived — cancel its schedule first"
-				: `only a completed or failed workflow can be archived (this one is ${workflow.status})`,
+				: `only a completed or failed workflow (or one waiting for quota) can be archived (this one is ${workflow.status})`,
 		);
+	}
+	if (workflow.status === "quota_wait") {
+		// Its deferred launch is dropped and the badge says what the steps add up to.
+		cancelQuotaWait(workflowId, "the workflow was archived");
+		const progress = stepProgress(workflowId);
+		setWorkflowStatus(
+			workflowId,
+			progress.failed > 0 ? "failed" : progress.total > 0 && progress.done === progress.total ? "completed" : "draft",
+		);
+		writeStatusMd(workflowId);
 	}
 	return setArchived(workflowId, now);
 }
@@ -2237,6 +2780,9 @@ export function removeWorkflow(workflowId: string): void {
 	// would ever run next. Cancelled through the same path as an explicit
 	// cancel so the transition is observed the same way; past instances stay.
 	if (workflow.scheduleState === "armed") cancelSchedule(workflowId, { actor: workflow.managedBy });
+	// A launch waiting for quota is dropped (reported as cancelled), never launched.
+	cancelQuotaWait(workflowId, "the workflow was deleted");
+	deleteQuotaWaits(workflowId);
 	deleteAwbHook(workflow.agentName);
 	// Its Failure recovery hook, when it has one (best-effort, like the hook above).
 	deleteAwbHook(recoveryHookName(workflow.agentName));
@@ -2614,7 +3160,9 @@ export function addStep(
 	// See the docblock: a mid-run append is nobody's selection; the
 	// insert-after-the-gate step is the one deliberate exception.
 	const selected =
-		afterOrderIndex != null ? true : workflow.status !== "running" && workflow.status !== "waiting";
+		afterOrderIndex != null
+			? true
+			: workflow.status !== "running" && workflow.status !== "waiting" && workflow.status !== "quota_wait";
 	const step = insertStep(workflowId, trimmed, {
 		acceptanceCriteria: options.acceptanceCriteria ?? null,
 		manualReview: options.manualReview === true,
@@ -2780,6 +3328,9 @@ export function editStep(
 	if (options.recoverOnFailure !== undefined || options.maxRecoveries !== undefined) {
 		updateStepRecoveryConfig(stepId, { recoverOnFailure: options.recoverOnFailure, maxRecoveries: options.maxRecoveries });
 	}
+	// The launch a quota wait held was for the step as it was: the wait goes and
+	// the engine continues as after Resume (contract row G6).
+	dropQuotaWaitOfChangedStep(workflowId, stepId, "its step was edited");
 	writeStatusMd(workflowId);
 	const updated = getStep(stepId);
 	if (!updated) throw new WorkflowError("step disappeared");
@@ -2799,6 +3350,8 @@ export function removeStep(workflowId: string, stepId: string, options: { actor?
 	removeStepAttachments(stepId);
 	if (step.kind === "standalone") removeStandaloneHook(workflowId, stepId);
 	deleteStep(stepId);
+	// A removed step's deferred launch can never run.
+	dropQuotaWaitOfChangedStep(workflowId, stepId, "its step was removed");
 	reconcileStatus(workflowId);
 	writeStatusMd(workflowId);
 }
@@ -2963,6 +3516,10 @@ function reconcileStatus(workflowId: string, log?: Logger): boolean {
 	if (workflow.statusManual) return false;
 	// A running Failure recovery owns the badge until it relaunches or gives up.
 	if (workflow.status === "recovering") return false;
+	// So does a quota wait (usage protection): the deferred operation is still to
+	// run, whatever the steps add up to now (a recovery's failed step, a pending
+	// judge). Also while the operator has the workflow paused.
+	if (workflow.status === "quota_wait" || getActiveQuotaWait(workflowId)) return false;
 	// A step held at its manual-review gate owns the badge: the workflow is
 	// `waiting` until a human releases it, whatever the other steps add up to.
 	// Without this the heal would "settle" a workflow whose only unfinished step
@@ -3270,17 +3827,45 @@ async function startBranchAgent(
 	branchJobSteps.set(step.id, outcome.jobSteps);
 	// A request left by an earlier turn (aborted, timed out) never carries over.
 	branchFailRequests.delete(step.id);
-	const branching = getStep(step.id) ?? step;
-	reportStepEvent(branching, "step.started", {
-		phase: branch,
-		pipeline_id: branching.pipelineId,
-		manual_run: branching.manualRun === true,
-		attempt: branching.retryCount + 1,
-		max_retries: branching.maxRetries,
+	await launchBranchAgent(getStep(step.id) ?? step, workflow, branch, task, cfg, log);
+}
+
+/**
+ * The launch of a command step's branch agent, its pipeline already settled
+ * and its report stored (`markStepBranch`): shared by `startBranchAgent` and
+ * the resume of a branch agent a quota wait deferred (`quotaCleared`), which
+ * never re-runs the pipeline.
+ */
+async function launchBranchAgent(
+	branching: Step,
+	workflow: Workflow,
+	branch: "on_success" | "on_failure",
+	task: string,
+	cfg: HubConfig,
+	log: Logger,
+	quotaCleared = false,
+): Promise<void> {
+	const step = branching;
+	const launch = await dispatchStep(branching, workflow, cfg, log, {
+		manual: branching.manualRun,
+		branchTask: { branch, task },
+		quotaCleared,
+		// Only once the quota gate let the agent through. A deferred agent keeps
+		// the pipeline's run and report: its launch never re-runs the pipeline.
+		onLaunch: (launching) => {
+			reportStepEvent(launching, "step.started", {
+				phase: branch,
+				pipeline_id: launching.pipelineId,
+				manual_run: launching.manualRun === true,
+				attempt: launching.retryCount + 1,
+				max_retries: launching.maxRetries,
+			});
+			writeStatusMd(step.workflowId);
+			log(`step ${step.id} pipeline ${branch === "on_success" ? "passed" : "failed"} — dispatching its ${branch.replace("_", "-")} agent`);
+			return launching;
+		},
 	});
-	writeStatusMd(step.workflowId);
-	log(`step ${step.id} pipeline ${branch === "on_success" ? "passed" : "failed"} — dispatching its ${branch.replace("_", "-")} agent`);
-	await dispatchStep(branching, workflow, cfg, log, { manual: branching.manualRun, branchTask: { branch, task } });
+	if (launch === "deferred" || launch === "cancelled") return;
 	const after = getStep(step.id);
 	if (after?.status === "failed") {
 		// The hook was down or refused the prompt: dispatchStep already failed the step.
@@ -3599,13 +4184,34 @@ async function advance(workflowId: string, cfg: HubConfig, log: Logger): Promise
 		writeStatusMd(workflowId);
 		return;
 	}
-	reportStepEvent(next, "step.started", {
-		phase: "exec",
-		use_subagent: next.useSubagent,
-		attempt: next.retryCount + 1,
-		max_retries: next.maxRetries,
+	await launchEngineStep(next, workflow, cfg, log);
+}
+
+/**
+ * The engine's launch of its next agent step: shared by `advance` and the
+ * resume of an engine step a quota wait deferred (`quotaCleared`).
+ */
+async function launchEngineStep(next: Step, workflow: Workflow, cfg: HubConfig, log: Logger, quotaCleared = false): Promise<void> {
+	const workflowId = workflow.id;
+	const launch = await dispatchStep(next, workflow, cfg, log, {
+		quotaCleared,
+		// Only once the quota gate let it through, and only while the engine still
+		// owns the run (a pause while the quota was being read stops it here).
+		onLaunch: (launching) => {
+			if (getWorkflow(workflowId)?.status !== "running") return null;
+			reportStepEvent(launching, "step.started", {
+				phase: "exec",
+				use_subagent: launching.useSubagent,
+				attempt: launching.retryCount + 1,
+				max_retries: launching.maxRetries,
+			});
+			return launching;
+		},
 	});
-	await dispatchStep(next, workflow, cfg, log);
+	if (launch === "deferred" || launch === "cancelled") {
+		writeStatusMd(workflowId);
+		return;
+	}
 	// A dispatch that died synchronously (hook unreachable, hook refused) marks
 	// the step failed inside `dispatchStep` and returns normally, so no callback
 	// and no other emit site is ever reached. Whoever called `advance` decides
@@ -3644,6 +4250,9 @@ export async function startWorkflow(
 	if (workflow.status === "waiting") {
 		throw new WorkflowError("workflow is waiting for a manual review — continue that step instead");
 	}
+	// A deferred launch runs on its own once the quota allows it; Start would put
+	// the engine on a step whose operation a quota wait already holds.
+	refuseQuotaWait(workflow);
 	// Persist the run selection so the sequential engine (which advances across
 	// async job callbacks) only ever dispatches the chosen steps. Empty = none.
 	setStepSelection(workflowId, stepIds);
@@ -3665,6 +4274,18 @@ export async function startWorkflow(
 export function pauseWorkflow(workflowId: string): Workflow {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
+	// A workflow waiting for quota: paused, and its wait kept but marked paused by
+	// the operator, so nothing resumes on its own until Resume (contract row G6).
+	if (workflow.status === "quota_wait") {
+		setWorkflowStatus(workflowId, "paused");
+		const wait = getActiveQuotaWait(workflowId);
+		const paused = wait ? setQuotaWaitPaused(wait.id, true, new Date(_quotaLaunchImpl.clock()).toISOString()) : null;
+		if (paused) reportQuotaWait(paused, "waiting");
+		writeStatusMd(workflowId);
+		const updated = getWorkflow(workflowId);
+		if (!updated) throw new WorkflowError("workflow disappeared");
+		return updated;
+	}
 	if (workflow.status !== "running") throw new WorkflowError("only a running workflow can be paused");
 	setWorkflowStatus(workflowId, "paused");
 	writeStatusMd(workflowId);
@@ -3689,6 +4310,26 @@ export async function resumeWorkflow(
 	// the session being resumed is the one it primed. Rule 2 also declines here for
 	// anything already injected, so this only ever acts on a run that never started.
 	reconcileContextStep(workflowId);
+	// A launch waiting for quota (contract row G6): Resume rechecks it at once —
+	// still blocked, the workflow is back to `quota_wait`; otherwise the deferred
+	// operation runs, once. Unless the operator deselected its step: then the wait
+	// goes and the engine continues as on any Resume.
+	const wait = getActiveQuotaWait(workflowId);
+	if (wait) {
+		const deferred = getStep(wait.stepId);
+		if (engineOperation(wait) && deferred && !deferred.selected) {
+			cancelQuotaWait(workflowId, "its step was deselected", log);
+		} else {
+			const unpaused = setQuotaWaitPaused(wait.id, false, new Date(_quotaLaunchImpl.clock()).toISOString());
+			setWorkflowStatus(workflowId, "quota_wait");
+			if (unpaused) reportQuotaWait(unpaused, "waiting");
+			writeStatusMd(workflowId);
+			await recheckQuotaWait(workflowId, cfg, log, "resume");
+			const after = getWorkflow(workflowId);
+			if (!after) throw new WorkflowError("workflow disappeared");
+			return after;
+		}
+	}
 	setWorkflowStatus(workflowId, "running");
 	writeStatusMd(workflowId);
 	await advance(workflowId, cfg, log);
@@ -3724,6 +4365,12 @@ export function setWorkflowStepSelection(
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
 	setStepSelection(workflowId, stepIds, options);
+	// Deselecting the step whose engine launch waits for quota drops the wait;
+	// the engine continues with what is still selected (contract row G6).
+	const wait = getActiveQuotaWait(workflowId);
+	if (wait && engineOperation(wait) && getStep(wait.stepId)?.selected === false) {
+		dropQuotaWaitOfChangedStep(workflowId, wait.stepId, "its step was deselected");
+	}
 	return listSteps(workflowId);
 }
 
@@ -3753,6 +4400,8 @@ export async function restartWorkflow(
 	refuseScheduledArmed(workflow);
 	if (workflow.status === "running") throw new WorkflowError("pause the workflow before restarting it");
 	refuseRecovering(workflow, "operator");
+	// A launch waiting for quota is dropped, never launched: the run starts over.
+	cancelQuotaWait(workflowId, "the workflow was restarted", log);
 	// Selection first, so resetSteps only wipes the chosen steps.
 	setStepSelection(workflowId, stepIds);
 	resetSteps(workflowId);
@@ -3867,6 +4516,7 @@ export async function appendAndRun(
 			case "running":
 			case "waiting":
 			case "recovering":
+			case "quota_wait":
 				// A mid-run append is unselected by default (see addStep); this one is
 				// meant to run, so it is ticked — after everything already ahead of it.
 				selectStep(appended.id);
@@ -4513,19 +5163,48 @@ export async function onStepResult(
 	const workflow = getWorkflow(step.workflowId);
 	const judging = getStep(stepId);
 	if (!workflow || !judging) return;
-	log(`step ${stepId} done, dispatching judge`);
-	// The judge is a second job on the same step, and until now it was invisible:
-	// every `step.started` on the wire said `phase: "exec"`, so a step being
-	// judged was indistinguishable from a step still being worked on — and the
-	// canvas can't light its judge circle without knowing.
-	reportStepEvent(judging, "step.started", {
-		phase: "judge",
-		acceptance_criteria: judging.acceptanceCriteria,
-		attempt: judging.retryCount + 1,
-		max_retries: judging.maxRetries,
+	await launchJudge(judging, workflow, cfg, log);
+}
+
+/**
+ * The launch of a step's judge, its exec result already stored and the step in
+ * its judge phase (`markStepJudging`): shared by the engine (`onStepResult`),
+ * a ▶ run (`onManualRun`) and the resume of a judge a quota wait deferred
+ * (`quotaCleared`), which never re-runs the work being judged.
+ */
+async function launchJudge(judging: Step, workflow: Workflow, cfg: HubConfig, log: Logger, quotaCleared = false): Promise<void> {
+	const stepId = judging.id;
+	const manual = judging.manualRun === true;
+	const launch = await dispatchStep(judging, workflow, cfg, log, {
+		mode: "judge",
+		quotaCleared,
+		// Only once the quota gate let the judge through. A deferred judge keeps
+		// the exec result it grades (stored above): its launch never re-runs the work.
+		onLaunch: (launching) => {
+			log(`step ${stepId}${manual ? " (on-demand run)" : ""} done, dispatching judge`);
+			// The judge is a second job on the same step, and until now it was invisible:
+			// every `step.started` on the wire said `phase: "exec"`, so a step being
+			// judged was indistinguishable from a step still being worked on — and the
+			// canvas can't light its judge circle without knowing.
+			reportStepEvent(launching, "step.started", {
+				phase: "judge",
+				...(manual ? { manual_run: true } : {}),
+				acceptance_criteria: launching.acceptanceCriteria,
+				attempt: launching.retryCount + 1,
+				max_retries: launching.maxRetries,
+			});
+			return launching;
+		},
 	});
-	await dispatchStep(judging, workflow, cfg, log, { mode: "judge" });
-	failWorkflowIfDispatchDied(stepId, step.workflowId, "judge", log);
+	if (launch === "deferred" || launch === "cancelled") return;
+	if (manual) {
+		// If the judge dispatch died synchronously it already marked the step failed;
+		// otherwise it's `running` in its judge phase and we just refresh the .md.
+		if (getStep(stepId)?.status === "failed") settleManual(judging.workflowId, log);
+		else writeStatusMd(judging.workflowId);
+		return;
+	}
+	failWorkflowIfDispatchDied(stepId, judging.workflowId, "judge", log);
 }
 
 /** Terminal bookkeeping for an on-demand ▶ run: reconcile the workflow badge from the steps and rewrite the .md. A manual run never sets the workflow to running, so this is all it ever does to workflow status. */
@@ -4611,19 +5290,7 @@ async function onManualRun(
 	const workflow = getWorkflow(step.workflowId);
 	const judging = getStep(step.id);
 	if (!workflow || !judging) return;
-	log(`step ${step.id} (on-demand run) done, dispatching judge`);
-	reportStepEvent(judging, "step.started", {
-		phase: "judge",
-		manual_run: true,
-		acceptance_criteria: judging.acceptanceCriteria,
-		attempt: judging.retryCount + 1,
-		max_retries: judging.maxRetries,
-	});
-	await dispatchStep(judging, workflow, cfg, log, { mode: "judge" });
-	// If the judge dispatch died synchronously it already marked the step failed;
-	// otherwise it's `running` in its judge phase and we just refresh the .md.
-	if (getStep(step.id)?.status === "failed") settleManual(step.workflowId, log);
-	else writeStatusMd(step.workflowId);
+	await launchJudge(judging, workflow, cfg, log);
 }
 
 /**
@@ -4749,19 +5416,51 @@ async function onManualJudgeVerdict(
 		cancelRetry(step.id, step.workflowId, log);
 		return;
 	}
-	reportStepEvent(retried, "step.started", {
-		phase: "exec",
-		manual_run: true,
-		use_subagent: retried.useSubagent,
-		attempt: retried.retryCount + 1,
-		max_retries: retried.maxRetries,
-		retry_reason: truncateText(verdict.reason),
-	});
 	// Resume the shared session (now equal to the judge's session we just chained).
-	await dispatchStep(retried, workflow, cfg, log, { manual: true, resumeSession: true, retryReason: verdict.reason });
-	// A dead dispatch already marked the step failed; otherwise it's running again.
-	if (getStep(step.id)?.status === "failed") settleManual(step.workflowId, log);
-	else writeStatusMd(step.workflowId);
+	await launchJudgeRetry(retried, workflow, verdict.reason, true, cfg, log);
+}
+
+/**
+ * The launch of a retry after a judge's rejection (the rejection already took
+ * its retry: `beginRetry`), resuming the shared session with the judge's
+ * reason: shared by the engine (`onJudgeVerdict`), a ▶ run
+ * (`onManualJudgeVerdict`) and the resume of a retry a quota wait deferred
+ * (`quotaCleared`), which never consumes another retry.
+ */
+async function launchJudgeRetry(
+	retried: Step,
+	workflow: Workflow,
+	reason: string,
+	manual: boolean,
+	cfg: HubConfig,
+	log: Logger,
+	quotaCleared = false,
+): Promise<void> {
+	const launch = await dispatchStep(retried, workflow, cfg, log, {
+		...(manual ? { manual: true } : {}),
+		resumeSession: true,
+		retryReason: reason,
+		quotaCleared,
+		onLaunch: (launching) => {
+			reportStepEvent(launching, "step.started", {
+				phase: "exec",
+				...(manual ? { manual_run: true } : {}),
+				use_subagent: launching.useSubagent,
+				attempt: launching.retryCount + 1,
+				max_retries: launching.maxRetries,
+				retry_reason: truncateText(reason),
+			});
+			return launching;
+		},
+	});
+	if (launch === "deferred" || launch === "cancelled") return;
+	if (manual) {
+		// A dead dispatch already marked the step failed; otherwise it's running again.
+		if (getStep(retried.id)?.status === "failed") settleManual(retried.workflowId, log);
+		else writeStatusMd(retried.workflowId);
+		return;
+	}
+	failWorkflowIfDispatchDied(retried.id, retried.workflowId, "retry", log);
 }
 
 /**
@@ -4865,15 +5564,7 @@ async function onJudgeVerdict(
 		cancelRetry(step.id, step.workflowId, log);
 		return;
 	}
-	reportStepEvent(retried, "step.started", {
-		phase: "exec",
-		use_subagent: retried.useSubagent,
-		attempt: retried.retryCount + 1,
-		max_retries: retried.maxRetries,
-		retry_reason: truncateText(verdict.reason),
-	});
-	await dispatchStep(retried, workflow, cfg, log, { resumeSession: true, retryReason: verdict.reason });
-	failWorkflowIfDispatchDied(step.id, step.workflowId, "retry", log);
+	await launchJudgeRetry(retried, workflow, verdict.reason, false, cfg, log);
 }
 
 /**
@@ -4911,26 +5602,53 @@ export async function runStep(workflowId: string, stepId: string, cfg: HubConfig
 	if (step.status === "waiting") {
 		throw new WorkflowError("this step is waiting for its manual review — continue it instead");
 	}
-	if (!startManualRun(stepId)) throw new WorkflowError("this step is already running");
+	// The workflow already holds a deferred launch: that one runs next.
+	refuseQuotaWait(workflow);
 	if (step.kind === "command") {
+		// A pipeline is never quota-gated (its branch agents are, when they launch).
+		if (!startManualRun(stepId)) throw new WorkflowError("this step is already running");
 		await startCommandStep(getStep(stepId) ?? step, workflow, cfg, log);
 		writeStatusMd(workflowId);
 		return;
 	}
-	// `advance` reports the engine's starts; nothing reported this one, so a ▶ run
-	// showed up on the dashboard only if and when it happened to settle.
-	reportStepEvent(getStep(stepId) ?? step, "step.started", {
-		phase: "exec",
-		manual_run: true,
-		use_subagent: step.useSubagent,
-		attempt: step.retryCount + 1,
-		max_retries: step.maxRetries,
+	const launch = await launchManualRun(step, workflow, cfg, log);
+	if (launch === "cancelled") throw new WorkflowError("this step changed while its quota was being read — nothing was launched");
+}
+
+/**
+ * The launch of a ▶ run of an agent step: shared by `runStep` and the resume of
+ * a ▶ run a quota wait deferred (`quotaCleared`). The run's own start (the
+ * reset of its retry count, result and session) happens only once the quota
+ * gate let it through.
+ */
+async function launchManualRun(step: Step, workflow: Workflow, cfg: HubConfig, log: Logger, quotaCleared = false) {
+	const stepId = step.id;
+	const workflowId = workflow.id;
+	const launch = await dispatchStep(step, workflow, cfg, log, {
+		manual: true,
+		quotaCleared,
+		// The ▶ run's own start, only once the quota gate let it through: a deferred
+		// ▶ run has not reset the step's retry count, result or session.
+		onLaunch: () => {
+			if (!startManualRun(stepId)) throw new WorkflowError("this step is already running");
+			// Re-read: `startManualRun` reset the retry count and the session, which is how
+			// the dispatch of a standalone step knows this is a first attempt.
+			const started = getStep(stepId) ?? step;
+			// `advance` reports the engine's starts; nothing reported this one, so a ▶ run
+			// showed up on the dashboard only if and when it happened to settle.
+			reportStepEvent(started, "step.started", {
+				phase: "exec",
+				manual_run: true,
+				use_subagent: started.useSubagent,
+				attempt: started.retryCount + 1,
+				max_retries: started.maxRetries,
+			});
+			writeStatusMd(workflowId);
+			return started;
+		},
 	});
 	writeStatusMd(workflowId);
-	// Re-read: `startManualRun` reset the retry count and the session, which is how
-	// the dispatch of a standalone step knows this is a first attempt.
-	await dispatchStep(getStep(stepId) ?? step, workflow, cfg, log, { manual: true });
-	writeStatusMd(workflowId);
+	return launch;
 }
 
 /** Steps whose Abort is waiting on the broker; `onStepResult` ignores their callbacks meanwhile. */
@@ -4971,6 +5689,44 @@ export async function abortStep(workflowId: string, stepId: string, log?: Logger
 	if (!workflow) throw new WorkflowError("unknown workflow");
 	const step = getStep(stepId);
 	if (!step || step.workflowId !== workflowId) throw new WorkflowError("unknown step");
+	// The step whose launch waits for quota: nothing runs, so nothing is killed.
+	// The wait is dropped without launching (contract row G6) and the step ends
+	// as an aborted one: `failed` (a pending step) with its result and session
+	// kept, and the workflow fails with it — a ▶ run's gets its badge back
+	// instead, reconciled from its steps, as a ▶ run's abort always did.
+	{
+		const wait = getActiveQuotaWait(workflowId);
+		if (wait && wait.stepId === stepId) {
+			cancelQuotaWait(workflowId, "the operator aborted its step", log);
+			if (step.status === "pending" && failHeldStep(stepId, "aborted")) {
+				const aborted = getStep(stepId) ?? step;
+				reportStepEvent(aborted, "step.failed", {
+					phase: aborted.phase,
+					aborted: true,
+					quota_wait: true,
+					duration_ms: stepDurationMs(aborted),
+					retry_count: aborted.retryCount,
+					max_retries: aborted.maxRetries,
+					error: reportError(aborted, aborted.phase, "aborted", "aborted by the operator while waiting for quota"),
+				});
+			}
+			if (wait.operation.manual) {
+				setWorkflowStatus(workflowId, manualStatus(wait.replay));
+				reconcileStatus(workflowId, log);
+			} else {
+				setWorkflowStatus(workflowId, "failed");
+			}
+			try {
+				recordHubNote(stepId, workflowId, "Abort: the launch waiting for quota was cancelled", "warning", "operator");
+			} catch (err) {
+				log?.(`step ${stepId} abort note not saved: ${String((err as Error).message ?? err)}`, "warning");
+			}
+			writeStatusMd(workflowId);
+			const updated = getWorkflow(workflowId);
+			if (!updated) throw new WorkflowError("workflow disappeared");
+			return { workflow: updated, abort: null };
+		}
+	}
 	// Rejecting a manual review, rather than unsticking a hung dispatch. The gate
 	// was the only thing holding the run, so refusing it ends the run: the step is
 	// recorded `failed` (with the result and session preserved, so the operator
@@ -5157,14 +5913,66 @@ async function beginRecovery(
 	reason: string,
 	cfg: HubConfig,
 	log: Logger,
+	options: {
+		/** The quota recheck that resumed this deferred recovery let it through: no second gate. */
+		quotaCleared?: boolean;
+		/** Told the id of the recovery row this call creates (the resume records it on its wait). */
+		onCreated?: (recoveryId: string) => void;
+	} = {},
 ): Promise<void> {
-	const step = getStep(stepId);
-	const workflow = step ? getWorkflow(step.workflowId) : null;
+	let step = getStep(stepId);
+	let workflow = step ? getWorkflow(step.workflowId) : null;
 	if (!step || !workflow) return;
+	// Usage protection: the recovery agent is an agent launch too, on the
+	// workflow's runner with its RECOVERY model. Checked before anything of the
+	// recovery exists (its count, its row, its token, its hook): a deferred
+	// recovery is held by a quota wait with what failed and why, the step stays
+	// failed as it was, and the workflow goes `quota_wait` instead of
+	// `recovering`. Synchronous when no reading is needed.
+	if (!options.quotaCleared) {
+		const pending = gateLaunch(hookRuntime(workflow.hookUrl).harness, workflow.recoveryModel);
+		const check = isPendingGate(pending) ? await pending : pending;
+		if (isPendingGate(pending)) {
+			// The reading took a while: only a recovery still wanted starts.
+			step = getStep(stepId);
+			workflow = step ? getWorkflow(step.workflowId) : null;
+			if (!step || !workflow || workflow.status !== "recovering") {
+				log(`step ${stepId} recovery not started: the workflow changed while its quota was read`, "warning");
+				return;
+			}
+		}
+		const where = `recovery of step ${stepId}, workflow ${workflow.id}`;
+		if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where), "warning");
+		if (check.gate.decision === "wait") {
+			const held = enterQuotaWait({
+				step,
+				workflow,
+				check,
+				operation: { kind: "recovery", phase: step.phase, manual: step.manualRun === true, branch: null },
+				replay: {
+					mode: "exec",
+					resumeSession: null,
+					retryReason: null,
+					timedOut: false,
+					manual: step.manualRun === true,
+					branchTask: null,
+					recovery: { failureKind: kind, reason },
+					recoveryId: null,
+					stepStatus: step.status,
+					workflowStatus: workflow.status,
+				},
+				where,
+				log,
+			});
+			if (!held) log(`${where} is over its quota (${check.gate.reason}) and no quota wait could hold it; not launching`, "error");
+			return;
+		}
+	}
 	incrementRecoveryCount(stepId);
 	const token = crypto.randomBytes(32).toString("hex");
 	registerSecret(token);
 	const recovery = insertRecovery({ workflowId: workflow.id, stepId, failureKind: kind, reason, tokenHash: hashRecoveryToken(token) });
+	options.onCreated?.(recovery.id);
 	if (getWorkflow(workflow.id)?.status !== "recovering") setWorkflowStatus(workflow.id, "recovering");
 	const started = getStep(stepId) ?? step;
 	reportStepEvent(started, "step.recovery", {

@@ -73,6 +73,14 @@ These never trigger it — they are not problems with the plan:
 Once `recoveryCount` has reached `maxRecoveries`, the step fails exactly as it
 would without the toggle. With the toggle off, nothing changes.
 
+The recovery agent is an agent launch, so usage protection checks it first: on
+the workflow's runner with its **recovery model**. Above the quota threshold
+the recovery is deferred before anything of it exists (no `recoveryCount`
+increment, no recovery row, no token, no hook call): the workflow shows
+`quota_wait` instead of `recovering`, the step stays `failed`, and the recovery
+starts by itself, once, when the quota allows it. See [Dispatch gate and
+quota_wait](quota.md#dispatch-gate-and-quota_wait).
+
 ## What happens during a recovery
 
 1. The workflow's status becomes **`recovering`** (not `failed`), the step's

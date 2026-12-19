@@ -12,7 +12,14 @@
  * not terminal and not an error — only the step's Continue button moves it on,
  * which is why it's rendered in the same warning orange as `paused`.
  */
-export type WorkflowStatus = "draft" | "running" | "paused" | "waiting" | "recovering" | "completed" | "failed";
+/**
+ * `quota_wait` (usage protection): an agent launch was deferred because the
+ * selected Claude/Codex account is over its quota threshold; the hub resumes it
+ * by itself once the quota allows it. Active, never finished or failed. The UI
+ * only shows it as a neutral "Quota wait" badge (the wait panel and its
+ * controls are a later milestone).
+ */
+export type WorkflowStatus = "draft" | "running" | "paused" | "waiting" | "recovering" | "quota_wait" | "completed" | "failed";
 
 /**
  * Failure recovery. `recovering` (above) is the workflow status while a recovery
@@ -1555,7 +1562,8 @@ export function startActionFor(status: WorkflowStatus): StartAction | null {
 	if (status === "completed" || status === "failed") return "restart";
 	// `running` and `waiting` have no Start: the engine owns the first, and the
 	// second is released by the held step's own Continue button (the server
-	// refuses a Start on a workflow waiting for a manual review).
+	// refuses a Start on a workflow waiting for a manual review). Nor does
+	// `quota_wait`: its deferred launch resumes by itself (the server answers 409).
 	return null;
 }
 
