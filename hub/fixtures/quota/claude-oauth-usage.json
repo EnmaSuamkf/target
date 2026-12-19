@@ -1,0 +1,148 @@
+{
+	"five_hour": {
+		"utilization": 53,
+		"utilization_precise": 52.9,
+		"resets_at": "2026-12-19T17:40:00+00:00",
+		"limit_dollars": null,
+		"used_dollars": null,
+		"remaining_dollars": null,
+		"locked_reason": null
+	},
+	"seven_day": {
+		"utilization": 82,
+		"utilization_precise": 81.3,
+		"resets_at": "2026-12-22T14:00:00+00:00",
+		"limit_dollars": null,
+		"used_dollars": null,
+		"remaining_dollars": null,
+		"locked_reason": null
+	},
+	"seven_day_oauth_apps": null,
+	"seven_day_opus": null,
+	"seven_day_sonnet": null,
+	"seven_day_cowork": null,
+	"seven_day_omelette": null,
+	"tangelo": null,
+	"iguana_necktie": null,
+	"omelette_promotional": null,
+	"nimbus_quill": null,
+	"cinder_cove": null,
+	"copper_kite": null,
+	"brass_thimble": null,
+	"harbor_lantern": null,
+	"maple_sundial": null,
+	"wattle_ember": null,
+	"promo_credits": null,
+	"amber_ladder": null,
+	"granite_teacup": null,
+	"amber_cistern": null,
+	"amber_cistern_offer": null,
+	"juniper_tide": null,
+	"cedar_ember": null,
+	"starry_waterfall": null,
+	"amber_gauge": null,
+	"pace": null,
+	"indicator": null,
+	"message_limit": null,
+	"usage_scopes": null,
+	"extra_usage": {
+		"is_enabled": false,
+		"monthly_limit": 17000,
+		"used_credits": 0,
+		"utilization": 0,
+		"currency": "XXX",
+		"decimal_places": 2,
+		"disabled_reason": "sanitized_text",
+		"user_disabled": false,
+		"spend_limit_reached": false,
+		"credits_can_pay": "xx",
+		"credits_ever_enabled": true,
+		"daily": null,
+		"weekly": null
+	},
+	"limits": [
+		{
+			"kind": "session",
+			"group": "session",
+			"percent": 53,
+			"severity": "normal",
+			"resets_at": "2026-12-19T17:40:00+00:00",
+			"scope": null,
+			"is_active": false,
+			"percent_precise": 52.9
+		},
+		{
+			"kind": "weekly_all",
+			"group": "weekly",
+			"percent": 82,
+			"severity": "warning",
+			"resets_at": "2026-12-22T14:00:00+00:00",
+			"scope": null,
+			"is_active": true,
+			"percent_precise": 81.3
+		},
+		{
+			"kind": "weekly_scoped",
+			"group": "weekly",
+			"percent": 1,
+			"severity": "normal",
+			"resets_at": "2026-12-22T14:00:00+00:00",
+			"scope": {
+				"model": {
+					"id": null,
+					"display_name": "Opus"
+				},
+				"surface": null
+			},
+			"is_active": false,
+			"percent_precise": 0.2,
+			"scope_key": "opus"
+		}
+	],
+	"meter": {
+		"show_from": 70,
+		"warning": 75,
+		"critical": 90
+	},
+	"spend": {
+		"used": { "amount_minor": 0, "currency": "XXX", "exponent": 2 },
+		"limit": { "amount_minor": 17000, "currency": "XXX", "exponent": 2 },
+		"percent": 0,
+		"severity": "normal",
+		"enabled": false,
+		"disabled_reason": "sanitized_text",
+		"cap": {
+			"money": { "amount_minor": 17000, "currency": "XXX", "exponent": 2 },
+			"credits": null
+		},
+		"balance": null,
+		"auto_reload": null,
+		"disclaimer": "sanitized",
+		"can_purchase_credits": false,
+		"can_toggle": false,
+		"spent": {
+			"money": { "amount_minor": 0, "currency": "XXX", "exponent": 2 },
+			"credits": null
+		},
+		"newest_in_app_pack": null
+	},
+	"member_dashboard_available": false,
+	"usage_credits_settings_path": null,
+	"seven_day_breakdown": {
+		"as_of": "2026-12-19T15:50:00.000000+00:00",
+		"window_started_at": "2026-12-15T14:00:00+00:00",
+		"rows": [
+			{ "key": "sanitized_a", "display_name": "sanitized_a", "percent": 100, "percent_of_limit": 82 },
+			{ "key": "san1", "display_name": "san_1", "percent": 0, "percent_of_limit": 0 },
+			{ "key": "sanit2", "display_name": "sanit2", "percent": 0, "percent_of_limit": 0 },
+			{ "key": "sani3", "display_name": "sani3", "percent": 0, "percent_of_limit": 0 }
+		]
+	},
+	"weekly_scoped_shares": [
+		{
+			"limit_index": 2,
+			"used_percent_of_weekly": 0,
+			"allowance_percent_of_weekly": 50
+		}
+	]
+}

@@ -115,6 +115,8 @@
  *   PUT    /api/settings/ui                               → replace UI catalog visibility (admin token)
  *   GET    /api/settings/archive                          → auto-archive preference ({archive_after_days}; default 30, 0 = off)
  *   PUT    /api/settings/archive                          → replace auto-archive preference (admin token; 400 unless a non-negative integer)
+ *   GET    /api/quota                                     → subscription quota readings {readings:[claude, codex]} (docs/quota.md); ?refresh=1 bypasses the 60 s cache (one shared provider call per account); provider problems are readings with status "unavailable"/"stale", never 5xx
+ *   GET    /api/quota/:runner                             → one QuotaReading for claude or codex; 404 {error:"quota_unsupported_runner"} for any other runner; ?refresh=1 as above
  *   GET    /                                           → ui/index.html
  *
  * Every route except /health, the /api/auth stack and the awb per-step-token
@@ -323,6 +325,7 @@ import { deliverPendingWakes, queueOperatorNoteWake } from "./target-wake.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
+import { QUOTA_RUNNERS, isQuotaRunner, readQuota } from "./quota.ts";
 import {
 	applyTemplateResourcesToWorkflow,
 	deleteResourceSet,
@@ -2562,6 +2565,36 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 	// its read-only memory route — all of which authenticate on their own.
 	if (!isAdmin(cfg, req.headers)) {
 		sendJson(res, 401, { error: "login_required" });
+		return;
+	}
+
+	// --- /api/quota, /api/quota/:runner (subscription quota readings) ---
+	//
+	// Behind the access gate above, like every operator route. A reading is
+	// built from the account each runner uses on this machine (quota.ts and its
+	// providers); readQuota never throws for provider problems, so a failed,
+	// expired or timed-out read is a 200 with status "unavailable" or "stale".
+	// The readings carry no token, email, account id, path or raw provider
+	// output, and nothing here is logged. ?refresh=1 bypasses the TTL; the core
+	// still shares one provider call per account. See docs/quota.md.
+	if (parts[1] === "quota" && !parts[3] && req.method === "GET") {
+		const refresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
+		const runner = parts[2];
+		if (runner !== undefined && !isQuotaRunner(runner)) {
+			sendJson(res, 404, { error: "quota_unsupported_runner" });
+			return;
+		}
+		(async () => {
+			if (runner !== undefined && isQuotaRunner(runner)) {
+				sendJson(res, 200, await readQuota(runner, { refresh }));
+				return;
+			}
+			const readings = await Promise.all(QUOTA_RUNNERS.map((each) => readQuota(each, { refresh })));
+			sendJson(res, 200, { readings });
+		})().catch(() => {
+			// Only a hub bug lands here (providers never throw through readQuota).
+			if (!res.headersSent) sendJson(res, 500, { error: "internal" });
+		});
 		return;
 	}
 

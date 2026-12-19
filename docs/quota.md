@@ -1,0 +1,605 @@
+# Subscription quota readings
+
+Before a launch, the hub needs to know how much of the **subscription** of the
+Claude or Codex account a runner uses is already spent. This milestone (M1 of
+"Target · Usage protection") reads that and serves it over the hub API. It does
+not block or defer anything yet: the 90 % threshold, deferral and automatic
+resume (M2) and the UI / target-server display (M3) build on what is described
+here.
+
+What a reading is, and what it is not:
+
+- **Subscription usage**: the plan's five-hour window, weekly window and any
+  model-scoped weekly window, each with the percentage used and when it resets.
+- **Not context tokens**: the context meter of a session (`transcript.ts`,
+  `usage.snapshot`) is a different thing and stays as it is.
+- **Local and read-only**: the hub reads the login Claude Code / Codex already
+  keep on this machine and uses it only to ask the provider itself. It never
+  sends credentials anywhere else, never logs or returns them, and never
+  writes, refreshes or rotates a credential file.
+- **Unknown is not limited**: a reading that could not be made says so with a
+  reason code. Only a window's `usedPercent` in an `ok` or `stale` reading is a
+  confirmed usage.
+
+Code: `hub/quota.ts` (types, core, simulation; the public entry),
+`hub/quota-shared.ts` (reason codes and helpers shared with the providers),
+`hub/quota-codex.ts` (the Codex provider), `hub/quota-claude.ts` (the Claude
+provider), the routes in `hub/server.ts`. Tests: `hub/quota.test.ts`,
+`hub/quota-codex.test.ts`, `hub/quota-claude.test.ts`,
+`hub/quota-routes.test.ts`; fixtures in `hub/fixtures/quota/`.
+
+## Sources and what was verified
+
+| Runner | Source id | Where the numbers come from | Account |
+| --- | --- | --- | --- |
+| `codex` | `codex-app-server` | JSON-RPC `account/rateLimits/read` of a short-lived `codex app-server` child (stdio), started with the runs' `CODEX_HOME` | `$CODEX_HOME/auth.json` (default `~/.codex`) |
+| `claude` | `claude-oauth-usage` | `GET https://api.anthropic.com/api/oauth/usage` with Claude Code's local OAuth access token: the endpoint Claude Code's own usage screen reads | `$CLAUDE_CONFIG_DIR/.credentials.json` (default `~/.claude`) and `~/.claude.json` |
+| either | `simulated` | `quota-simulation.json` (QA only, see below) | the simulated account id |
+
+Both were confirmed once, read-only, against the real local accounts on
+2026-12-19; only shapes, percentages, window lengths and reset times were
+recorded (sanitized fixtures in `hub/fixtures/quota/`):
+
+- **Codex** (codex-cli 0.179.0, Plus): the method and handshake are as
+  expected (`initialize` → `initialized` → `account/rateLimits/read`, JSON
+  lines without a `jsonrpc` member). `rateLimits.primary` is the 300-minute
+  window, `secondary` the 10080-minute one, `usedPercent` a number, `resetsAt`
+  epoch seconds, `planType` present. The answer also carries an `accountId`
+  (never read) and a multi-bucket `rateLimitsByLimitId`.
+- **Claude** (Claude Code 2.1.353, Max): `five_hour` and `seven_day` carry
+  `utilization` (0–100, **rounded** by the provider: 53 for 52.9) and
+  `utilization_precise` (the unrounded value); `resets_at` is ISO 8601 with
+  `+00:00`. The model-scoped weekly window is **not** in
+  `seven_day_opus` / `seven_day_sonnet` (both `null`) but a row of a newer
+  `limits[]` array with `kind: "weekly_scoped"` and the model in `scope_key`.
+  Claude Code's own code classifies these rows on `kind` (`session`,
+  `weekly_all`, `weekly_scoped`), and so does the hub.
+
+## The reading (QuotaReading)
+
+`readQuota(runner, { refresh? })` and the HTTP API return a `QuotaReading`
+(the TypeScript type is exported from `hub/quota.ts`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `runner` | `"claude" \| "codex"` | The runner (`QUOTA_RUNNERS`; `isQuotaRunner()` tells whether a runner has quota readings). |
+| `accountKey` | `string \| null` | Opaque, stable per account: 32 hex chars of SHA-256 over the runner and the account id. `null` when nobody is logged in. Never an email, id, token or path. |
+| `plan` | `string \| null` | Non-secret plan name (`max`, `pro`, `plus`, …) from the provider's answer or the local login, else `null`. |
+| `status` | `"ok" \| "stale" \| "unavailable"` | See below. |
+| `reason` | reason code or `null` | `null` when `ok`; otherwise one of the reason codes. |
+| `source` | `"codex-app-server" \| "claude-oauth-usage" \| "simulated"` | Where the windows come from. |
+| `fetchedAt` | ISO 8601 UTC or `null` | When the provider answered for the windows shown. `null` when no windows are shown. |
+| `ageSeconds` | number or `null` | Whole seconds since `fetchedAt` when the reading is returned. |
+| `windows` | array | The windows the provider reported. |
+
+Each window:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kind` | `"five_hour" \| "weekly"` | The window. |
+| `scope` | `string \| null` | `null` for the account-wide window; a model family (e.g. `"opus"`) for a model-scoped one. |
+| `usedPercent` | number | Exactly as the provider reports it: no rounding, no clamping (90 stays 90, 90.4 stays 90.4, above 100 is kept). |
+| `resetsAt` | ISO 8601 UTC or `null` | When the window resets; `null` only when the provider gives none. |
+| `windowMinutes` | number or `null` | 300 for five hours, 10080 for a week, when known. |
+
+Statuses:
+
+- `ok`: the provider answered (now, or within the cache TTL). `reason` is `null`.
+- `stale`: the last refresh failed; the windows are the last good ones of the
+  **same** account, shown until they are 10 minutes old. `reason` says why the
+  refresh failed.
+- `unavailable`: no usable reading. `windows` is `[]`, `fetchedAt` and
+  `ageSeconds` are `null`, `reason` says why.
+
+Rules:
+
+- A window the provider does not report is left out, never invented and never
+  shown as 0 %. Only window lengths of exactly 300 minutes (five hours) and
+  10080 minutes (a week) map to a kind (`windowKindForMinutes`); any other
+  length is left out.
+- Windows are sorted: five-hour first, then weekly; account-wide before
+  model-scoped, model-scoped by name.
+
+**A confirmed limit is only a window's `usedPercent` in an `ok` or `stale`
+reading.** Every reason code means "unknown", never "limited".
+
+## Reason codes
+
+A reason code means **unknown, never limited**: it says why there is no
+(fresh) reading, not that the account is out of quota.
+
+| Code | Meaning |
+| --- | --- |
+| `not_logged_in` | No account is logged in for the runner on this machine (`accountKey` is `null`). |
+| `token_expired` | The login exists but its token is expired (checked locally for Claude) or was rejected (HTTP 401/403, or an auth error from codex). |
+| `unsupported_auth` | A login without plan windows (API key, non-subscription login). |
+| `cli_missing` | The runner's CLI is not installed or cannot be started. |
+| `timeout` | The provider did not answer within the timeout. |
+| `malformed` | The provider answered something that does not validate. |
+| `http_error` | The provider answered an HTTP error other than 401, 403 and 429 (also a redirect). |
+| `rate_limited` | The provider's usage endpoint answered HTTP 429, or said it is rate limited. |
+| `provider_error` | Anything else: a network failure, an unexpected provider error, or an invalid simulation file. |
+
+## Cache, deduplication, timeout and stale readings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| TTL | 60 s | A reading is served from the cache of its account for this long. `refresh: true` (`?refresh=1`) bypasses it. |
+| Stale limit | 10 min | After a failed refresh, the last good reading of the same account is `stale` until its `fetchedAt` is this old; then `unavailable`. |
+| Timeout | 10 s | Each provider call is aborted after this long (`timeout`); its child process or request is cleaned up. |
+
+- Concurrent reads of one account while a provider call is in flight share
+  that one call, also with `refresh: true`. A plain read whose cache is still
+  fresh is answered at once, even while a refresh is in flight.
+- Failures are cached for the TTL too (no hammering of a failing provider).
+  Whether a cached failure shows as `stale` or `unavailable` is decided when
+  the reading is returned.
+- A login the provider cannot be asked for (nobody logged in, unsupported
+  auth, a token known to be expired locally) gives an answer without a
+  provider call and is not cached.
+- `readQuota` never throws for provider problems.
+- Only the simulation file can shorten these values (for QA).
+
+## Account identity and isolation
+
+- The effective account is the one the runner's runs use on this machine:
+  Claude from the hub process's `CLAUDE_CONFIG_DIR` (default `~/.claude`, plus
+  `~/.claude.json`), Codex from `CODEX_HOME` (default `~/.codex`). Docker runs
+  mount the same directories, so host and docker runs of a runner share one
+  account and one reading.
+- The account id is read from those local files on **every** read, before
+  the cache lookup (cheap, never the network). A change of logged-in account
+  therefore never serves the previous account's reading, stale or not.
+- `accountKey` = the first 32 hex chars of SHA-256 over
+  `"target-quota\0" + runner + "\0" + accountId`. It is stable per account,
+  differs between Claude and Codex even for the same id, and cannot be turned
+  back into the id. The id itself is never returned or logged.
+- The cache is keyed by runner, source and `accountKey`. Claude and Codex,
+  different accounts, and simulated vs real readings never share a cache entry,
+  an in-flight call or an error.
+
+## HTTP API
+
+Both routes use the same authentication as every other operator route: the
+admin bearer token (`Authorization: Bearer <adminToken>` from the hub's
+`config.json`) or a login session cookie. Without one: `401
+{"error":"login_required"}`, before any provider is asked.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/quota` | `200 {"readings": [<claude reading>, <codex reading>]}`, always both, in that order |
+| `GET /api/quota/:runner` | `200 <reading>` for `claude` or `codex`; `404 {"error":"quota_unsupported_runner"}` for any other runner (`cursor`, `copilot`, `free-code`, unknown names) |
+
+- `?refresh=1` (or `?refresh=true`) bypasses the 60 s cache. Concurrent
+  refreshes of one account still share one provider call.
+- A provider problem is never a 5xx: it is a `200` reading with status
+  `unavailable` (or `stale`) and a reason code.
+- No body contains a token, API key, email, account id, credential file path
+  or raw provider output, and the routes log nothing; the only log line is
+  the core's one line per provider call (below).
+- Both routes are listed in the route comment at the top of `hub/server.ts`.
+
+Example: both readings, Claude fresh and Codex not logged in.
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8893/api/quota?refresh=1"
+```
+
+```json
+{
+  "readings": [
+    {
+      "runner": "claude",
+      "accountKey": "5c1e0f6a9b2d4c7e8f0a1b2c3d4e5f60",
+      "plan": "max",
+      "status": "ok",
+      "reason": null,
+      "source": "claude-oauth-usage",
+      "fetchedAt": "2026-12-19T15:40:02.311Z",
+      "ageSeconds": 0,
+      "windows": [
+        { "kind": "five_hour", "scope": null, "usedPercent": 52.9, "resetsAt": "2026-12-19T17:40:00.000Z", "windowMinutes": 300 },
+        { "kind": "weekly", "scope": null, "usedPercent": 81.3, "resetsAt": "2026-12-22T14:00:00.000Z", "windowMinutes": 10080 },
+        { "kind": "weekly", "scope": "opus", "usedPercent": 0.2, "resetsAt": "2026-12-22T14:00:00.000Z", "windowMinutes": 10080 }
+      ]
+    },
+    {
+      "runner": "codex",
+      "accountKey": null,
+      "plan": null,
+      "status": "unavailable",
+      "reason": "not_logged_in",
+      "source": "codex-app-server",
+      "fetchedAt": null,
+      "ageSeconds": null,
+      "windows": []
+    }
+  ]
+}
+```
+
+Example: one runner, a failed refresh after a good reading (stale).
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8893/api/quota/codex?refresh=1"
+```
+
+```json
+{
+  "runner": "codex",
+  "accountKey": "9a7b3c1d2e4f5a6b7c8d9e0f1a2b3c4d",
+  "plan": "plus",
+  "status": "stale",
+  "reason": "timeout",
+  "source": "codex-app-server",
+  "fetchedAt": "2026-12-19T15:31:10.004Z",
+  "ageSeconds": 412,
+  "windows": [
+    { "kind": "five_hour", "scope": null, "usedPercent": 29, "resetsAt": "2026-12-19T19:19:19.000Z", "windowMinutes": 300 },
+    { "kind": "weekly", "scope": null, "usedPercent": 9, "resetsAt": "2026-12-22T22:22:41.000Z", "windowMinutes": 10080 }
+  ]
+}
+```
+
+Example: errors.
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8893/api/quota/cursor   # 404 {"error":"quota_unsupported_runner"}
+curl -s http://127.0.0.1:8893/api/quota                                            # 401 {"error":"login_required"}
+```
+
+## Providers
+
+Each runner has one provider (`QuotaProvider` in `hub/quota.ts`):
+
+- `identify()`: who is logged in, from local files only (cheap, never the
+  network). Returns the account id (hashed into `accountKey`), a plan when
+  known, a reason when the provider cannot be asked, and a provider-private
+  `credential` the core never reads, logs or returns.
+- `fetchRaw(identity, signal)`: asks the provider and returns its
+  provider-shaped answer, or fails with `QuotaFailure(reason)`. The signal is
+  aborted on timeout and once the core is done with the call: the provider
+  releases its child process or request on it.
+- `parse(raw)`: turns the provider-shaped answer into windows (and a plan).
+  The core then validates every window (kind, scope, finite `usedPercent` ≥ 0,
+  valid `resetsAt`, `windowMinutes` matching the kind) and copies only the
+  contract fields. Anything that does not validate is `malformed`.
+- `httpStatusReason(status)` (optional): reason for an HTTP error. The default
+  maps 401 → `token_expired`, 429 → `rate_limited`, anything else →
+  `http_error`.
+
+The shared values (reason codes, `QuotaFailure`, `httpStatusReason`,
+`windowKindForMinutes`, `isoFromProviderTime`, `isQuotaScope`) live in the leaf
+module `hub/quota-shared.ts`, so providers can use them without an import
+cycle; `hub/quota.ts` re-exports them.
+
+### Codex (`hub/quota-codex.ts`, source `codex-app-server`)
+
+**Call.** The hub starts a short-lived `codex app-server` child over stdio
+(newline-delimited JSON-RPC without a `jsonrpc` member) with the runs'
+`CODEX_HOME`, and sends:
+
+1. `initialize` with `{ clientInfo: { name: "target_hub", … }, capabilities: { experimentalApi: false, requestAttestation: false } }`,
+2. the `initialized` notification,
+3. `account/rateLimits/read` with `{ excludeResetCreditDetails: true }`.
+
+The child is closed in every case (answer, error, timeout): stdin is ended
+and its process group gets SIGTERM, then SIGKILL if it is still running two
+seconds later. It runs in its own process group so nothing it starts is left
+behind. Its environment holds only system basics, proxy/CA settings and the
+`CODEX_*` / `OPENAI_*` variables codex itself reads, with `CODEX_HOME` set;
+no credential is ever on its command line, and hub secrets are not passed.
+stderr is discarded unread; stdout lines that are not protocol messages are
+ignored. The binary is `codex` on `PATH`, else next to the node binary (an nvm
+global install).
+
+**Answer** (codex-cli 0.179.0, confirmed read-only; sanitized fixture in
+`hub/fixtures/quota/codex-rate-limits-read.json`):
+
+```
+{
+  ordinaryUsageAllowed: boolean | null,
+  rateLimits: {                       // the account-wide bucket (limitId "codex")
+    limitId, limitName, normalModelSlug,
+    primary:   { usedPercent, windowDurationMins, resetsAt } | null,
+    secondary: { usedPercent, windowDurationMins, resetsAt } | null,
+    credits, individualLimit, spendControlReached,
+    planType,                         // "plus", "pro", … or "unknown"
+    rateLimitReachedType
+  },
+  rateLimitsByLimitId: { [limitId]: <same snapshot shape> } | null,
+  rateLimitResetCredits: { … } | null,
+  accountId: string | null,           // an identifier: never read
+  rateLimitUpsell: … | null
+}
+```
+
+`resetsAt` is epoch seconds; on a Plus account `primary` is the 300-minute
+window and `secondary` the 10080-minute one.
+
+**Mapping.**
+
+- `rateLimits.primary` / `secondary` are the account-wide windows (scope
+  `null`). At least one must be reported, else `malformed`.
+- Windows map by `windowDurationMins`, never by position: 300 → `five_hour`,
+  10080 → `weekly`. Any other length, or `null`, is left out.
+- Every other bucket of `rateLimitsByLimitId` is model-scoped: its windows get
+  the bucket's `normalModelSlug` (else `limitName`, else the limit id) as
+  `scope`. A bucket whose name is not a safe scope (`isQuotaScope`) is left
+  out; the `codex` bucket that mirrors `rateLimits` is not repeated.
+- `usedPercent` is kept exactly; `resetsAt` becomes ISO UTC (epoch seconds,
+  epoch milliseconds or an ISO string are accepted).
+- `plan` is `rateLimits.planType` (not `"unknown"`), else the local plan.
+- A non-numeric `usedPercent`, a non-numeric duration, an unparsable or
+  missing `resetsAt`, a window that is not an object, or no `rateLimits` →
+  `malformed`.
+- Not part of the reading: `ordinaryUsageAllowed`, `rateLimitReachedType`,
+  `spendControlReached` and the credits. (A later milestone may want
+  `ordinaryUsageAllowed`: Codex says not to infer recovery from percentages
+  alone.)
+
+**Identity** (`$CODEX_HOME/auth.json`, read only, never written):
+
+| auth.json | Result |
+| --- | --- |
+| missing | `not_logged_in`, `accountKey` null, codex is not started |
+| `auth_mode` `"apikey"`, or only `OPENAI_API_KEY`, or another non-ChatGPT mode | `unsupported_auth`, `accountKey` null, codex is not started |
+| ChatGPT login (`auth_mode` `"chatgpt"` / `"chatgptAuthTokens"` / absent, with `tokens`) | account id = `tokens.account_id`, else the id_token's `chatgpt_account_id` claim; plan = the id_token's `chatgpt_plan_type` claim |
+| unparsable, or a ChatGPT login without an account id | `malformed` |
+
+A login kept in the OS keyring instead of `auth.json` reads as
+`not_logged_in`. Codex itself may refresh its own login while answering, as it
+does during a run; the hub never touches the file.
+
+**Failures.**
+
+| What happened | Reason |
+| --- | --- |
+| no executable `codex` found, or spawn `ENOENT`/`EACCES` | `cli_missing` |
+| no answer within the timeout | `timeout` (child killed) |
+| JSON-RPC error saying 429, "too many requests", "rate limited", "rate limit exceeded/reached" | `rate_limited` |
+| JSON-RPC error about auth (401, unauthorized, expired/refresh token, sign in again, authentication required, …) | `token_expired` |
+| any other JSON-RPC error (also on `initialize`), or the child ending without an answer | `provider_error` |
+| an answer without `result`, more than 1 MiB of output, or a result that does not map | `malformed` |
+
+The error text is only matched, never kept: the failure's message is the
+reason code itself.
+
+### Claude (`hub/quota-claude.ts`, source `claude-oauth-usage`)
+
+**Call.** One `GET https://api.anthropic.com/api/oauth/usage` with
+`Authorization: Bearer <local OAuth access token>` and
+`anthropic-beta: oauth-2025-04-20`: the endpoint Claude Code's own usage
+screen reads (its binary calls `/api/oauth/usage` with that beta header).
+Read-only. The URL is fixed in the code: `ANTHROPIC_BASE_URL` or any other
+setting can never send the token elsewhere, and redirects are not followed
+(`redirect: "manual"`; a 3xx is an `http_error`). The body is read only to
+parse it and is never logged or kept.
+
+**Account and token** (read only, never written, refreshed or rotated):
+
+| File | What is read |
+| --- | --- |
+| `$CLAUDE_CONFIG_DIR/.credentials.json` (default `~/.claude/.credentials.json`) | `claudeAiOauth.accessToken`, `expiresAt` (epoch ms; seconds understood), `subscriptionType` (the plan), `accountUuid` |
+| `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is set, else `~/.claude.json` | `oauthAccount.accountUuid` (fallback for the account id), `primaryApiKey` (presence only) |
+
+- The account id is `claudeAiOauth.accountUuid`, which sits next to the
+  token and so is always the token's account; else `oauthAccount.accountUuid`.
+  It is hashed into `accountKey`.
+- An access token whose `expiresAt` has passed → `token_expired` without any
+  request. The hub never refreshes it; Claude Code does on its next run.
+- No OAuth login: `unsupported_auth` when the config holds an API key
+  (`primaryApiKey`), else `not_logged_in` (`accountKey` null, no request).
+- Unparsable credentials, or a login without an account id → `malformed`.
+- A macOS keychain login (no `.credentials.json`) reads as `not_logged_in`.
+
+**Answer** (confirmed read-only on 2026-12-19 with Claude Code 2.1.353, Max
+plan; sanitized fixture in `hub/fixtures/quota/claude-oauth-usage.json`). The
+windows come twice:
+
+- `limits[]`, one row per meter: `{ kind, group, percent, percent_precise,
+  resets_at, scope, scope_key, severity, is_active }`. `kind` is `session`,
+  `weekly_all` or `weekly_scoped` (Claude Code's own code classifies rows on
+  `kind`, never on a label). A model-scoped weekly window appears **here**
+  (`weekly_scoped`, model in `scope_key` / `scope.model.display_name`); on the
+  checked Max account `seven_day_opus` / `seven_day_sonnet` were `null`.
+- The older fields `five_hour`, `seven_day`, `seven_day_<family>`:
+  `{ utilization, utilization_precise, resets_at, … }` or `null`.
+
+Percentages are already 0–100, not fractions. `utilization` / `percent` are
+the provider's rounded values (53 for 52.9; 1 for 0.2); `utilization_precise` /
+`percent_precise` carry the unrounded value. `resets_at` is ISO 8601 with
+`+00:00`.
+
+**Mapping.**
+
+| Answer | Window |
+| --- | --- |
+| `limits` row `kind: "session"`, else `five_hour` | `five_hour`, scope `null`, 300 |
+| `limits` row `kind: "weekly_all"`, else `seven_day` | `weekly`, scope `null`, 10080 |
+| `limits` row `kind: "weekly_scoped"`, else `seven_day_opus` / `_sonnet` / `_haiku` | `weekly`, scope = model family (`scope_key`, else the model's display name, lower-cased), 10080 |
+
+- `limits` rows come first; an older field fills in only a window (kind and
+  scope) the rows do not give, so nothing is counted twice.
+- `usedPercent` is `percent_precise` / `utilization_precise` when it is a
+  number, else `percent` / `utilization`. It is never rounded or clamped
+  here. The precise value is used so a window at 89.6% is not read as the
+  rounded 90%.
+- Left out: windows that are absent or `null` (never shown as 0%), other
+  meter kinds, `seven_day_oauth_apps`, `seven_day_cowork`,
+  `seven_day_omelette`, `extra_usage`, `spend`, `meter`,
+  `seven_day_breakdown`, and a scoped row without a usable model name.
+- Validation before the data is trusted: the body must be an object with
+  `limits`, `five_hour` or `seven_day`; every reported window needs a finite,
+  non-negative percentage and a `resets_at` that is a valid date (`null` or
+  missing is not accepted). Otherwise the whole answer is `malformed`.
+- `plan` is `subscriptionType` from the local credentials (the answer does not
+  name it).
+
+**Failures.**
+
+| What happened | Reason |
+| --- | --- |
+| token `expiresAt` passed (no request made) | `token_expired` |
+| HTTP 401 or 403 | `token_expired` |
+| HTTP 429 | `rate_limited` |
+| any other non-2xx (also a redirect) | `http_error` |
+| network failure (DNS, refused, TLS, …) | `provider_error` |
+| no answer within the timeout (request aborted) | `timeout` |
+| body not JSON, over 256 KiB, or failing the validation above | `malformed` |
+
+## Credentials and logs
+
+Credentials are read only on this machine and used only to ask the provider
+itself (the Codex child reads its own `CODEX_HOME`; the Claude token goes only
+into the Authorization header of the fixed usage URL). The hub never writes,
+refreshes or rotates a credential file. No reading, response body or log line
+contains a token, API key, email, account id, credential file path or raw
+provider output: providers fail with reason codes only, and the core copies
+only the contract fields of a window.
+
+The hub logs one line per provider call (never per cache hit), with at most
+runner, accountKey, status, reason and duration, through the same redaction as
+the hub's other log lines:
+
+```
+[info] quota runner=codex accountKey=9a7b3c1d2e4f5a6b7c8d9e0f1a2b3c4d status=ok reason=- durationMs=412
+[warn] quota runner=claude accountKey=5c1e0f6a9b2d4c7e8f0a1b2c3d4e5f60 status=stale reason=rate_limited durationMs=233
+```
+
+## Simulation file (`quota-simulation.json`, QA only)
+
+Automated tests inject fake providers and never touch real accounts, the
+network or the real CLIs. For a throwaway QA hub, a file
+`quota-simulation.json` in the hub's `TARGET_HOME` replaces the real provider
+of each runner it names with a simulated one. The simulated answer goes
+through the **same** parse, validation, identity, cache and timeout code as a
+real answer, and the reading says `source: "simulated"`.
+
+- **Where**: `<TARGET_HOME>/quota-simulation.json`. For the QA stack:
+  `/tmp/target-qa-8993/target/quota-simulation.json`. The live hub's
+  `~/.target` must have none.
+- **Who creates it**: only the QA script, by hand. The hub never creates or
+  writes it, and no HTTP route can set it; only `TARGET_HOME` is read, never a
+  path from a request. QA deletes it at the end.
+- **When it applies**: it is read on every `readQuota` call, so edits apply at
+  the next refresh (use `?refresh=1` after a change). Without the file nothing
+  changes, and its timing overrides apply only while it exists.
+- **Invalid file**: a file that cannot be read or does not validate makes
+  **both** runners answer `unavailable` / `provider_error` (source
+  `simulated`): it never falls back to the real accounts. One warning is
+  logged per file version, without its content. An invalid runner entry only
+  affects that runner.
+
+Fields (every field optional):
+
+| Field | Meaning |
+| --- | --- |
+| `ttlSeconds` | Shortens the 60 s TTL (≥ 0; a larger value keeps 60). |
+| `staleLimitSeconds` | Shortens the 10 min stale limit (≥ 0; a larger value keeps 600). |
+| `timeoutMs` | Shortens the 10 s timeout (≥ 1; a larger value keeps 10000). |
+| `claude`, `codex` | One entry per runner to simulate. A runner not named keeps its real provider. |
+| `<runner>.accountId` | The simulated account id (string, 1–200 chars), hashed into `accountKey`. Two values simulate two accounts. Absent: nobody logged in (`not_logged_in`). |
+| `<runner>.plan` | The plan the local login reports (the answer's plan wins when it has one). |
+| `<runner>.answer` | The provider-shaped answer, exactly what the real provider's `fetchRaw` returns; it goes through that provider's `parse`. For `codex`: the `result` of `account/rateLimits/read` (`hub/fixtures/quota/codex-rate-limits-read.json` is a valid one). For `claude`: the body of the usage endpoint (`hub/fixtures/quota/claude-oauth-usage.json` is a valid one). |
+| `<runner>.failure` | Answer with a failure instead: `not_logged_in` (at the identity, `accountKey` null), `timeout` (never answers; the core's timeout fires), `malformed` (answers a payload that is not provider-shaped, which still goes through `parse`), or any other reason code (`token_expired`, `unsupported_auth`, `cli_missing`, `http_error`, `rate_limited`, `provider_error`). |
+| `<runner>.httpStatus` | Fail as an HTTP error with this status (400–599), mapped like the real provider maps it: 429 → `rate_limited`, 401 → `token_expired` (and 403 for Claude), anything else → `http_error`. |
+| `<runner>.delayMs` | Wait this long (0–120000 ms) before answering or failing. Longer than the (shortened) timeout → `timeout`. |
+| `<runner>.credentials` | Fake credential strings (token, email, account id) carried as the identity's private credential. They must never appear in a reading, a response body or a log line; the QA checks that. |
+
+Examples (each is a whole file; use `?refresh=1` after writing it):
+
+A valid Codex answer, shortened timings, a second account and fake secrets:
+
+```json
+{
+  "ttlSeconds": 3,
+  "staleLimitSeconds": 8,
+  "timeoutMs": 1500,
+  "codex": {
+    "accountId": "QA-account-A",
+    "plan": "plus",
+    "credentials": { "accessToken": "QA-SECRET-token-1", "email": "qa-user@example.invalid", "accountId": "QA-ACCOUNT-ID-1" },
+    "answer": {
+      "rateLimits": {
+        "limitId": "codex", "limitName": null, "normalModelSlug": null,
+        "primary":   { "usedPercent": 42, "windowDurationMins": 300,   "resetsAt": 1797714000 },
+        "secondary": { "usedPercent": 91, "windowDurationMins": 10080, "resetsAt": 1797966000 },
+        "credits": null, "individualLimit": null, "spendControlReached": false, "planType": "plus", "rateLimitReachedType": null
+      },
+      "rateLimitsByLimitId": null, "rateLimitResetCredits": null, "accountId": null, "rateLimitUpsell": null, "ordinaryUsageAllowed": true
+    }
+  }
+}
+```
+
+A valid Claude answer with a model-scoped window (older fields; `limits[]` rows work too):
+
+```json
+{
+  "claude": {
+    "accountId": "QA-account-A",
+    "plan": "max",
+    "answer": {
+      "five_hour":      { "utilization": 90,   "resets_at": "2026-12-19T19:00:00+00:00" },
+      "seven_day":      { "utilization": 90.4, "resets_at": "2026-12-22T14:00:00+00:00" },
+      "seven_day_opus": { "utilization": 95,   "resets_at": "2026-12-22T14:00:00+00:00" }
+    }
+  }
+}
+```
+
+One example per failure kind (`<runner>` is `claude` or `codex`):
+
+| Failure | Entry | Reading |
+| --- | --- | --- |
+| not logged in | `{ "codex": { "failure": "not_logged_in" } }` (or no `accountId`) | `unavailable`, `not_logged_in`, `accountKey` null |
+| expired token | `{ "claude": { "accountId": "QA-account-A", "failure": "token_expired" } }` | `unavailable` (or `stale`), `token_expired` |
+| malformed payload | `{ "codex": { "accountId": "QA-account-A", "failure": "malformed" } }`, or an `answer` with a non-numeric `utilization`, a missing `resets_at`, or a Codex `rateLimits` with `primary` and `secondary` both `null` | `unavailable` (or `stale`), `malformed` |
+| HTTP 429 | `{ "claude": { "accountId": "QA-account-A", "httpStatus": 429 } }` | `rate_limited` |
+| HTTP 500 | `{ "codex": { "accountId": "QA-account-A", "httpStatus": 500 } }` | `http_error` |
+| timeout | `{ "timeoutMs": 1500, "codex": { "accountId": "QA-account-A", "failure": "timeout" } }` or `"delayMs": 5000` | `timeout` after about 1.5 s |
+| slow answer | `{ "codex": { "accountId": "QA-account-A", "delayMs": 800, "answer": { … } } }` | `ok` after 0.8 s; concurrent refreshes share it |
+| CLI missing | `{ "codex": { "accountId": "QA-account-A", "failure": "cli_missing" } }` | `cli_missing` |
+| unsupported auth | `{ "claude": { "accountId": "QA-account-A", "failure": "unsupported_auth" } }` | `unsupported_auth` |
+
+A failure for an account that had a good reading less than the stale limit ago
+is `stale` (with that reason and the last good windows); otherwise
+`unavailable`.
+
+## What later milestones can rely on
+
+M2 (blocking above 90 %, `quota_wait`, automatic resume) and M3 (UI, settings,
+target-server) are planned against these, and they are stable: changing any
+of them is a contract change.
+
+- **Q1**: the `QuotaReading` / window shape above, field names and types, in
+  TypeScript (`hub/quota.ts`) and in JSON.
+- **Q2**: `QUOTA_RUNNERS` (`["claude", "codex"]`), `isQuotaRunner(runner)`,
+  `readQuota(runner, { refresh? })`, which never throws for provider problems.
+- **Q3**: per-account cache (60 s TTL), one shared call per account (also with
+  refresh), 10 s timeout, stale for up to 10 minutes after a failed refresh of
+  the **same** account, identity resolved before the cache lookup, runners and
+  accounts isolated.
+- **Q4**: the reason codes above. Every one means "unknown", never "limited".
+- **Q5**: the simulation file format above.
+- **Q6**: the two routes, their auth, `?refresh=1`, the 404 body, and no 5xx
+  for provider problems.
+
+Notes for M2 and M3:
+
+- A confirmed limit is a window's `usedPercent` in an `ok` or `stale`
+  reading. Decide per window, and decide whether a model-scoped window
+  (`scope` set) applies to the step's model.
+- `usedPercent` is the provider's unrounded value (Claude `*_precise`), so a
+  threshold of "above 90 %" compares against 89.6, not a rounded 90.
+- A `stale` reading is the same account's last good one; `ageSeconds` tells
+  how old it is.
+- Not in the reading (yet): Codex's `ordinaryUsageAllowed` (Codex says not to
+  infer recovery from percentages alone) and Claude's `meter` thresholds
+  (`show_from` 70, `warning` 75, `critical` 90 on the checked account).
+- Known limits: a macOS keychain login (Claude) or an OS-keyring login (Codex)
+  reads as `not_logged_in`; a Claude access token that expired since the last
+  Claude run reads as `token_expired` until Claude Code refreshes it on its
+  next run (the hub never refreshes it). Codex itself may refresh its own
+  login while answering, as it does during a run.
