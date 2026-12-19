@@ -1,0 +1,1456 @@
+{
+  "generatedAt": "2026-12-19T16:38:37.998Z",
+  "hub": "http://127.0.0.1:8993",
+  "hubLog": "/tmp/target-serve/8993.log",
+  "qaHome": "/tmp/target-qa-8993",
+  "simulationFile": "/tmp/target-qa-8993/target/quota-simulation.json",
+  "simulationTimings": {
+    "ttlSeconds": 3,
+    "staleLimitSeconds": 6,
+    "timeoutMs": 1500
+  },
+  "targetDir": "/home/lenovo/Documentos/target",
+  "planned": 11,
+  "passed": 11,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Auth and shape",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 14,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota",
+          "auth": "none",
+          "status": 401,
+          "ms": 4,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "none",
+          "status": 401,
+          "ms": 2,
+          "excerpt": "{\"error\":\"login_required\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:22.869Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (840 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"69d7f6c18e14f82fbb4e195a17933117\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:22.870Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ],
+        "readings": [
+          {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+            "plan": "max",
+            "fetchedAt": "2026-12-19T16:38:22.869Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                12,
+                "2026-12-19T19:38:22.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                34,
+                "2026-12-23T16:38:22.000Z",
+                10080
+              ]
+            ]
+          },
+          {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "69d7f6c18e14f82fbb4e195a17933117",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:22.870Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                21,
+                "2026-12-19T18:38:22.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                43,
+                "2026-12-24T16:38:22.000Z",
+                10080
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Codex valid",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 3,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"69d7f6c18e14f82fbb4e195a17933117\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:22.876Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ],
+        "reading": {
+          "status": "ok",
+          "reason": null,
+          "source": "simulated",
+          "accountKey": "69d7f6c18e14f82fbb4e195a17933117",
+          "plan": "plus",
+          "fetchedAt": "2026-12-19T16:38:22.876Z",
+          "windows": [
+            [
+              "five_hour",
+              null,
+              42,
+              "2026-12-19T18:38:22.000Z",
+              300
+            ],
+            [
+              "weekly",
+              null,
+              91,
+              "2026-12-22T16:38:22.000Z",
+              10080
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Claude valid with boundaries",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:22.878Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (524 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ],
+        "reading": {
+          "status": "ok",
+          "reason": null,
+          "source": "simulated",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "plan": "max",
+          "fetchedAt": "2026-12-19T16:38:22.878Z",
+          "windows": [
+            [
+              "five_hour",
+              null,
+              90,
+              "2026-12-19T20:38:22.000Z",
+              300
+            ],
+            [
+              "weekly",
+              null,
+              90.4,
+              "2026-12-25T16:38:22.000Z",
+              10080
+            ],
+            [
+              "weekly",
+              "opus",
+              95,
+              "2026-12-25T16:38:22.000Z",
+              10080
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "C4",
+      "title": "Malformed answers",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 7,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"4bf038ca2debc579da39f1af4894d618\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"malformed\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"1f092b15abf62ed9418a692ba0bc611b\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"malformed\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"8f1093991f75c3f4e980a53b54ff0e76\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"malformed\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "readings": {
+          "claude non-numeric utilization": {
+            "status": "unavailable",
+            "reason": "malformed",
+            "source": "simulated",
+            "accountKey": "4bf038ca2debc579da39f1af4894d618",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          },
+          "claude missing reset": {
+            "status": "unavailable",
+            "reason": "malformed",
+            "source": "simulated",
+            "accountKey": "1f092b15abf62ed9418a692ba0bc611b",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          },
+          "codex missing windows": {
+            "status": "unavailable",
+            "reason": "malformed",
+            "source": "simulated",
+            "accountKey": "8f1093991f75c3f4e980a53b54ff0e76",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          }
+        },
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-C4-claude-number",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-C4-claude-reset",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-C4-codex-windows",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "C5",
+      "title": "Timeout",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1503,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:23.088Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1503,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"4898d7268781091faa465091ba44ecd2\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"timeout\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-C5",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 6000,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ],
+        "codexAnsweredAfterMs": 1503,
+        "claudeAnsweredAfterMs": 202,
+        "reading": {
+          "status": "unavailable",
+          "reason": "timeout",
+          "source": "simulated",
+          "accountKey": "4898d7268781091faa465091ba44ecd2",
+          "plan": null,
+          "fetchedAt": null,
+          "windows": []
+        }
+      }
+    },
+    {
+      "id": "C6",
+      "title": "Not logged in, expired, 429 and 500",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 5,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":null,\"plan\":null,\"status\":\"unavailable\",\"reason\":\"not_logged_in\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"92c24b98040ab01cb1662d8114b79a99\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"token_expired\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"e3f7fc5462d978e14131b4020d5a3235\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"rate_limited\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"43b8f86853fd0e6de3e640df2c78c6c4\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"http_error\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "readings": {
+          "codexNotLoggedIn": {
+            "status": "unavailable",
+            "reason": "not_logged_in",
+            "source": "simulated",
+            "accountKey": null,
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          },
+          "claudeTokenExpired": {
+            "status": "unavailable",
+            "reason": "token_expired",
+            "source": "simulated",
+            "accountKey": "92c24b98040ab01cb1662d8114b79a99",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          },
+          "claudeHttp429": {
+            "status": "unavailable",
+            "reason": "rate_limited",
+            "source": "simulated",
+            "accountKey": "e3f7fc5462d978e14131b4020d5a3235",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          },
+          "codexHttp500": {
+            "status": "unavailable",
+            "reason": "http_error",
+            "source": "simulated",
+            "accountKey": "43b8f86853fd0e6de3e640df2c78c6c4",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          }
+        },
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": null,
+              "failure": "not_logged_in",
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": null
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-C6-expired",
+              "failure": "token_expired",
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": null
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-C6-429",
+              "failure": null,
+              "httpStatus": 429,
+              "delayMs": 0,
+              "answer": null
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-C6-500",
+              "failure": null,
+              "httpStatus": 500,
+              "delayMs": 0,
+              "answer": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "C7",
+      "title": "Stale, then unavailable",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 7006,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"7b4ee176e8e10d9dbd04ddd45653c4f0\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:24.395Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"7b4ee176e8e10d9dbd04ddd45653c4f0\",\"plan\":\"plus\",\"status\":\"stale\",\"reason\":\"http_error\",\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:24.395Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"u… (423 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"7b4ee176e8e10d9dbd04ddd45653c4f0\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"http_error\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-C7",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-C7",
+              "failure": null,
+              "httpStatus": 500,
+              "delayMs": 0,
+              "answer": null
+            }
+          }
+        ],
+        "readings": {
+          "good": {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "7b4ee176e8e10d9dbd04ddd45653c4f0",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:24.395Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                55,
+                "2026-12-19T17:38:24.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                66,
+                "2026-12-21T16:38:24.000Z",
+                10080
+              ]
+            ]
+          },
+          "stale": {
+            "status": "stale",
+            "reason": "http_error",
+            "source": "simulated",
+            "accountKey": "7b4ee176e8e10d9dbd04ddd45653c4f0",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:24.395Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                55,
+                "2026-12-19T17:38:24.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                66,
+                "2026-12-21T16:38:24.000Z",
+                10080
+              ]
+            ]
+          },
+          "afterStaleLimit": {
+            "status": "unavailable",
+            "reason": "http_error",
+            "source": "simulated",
+            "accountKey": "7b4ee176e8e10d9dbd04ddd45653c4f0",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          }
+        }
+      }
+    },
+    {
+      "id": "C8",
+      "title": "Cache and dedupe",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 6106,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 804,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 805,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 804,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 804,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 804,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 805,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 805,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 805,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 805,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 806,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:32.203Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex",
+          "auth": "admin",
+          "status": 200,
+          "ms": 802,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"3631115e10ba1c9089f433bce4231d0f\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.506Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-C8",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 800,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ],
+        "fetchedAt": {
+          "burst": "2026-12-19T16:38:32.203Z",
+          "withinTtl": "2026-12-19T16:38:32.203Z",
+          "afterTtl": "2026-12-19T16:38:37.506Z"
+        },
+        "providerCallsLogged": {
+          "afterBurst": 1,
+          "afterTtl": 2
+        }
+      }
+    },
+    {
+      "id": "C9",
+      "title": "Account isolation",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 17,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"69d7f6c18e14f82fbb4e195a17933117\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.508Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex",
+          "auth": "admin",
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"0551580ec28d8dc737a664b1a1f0c773\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.515Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"0551580ec28d8dc737a664b1a1f0c773\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.516Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"69d7f6c18e14f82fbb4e195a17933117\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.518Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"ddcb28e8454c8ac4bf2d066b02888bef\",\"plan\":null,\"status\":\"unavailable\",\"reason\":\"rate_limited\",\"source\":\"simulated\",\"fetchedAt\":null,\"ageSeconds\":null,\"windows\":[]}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"69d7f6c18e14f82fbb4e195a17933117\",\"plan\":\"plus\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.518Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/claude?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.520Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/codex?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"codex\",\"accountKey\":\"69d7f6c18e14f82fbb4e195a17933117\",\"plan\":\"plus\",\"status\":\"stale\",\"reason\":\"http_error\",\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.518Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"u… (423 chars)"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/claude",
+          "auth": "admin",
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"runner\":\"claude\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-19T16:38:37.520Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,\"usedPercent\"… (412 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-B",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-C9-claude",
+              "failure": null,
+              "httpStatus": 429,
+              "delayMs": 0,
+              "answer": null
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          },
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": 500,
+              "delayMs": 0,
+              "answer": null
+            }
+          }
+        ],
+        "readings": {
+          "a": {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "69d7f6c18e14f82fbb4e195a17933117",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:37.508Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                30,
+                "2026-12-19T17:38:37.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                31,
+                "2026-12-20T16:38:37.000Z",
+                10080
+              ]
+            ]
+          },
+          "bPlainGet": {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "0551580ec28d8dc737a664b1a1f0c773",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:37.515Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                70,
+                "2026-12-19T18:38:37.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                71,
+                "2026-12-21T16:38:37.000Z",
+                10080
+              ]
+            ]
+          },
+          "aAgain": {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "69d7f6c18e14f82fbb4e195a17933117",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:37.518Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                30,
+                "2026-12-19T17:38:37.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                31,
+                "2026-12-20T16:38:37.000Z",
+                10080
+              ]
+            ]
+          },
+          "claudeFailure": {
+            "status": "unavailable",
+            "reason": "rate_limited",
+            "source": "simulated",
+            "accountKey": "ddcb28e8454c8ac4bf2d066b02888bef",
+            "plan": null,
+            "fetchedAt": null,
+            "windows": []
+          },
+          "codexAfterClaudeFailure": {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "69d7f6c18e14f82fbb4e195a17933117",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:37.518Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                30,
+                "2026-12-19T17:38:37.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                31,
+                "2026-12-20T16:38:37.000Z",
+                10080
+              ]
+            ]
+          },
+          "codexFailure": {
+            "status": "stale",
+            "reason": "http_error",
+            "source": "simulated",
+            "accountKey": "69d7f6c18e14f82fbb4e195a17933117",
+            "plan": "plus",
+            "fetchedAt": "2026-12-19T16:38:37.518Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                30,
+                "2026-12-19T17:38:37.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                31,
+                "2026-12-20T16:38:37.000Z",
+                10080
+              ]
+            ]
+          },
+          "claudeAfterCodexFailure": {
+            "status": "ok",
+            "reason": null,
+            "source": "simulated",
+            "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+            "plan": "max",
+            "fetchedAt": "2026-12-19T16:38:37.520Z",
+            "windows": [
+              [
+                "five_hour",
+                null,
+                12,
+                "2026-12-19T19:38:22.000Z",
+                300
+              ],
+              [
+                "weekly",
+                null,
+                34,
+                "2026-12-23T16:38:22.000Z",
+                10080
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "C10",
+      "title": "No credential leak and unsupported runners",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota/cursor",
+          "auth": "admin",
+          "status": 404,
+          "ms": 1,
+          "excerpt": "{\"error\":\"quota_unsupported_runner\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/copilot",
+          "auth": "admin",
+          "status": 404,
+          "ms": 0,
+          "excerpt": "{\"error\":\"quota_unsupported_runner\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/free-code",
+          "auth": "admin",
+          "status": 404,
+          "ms": 1,
+          "excerpt": "{\"error\":\"quota_unsupported_runner\"}"
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota/nope",
+          "auth": "admin",
+          "status": 404,
+          "ms": 0,
+          "excerpt": "{\"error\":\"quota_unsupported_runner\"}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "ttlSeconds": 3,
+            "staleLimitSeconds": 6,
+            "timeoutMs": 1500,
+            "claude": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            },
+            "codex": {
+              "accountId": "QA-account-A",
+              "failure": null,
+              "httpStatus": null,
+              "delayMs": 0,
+              "answer": "provider-shaped answer"
+            }
+          }
+        ],
+        "checked": {
+          "responseBodies": 43,
+          "hubLogLines": 31,
+          "quotaLogLines": 24,
+          "markers": [
+            "QA-SECRET-",
+            "[QA-EMAIL]",
+            "QA-ACCOUNT-ID-",
+            "QA-account-"
+          ],
+          "hubLog": "/tmp/target-serve/8993.log"
+        },
+        "sampleQuotaLogLine": "[warn] quota runner=codex accountKey=69d7f6c18e14f82fbb4e195a17933117 status=stale reason=http_error durationMs=1"
+      }
+    },
+    {
+      "id": "C11",
+      "title": "Live read-only reading (no simulation)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 472,
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "status": 200,
+          "ms": 471,
+          "excerpt": {
+            "status": 200,
+            "readings": [
+              {
+                "runner": "claude",
+                "status": "ok",
+                "reason": null,
+                "windows": [
+                  {
+                    "kind": "five_hour",
+                    "scoped": false,
+                    "usedPercent": 88.7,
+                    "windowMinutes": 300,
+                    "resetsAt": "2026-12-19T17:40:00.000Z"
+                  },
+                  {
+                    "kind": "weekly",
+                    "scoped": false,
+                    "usedPercent": 85,
+                    "windowMinutes": 10080,
+                    "resetsAt": "2026-12-22T14:00:00.000Z"
+                  },
+                  {
+                    "kind": "weekly",
+                    "scoped": true,
+                    "usedPercent": 0.2,
+                    "windowMinutes": 10080,
+                    "resetsAt": "2026-12-22T14:00:00.000Z"
+                  }
+                ]
+              },
+              {
+                "runner": "codex",
+                "status": "ok",
+                "reason": null,
+                "windows": [
+                  {
+                    "kind": "five_hour",
+                    "scoped": false,
+                    "usedPercent": 37,
+                    "windowMinutes": 300,
+                    "resetsAt": "2026-12-19T19:19:19.000Z"
+                  },
+                  {
+                    "kind": "weekly",
+                    "scoped": false,
+                    "usedPercent": 10,
+                    "windowMinutes": 10080,
+                    "resetsAt": "2026-12-22T22:22:41.000Z"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "live": {
+          "status": 200,
+          "readings": [
+            {
+              "runner": "claude",
+              "status": "ok",
+              "reason": null,
+              "windows": [
+                {
+                  "kind": "five_hour",
+                  "scoped": false,
+                  "usedPercent": 88.7,
+                  "windowMinutes": 300,
+                  "resetsAt": "2026-12-19T17:40:00.000Z"
+                },
+                {
+                  "kind": "weekly",
+                  "scoped": false,
+                  "usedPercent": 85,
+                  "windowMinutes": 10080,
+                  "resetsAt": "2026-12-22T14:00:00.000Z"
+                },
+                {
+                  "kind": "weekly",
+                  "scoped": true,
+                  "usedPercent": 0.2,
+                  "windowMinutes": 10080,
+                  "resetsAt": "2026-12-22T14:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "runner": "codex",
+              "status": "ok",
+              "reason": null,
+              "windows": [
+                {
+                  "kind": "five_hour",
+                  "scoped": false,
+                  "usedPercent": 37,
+                  "windowMinutes": 300,
+                  "resetsAt": "2026-12-19T19:19:19.000Z"
+                },
+                {
+                  "kind": "weekly",
+                  "scoped": false,
+                  "usedPercent": 10,
+                  "windowMinutes": 10080,
+                  "resetsAt": "2026-12-22T22:22:41.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "durationMs": 15168,
+  "health": 200,
+  "preclean": {
+    "simulationFileRemoved": true
+  },
+  "cleanup": {
+    "simulationFileRemoved": true,
+    "simulationFileLeft": false
+  }
+}
