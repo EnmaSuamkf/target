@@ -383,7 +383,7 @@ test("DC3 resume once: judge-rejection retry — the same retry reason, the retr
 	setUsage("claude", 95, 10);
 	await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "QA-REASON-7" }), sessionId: "s-retry" }, cfg, log);
 	assert.equal(getActiveQuotaWait(workflow.id)?.operation.kind, "retry");
-	assert.equal(getStep(step.id)?.retryCount, 1);
+	assert.equal(getStep(step.id)?.retryCount, 0, "no retry consumed while it waits");
 	renew(workflow.id);
 	await runQuotaWaitTick(cfg, log);
 	const runs = runsOn(workflow.agentName);
@@ -404,6 +404,7 @@ test("DC3 resume once: timeout retry", async () => {
 	expireStale({ ...cfg, stepHardTimeoutMs: 1_000, stepIdleTimeoutMs: 1_000 }, log);
 	await until(() => getActiveQuotaWait(workflow.id) !== null, "the timeout retry waits");
 	assert.equal(getActiveQuotaWait(workflow.id)?.operation.kind, "timeout_retry");
+	assert.equal(getStep(step.id)?.retryCount, 0, "no retry consumed while it waits");
 	renew(workflow.id);
 	assert.equal((await recheck(workflow.id)).json.resumed, true);
 	const runs = runsOn(workflow.agentName);

@@ -719,9 +719,12 @@ failure, no Failure recovery, no timeout. What it does:
 
 - the step is never left `running` or `queued`: a deferred judge or branch
   agent goes back to `pending` keeping its phase, its exec result or pipeline
-  report, its session and its retry count; a deferred retry keeps its retry
-  count (the one its rejection or timeout already used) and loses only its
-  retry timer, so the boot check for orphan retry timers ignores it; a
+  report, its session and its retry count; a deferred retry (after a judge's
+  rejection or a timeout) gives back, while it waits, the retry its rejection
+  or timeout counted — a retry is consumed when it launches, so `retryCount`
+  is what it was before — and loses its retry timer, so the boot check for
+  orphan retry timers ignores it (its resume counts the retry, once, as it
+  launches); a
   deferred ▶ run leaves the step untouched (its reset happens when it runs); a
   deferred recovery leaves the step `failed`, as it already was;
 - one row is stored in `quota_waits` (at most one active per workflow), with
@@ -774,17 +777,25 @@ carries `quotaWait` (null when there is none), without the replay data:
 
 - **A recheck** reads the effective runner again **with refresh** and
   evaluates every applicable window with the current settings.
-  - Still over: the wait's `reason`, `blockingWindows`, `lastCheckAt`,
-    `nextCheckAt` and `checks` are updated and nothing launches.
+  - Still over: the wait's `reason`, `blockingWindows`, `thresholdPercent`
+    (the settings in force), `lastCheckAt`, `nextCheckAt` and `checks` are
+    updated and nothing launches.
   - Quota available: the wait is **claimed** in one statement (only while it
-    is active and not paused) and only the caller that wins launches the
-    deferred operation, **once**, with its stored options and through the same
+    is active, unclaimed and not paused) and only the caller that wins launches
+    the deferred operation, **once**, with its stored options and through the same
     path it was deferred from, without the gate (a resume never loops back into
     a wait). Nothing that already happened is done again: no pipeline before a
     branch agent, no exec before a judge, no retry consumed, no kill or retry
     interval before a timeout retry. The workflow first gets the status the
     operation needs: `running`, `recovering` for a recovery, a ▶ run's own
-    badge. A resumed recovery's id is recorded on the cleared wait.
+    badge. The wait is cleared (`resumed`) only once the launch is done; a
+    hub that stops in between finds it still claimed at boot, holds the step
+    again and re-arms the wait, due at once. A resumed recovery's id is
+    recorded on the cleared wait.
+  - A launch whose runner or model changes while its quota is being read
+    (an edited standalone step) is read again for the one it now uses; an
+    engine step deselected meanwhile is not launched, and the engine goes on
+    with what is still selected.
   - Unavailable reading: the wait is kept, with a **5-minute backoff**, until
     every blocking window's own `resetsAt` has passed; after that an
     unavailable reading lets it resume (the confirmed limit has reset by its
@@ -811,7 +822,7 @@ carries `quotaWait` (null when there is none), without the replay data:
 | Restart | cleared without launching; the restarted run is gated on its own |
 | Delete | cleared without launching, then removed with the workflow |
 | Archive | a `quota_wait` workflow can be archived: the wait is cleared without launching and the badge says what the steps add up to |
-| Edit, remove or force the status of the deferred step; deselect it | cleared without launching; the engine continues as after Resume |
+| Edit, remove or force the status of the deferred step; untick it (any launch: the engine's, a ▶ run's, a recovery's) | cleared without launching; the engine continues as after Resume. An edit that leaves a deferred judge's or branch agent's completed work valid (same work, same agent: e.g. retry settings, criteria, the branch task) continues that phase through the gate — it runs once or waits again — and never re-runs the work or the pipeline |
 | Force the workflow's status | `paused` keeps the wait (paused); any other status clears it |
 | Continue a manual review, schedules | unaffected: a quota wait never approves, skips or re-opens a review |
 
@@ -825,7 +836,8 @@ workflow).
 with refresh and evaluates every applicable window:
 
 - `200 {"resumed": false, "quotaWait": {…}}` — still blocked (updated), or
-  paused by the operator (only the reading is recorded);
+  paused by the operator (only the reading is recorded; the confirmed
+  blocking windows are kept for an unavailable reading at Resume);
 - `200 {"resumed": true, "quotaWait": null}` — the deferred operation was
   launched;
 - `409 {"error":"no_quota_wait"}` — the workflow has no wait (also a recheck

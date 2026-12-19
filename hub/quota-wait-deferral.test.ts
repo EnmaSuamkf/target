@@ -92,7 +92,8 @@ const { _quotaLaunchImpl, getActiveQuotaWait, insertQuotaWait, listQuotaWaits } 
 const { addMilestone, createTarget, deriveMilestoneStatus, listTargetLog, listTargetWakes, setTargetPlanner, setWorkflowMilestone } =
 	await import("./targets-store.ts");
 const { installTargetWakes, uninstallTargetWakes, whenTargetWakesIdle } = await import("./target-wake.ts");
-const { addStep, appendAndRun, createWorkflow, expireStale, onStepResult, pauseWorkflow, runStep, startWorkflow } = await import("./workflow.ts");
+const { addStep, appendAndRun, createWorkflow, editStep, expireStale, onStepResult, pauseWorkflow, runStep, setWorkflowStepSelection, startWorkflow } =
+	await import("./workflow.ts");
 type QuotaReading = import("./quota.ts").QuotaReading;
 type QuotaRunner = import("./quota.ts").QuotaRunner;
 type QuotaWindow = import("./quota.ts").QuotaWindow;
@@ -138,8 +139,14 @@ function fakeReading(runner: QuotaRunner): QuotaReading {
 	return { runner, accountKey: FAKE_ACCOUNT_KEY, plan: "max", status: "ok", reason: null, source: "simulated", fetchedAt: new Date().toISOString(), ageSeconds: 0, windows };
 }
 
+/** Runs once, during the next reading (before it answers): what changes while a quota is being read. */
+let duringRead: ((runner: QuotaRunner) => void) | null = null;
+
 _quotaLaunchImpl.read = async (runner) => {
 	reads.push(runner);
+	const hook = duringRead;
+	duringRead = null;
+	if (hook) hook(runner);
 	return fakeReading(runner);
 };
 
@@ -327,6 +334,7 @@ test("migration: an existing database gets the quota_waits table (one active row
 			recoveryId: null,
 			stepStatus: "pending" as const,
 			workflowStatus: null,
+			retryReleased: false,
 		},
 	};
 	const first = insertQuotaWait(input);
@@ -542,7 +550,7 @@ test("a launch deferred while the operator has the workflow paused: it stays pau
 	assert.equal(getWorkflow(workflow.id)?.status, "paused");
 });
 
-test("retry after a judge's rejection: deferred with its reason; the retry the rejection consumed is the one held", async () => {
+test("retry after a judge's rejection: deferred with its reason; no retry is consumed while it waits", async () => {
 	const workflow = agentWorkflow();
 	const step = addStep(workflow.id, "Write QA-OK", { acceptanceCriteria: "it says QA-OK", maxRetries: 2 });
 	await startWorkflow(workflow.id, cfg, log, [step.id]);
@@ -556,7 +564,8 @@ test("retry after a judge's rejection: deferred with its reason; the retry the r
 	assert.equal(wait.replay.resumeSession, true);
 	const after = getStep(step.id)!;
 	assert.equal(after.status, "pending");
-	assert.equal(after.retryCount, 1, "the rejection's retry, and no other");
+	assert.equal(after.retryCount, 0, "entering the wait consumes no retry: the count is what it was before the rejection");
+	assert.equal(wait.replay.retryReleased, true, "the resume takes it when the retry launches");
 	assert.equal(after.retryAt, null, "the wait owns the retry, not a timer");
 	assert.equal(posts(workflow.agentName).length, 2, "the retry was not dispatched");
 	assert.deepEqual(
@@ -574,12 +583,12 @@ test("retry after a ▶ run's judge rejection: deferred as a manual retry", asyn
 	await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "QA-NO" }), sessionId: "sess-m" }, cfg, log);
 	const wait = assertDeferred(workflow.id, step.id, { runner: "claude", kind: "retry", phase: "exec", manual: true, branch: null });
 	assert.equal(wait.replay.manual, true);
-	assert.equal(getStep(step.id)?.retryCount, 1);
+	assert.equal(getStep(step.id)?.retryCount, 0, "no retry consumed while it waits");
 	assert.equal(getStep(step.id)?.manualRun, true, "still a ▶ run");
 	assert.equal(posts(workflow.agentName).length, 2);
 });
 
-test("timeout retry: deferred after the sweep consumed the retry; no failure, no recovery", async () => {
+test("timeout retry: deferred, the retry the sweep counted given back while it waits; no failure, no recovery", async () => {
 	const workflow = agentWorkflow();
 	const step = addStep(workflow.id, "Reply exactly QA-OK", { maxRetries: 1, recoverOnFailure: true });
 	await startWorkflow(workflow.id, cfg, log, [step.id]);
@@ -595,7 +604,8 @@ test("timeout retry: deferred after the sweep consumed the retry; no failure, no
 	assert.equal(wait.replay.resumeSession, true);
 	const after = getStep(step.id)!;
 	assert.equal(after.status, "pending");
-	assert.equal(after.retryCount, 1);
+	assert.equal(after.retryCount, 0, "no retry consumed while it waits");
+	assert.equal(wait.replay.retryReleased, true);
 	assert.equal(after.retryAt, null);
 	assert.equal(posts(workflow.agentName).length, 1, "only the first run; the timed-out run was killed, the retry not sent");
 	assert.equal(
@@ -791,4 +801,51 @@ test("milestones treat quota_wait as active (never failed or done, no failure wa
 	} finally {
 		uninstallTargetWakes();
 	}
+});
+
+// ---------------------------------------------------------------------------------
+// A launch that changes while its quota is being read (code review, PR #154)
+
+test("a standalone step whose runner changes while its quota is read is gated on the new runner", async () => {
+	setUsage("claude", 20, 20);
+	setUsage("codex", 10, 95);
+	const workflow = agentWorkflow();
+	const own = addStep(workflow.id, "Reply exactly QA-OK", { kind: "standalone" });
+	duringRead = () => {
+		editStep(workflow.id, own.id, own.description, { standaloneRunner: "codex" });
+	};
+	await startWorkflow(workflow.id, cfg, log, [own.id]);
+	const wait = assertDeferred(workflow.id, own.id, { runner: "codex", kind: "exec", phase: "exec", manual: false, branch: null });
+	assert.deepEqual(wait.blockingWindows.map((w) => [w.kind, w.usedPercent]), [["weekly", 95]]);
+	assert.deepEqual(reads, ["claude", "codex"], "read again for the runner the launch now uses");
+	assert.equal(posts(`${workflow.agentName}-standalone-${own.id.slice(0, 8)}`).length, 0, "the earlier claude decision launched nothing");
+});
+
+test("a step deselected while its quota is read is not launched; the engine goes on with the next selected step", async () => {
+	// Allowed: the deselected step does not run, the next one does.
+	setUsage("claude", 20, 20);
+	const workflow = agentWorkflow();
+	const first = addStep(workflow.id, "Reply exactly QA-FIRST", {});
+	const second = addStep(workflow.id, "Reply exactly QA-SECOND", {});
+	duringRead = () => {
+		setWorkflowStepSelection(workflow.id, [second.id]);
+	};
+	await startWorkflow(workflow.id, cfg, log, [first.id, second.id]);
+	const sent = posts(workflow.agentName);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0]!.body.jobId, second.id);
+	assert.equal(getStep(first.id)?.status, "pending");
+	assert.equal(getStep(first.id)?.startedAt, null);
+
+	// Blocked: no wait is created for the deselected step; the next one waits.
+	setUsage("claude", 95, 20);
+	const blocked = agentWorkflow();
+	const a = addStep(blocked.id, "Reply exactly QA-A", {});
+	const b = addStep(blocked.id, "Reply exactly QA-B", {});
+	duringRead = () => {
+		setWorkflowStepSelection(blocked.id, [b.id]);
+	};
+	await startWorkflow(blocked.id, cfg, log, [a.id, b.id]);
+	assert.equal(getActiveQuotaWait(blocked.id)?.stepId, b.id, "the wait holds the selected step, never the deselected one");
+	assert.equal(posts(blocked.agentName).length, 0);
 });

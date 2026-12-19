@@ -1090,6 +1090,7 @@ export function open(): DatabaseSync {
 			checks             INTEGER NOT NULL DEFAULT 1,
 			paused_by_operator INTEGER NOT NULL DEFAULT 0,
 			replay             TEXT NOT NULL DEFAULT '{}',
+			claimed_at         TEXT,
 			outcome            TEXT,
 			cleared_at         TEXT,
 			updated_at         TEXT NOT NULL
@@ -1097,6 +1098,15 @@ export function open(): DatabaseSync {
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_quota_waits_active ON quota_waits(workflow_id) WHERE cleared_at IS NULL;
 		CREATE INDEX IF NOT EXISTS idx_quota_waits_next_check ON quota_waits(cleared_at, next_check_at);
 	`);
+	// `claimed_at`: a resume in progress (claimed, not yet launched). A row left
+	// claimed by a hub that stopped mid-launch is re-armed at boot.
+	if (
+		!(database.prepare("PRAGMA table_info(quota_waits)").all() as Record<string, unknown>[]).some(
+			(c) => String(c.name) === "claimed_at",
+		)
+	) {
+		database.exec("ALTER TABLE quota_waits ADD COLUMN claimed_at TEXT;");
+	}
 	const existingTemplateColumns = new Set(
 		(database.prepare("PRAGMA table_info(templates)").all() as Record<string, unknown>[]).map((c) => String(c.name)),
 	);
@@ -3081,8 +3091,13 @@ export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now()):
  * for orphan retry timers must not take it for one. Any other status (a
  * failed step whose recovery was deferred, a done step a ▶ run would re-run)
  * is left as it is. Returns the status the step had.
+ *
+ * `releaseRetry` (a retry after a judge's rejection or a timeout): the retry
+ * `beginRetry` counted is given back while the wait holds it — a retry is
+ * consumed when it launches, and entering a quota wait consumes none
+ * (contract row G6). The resume takes it again (`consumeHeldRetry`).
  */
-export function holdStepForQuotaWait(id: string): StepStatus | null {
+export function holdStepForQuotaWait(id: string, options: { releaseRetry?: boolean } = {}): StepStatus | null {
 	const row = open().prepare("SELECT status FROM steps WHERE id = ?").get(id) as { status?: string } | undefined;
 	if (!row) return null;
 	open()
@@ -3094,11 +3109,17 @@ export function holdStepForQuotaWait(id: string): StepStatus | null {
 			 last_progress_at = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE last_progress_at END,
 			 last_progress_kind = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE last_progress_kind END,
 			 last_progress_token = CASE WHEN status IN ('running', 'queued') THEN NULL ELSE last_progress_token END,
+			 retry_count = CASE WHEN ? = 1 AND retry_count > 0 THEN retry_count - 1 ELSE retry_count END,
 			 retry_at = NULL
 			 WHERE id = ?`,
 		)
-		.run(id);
+		.run(options.releaseRetry ? 1 : 0, id);
 	return String(row.status) as StepStatus;
+}
+
+/** The resume of a held retry takes back the retry its hold gave back (see `holdStepForQuotaWait`). */
+export function consumeHeldRetry(id: string): void {
+	open().prepare("UPDATE steps SET retry_count = retry_count + 1 WHERE id = ? AND status = 'pending'").run(id);
 }
 
 /**

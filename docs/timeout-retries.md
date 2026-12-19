@@ -143,11 +143,12 @@ the whole wait. The rules below are the ones the code enforces.
   review is paused. A workflow with another step in flight keeps running.
 
 A retry (after a timeout or a judge's rejection) whose launch is deferred
-because the account is over its quota threshold is not a retry wait: it keeps
-the retry its timeout or rejection already used, loses its `retry_at` timer
-and is held by a persisted quota wait instead, which a restart re-arms rather
-than clears and which launches it once, without killing the old run or waiting
-the interval again. See [Dispatch gate and
+because the account is over its quota threshold is not a retry wait: while it
+waits, the retry its timeout or rejection counted is given back (a retry is
+consumed when it launches), its `retry_at` timer is cleared, and a persisted
+quota wait holds it instead, which a restart re-arms rather than clears and
+which launches it once — counting the retry then — without killing the old run
+or waiting the interval again. See [Dispatch gate and
 quota_wait](quota.md#dispatch-gate-and-quota_wait).
 
 Not covered, and recorded as follow-ups: editing a pending step during its retry

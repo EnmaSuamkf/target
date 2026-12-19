@@ -150,6 +150,12 @@ export interface QuotaWaitReplay {
 	 * this badge back; null for an engine operation or an older row.
 	 */
 	workflowStatus: WorkflowStatus | null;
+	/**
+	 * A retry (after a judge's rejection or a timeout) whose counted retry was
+	 * given back while it waits (db.ts `holdStepForQuotaWait`): its resume
+	 * takes it again just before the launch.
+	 */
+	retryReleased: boolean;
 }
 
 export type QuotaWaitOutcome = "resumed" | "cancelled";
@@ -172,6 +178,8 @@ export interface QuotaWait {
 	checks: number;
 	pausedByOperator: boolean;
 	replay: QuotaWaitReplay;
+	/** Set while a resume is launching the operation (claimed, not yet cleared). Internal. */
+	claimedAt: string | null;
 	outcome: QuotaWaitOutcome | null;
 	clearedAt: string | null;
 	updatedAt: string;
@@ -232,6 +240,7 @@ export function dispatchOperation(step: Step, options: DispatchReplayOptions): {
 			recoveryId: null,
 			stepStatus: step.status,
 			workflowStatus: null,
+			retryReleased: false,
 		},
 	};
 }
@@ -297,6 +306,7 @@ function emptyReplay(): QuotaWaitReplay {
 		recoveryId: null,
 		stepStatus: null,
 		workflowStatus: null,
+		retryReleased: false,
 	};
 }
 
@@ -324,6 +334,7 @@ function rowToQuotaWait(row: Record<string, unknown>): QuotaWait {
 		checks: Number(row.checks ?? 0),
 		pausedByOperator: Number(row.paused_by_operator ?? 0) === 1,
 		replay: { ...emptyReplay(), ...parseJson<Partial<QuotaWaitReplay>>(row.replay, {}) },
+		claimedAt: row.claimed_at == null ? null : String(row.claimed_at),
 		outcome: row.outcome === "resumed" || row.outcome === "cancelled" ? row.outcome : null,
 		clearedAt: row.cleared_at == null ? null : String(row.cleared_at),
 		updatedAt: String(row.updated_at),
@@ -427,8 +438,11 @@ export function insertQuotaWait(input: NewQuotaWait): { wait: QuotaWait; created
  * no longer active (already cleared by somebody else). The row stays as history.
  */
 export function clearQuotaWait(id: string, outcome: QuotaWaitOutcome, at = new Date().toISOString()): QuotaWait | null {
+	// A wait being launched (claimed) is the resume's to clear: a cancel never
+	// takes it away from under its launch.
+	const claimed = outcome === "cancelled" ? " AND claimed_at IS NULL" : "";
 	const changed = open()
-		.prepare("UPDATE quota_waits SET cleared_at = ?, outcome = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL")
+		.prepare(`UPDATE quota_waits SET cleared_at = ?, outcome = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL${claimed}`)
 		.run(at, outcome, at, id).changes;
 	return changed > 0 ? getQuotaWait(id) : null;
 }
@@ -439,6 +453,8 @@ export interface QuotaRecheckUpdate {
 	model: string | null;
 	accountKey: string | null;
 	reason: string;
+	/** The threshold the recheck evaluated (the settings in force then). */
+	thresholdPercent: number;
 	blockingWindows: QuotaBlockingWindow[];
 	lastCheckAt: string;
 	nextCheckAt: string;
@@ -453,14 +469,15 @@ export function recordQuotaRecheck(id: string, update: QuotaRecheckUpdate): Quot
 	const changed = open()
 		.prepare(
 			`UPDATE quota_waits SET runner = ?, model = ?, account_key = COALESCE(?, account_key), reason = ?,
-			 blocking_windows = ?, last_check_at = ?, next_check_at = ?, checks = checks + 1, updated_at = ?
-			 WHERE id = ? AND cleared_at IS NULL`,
+			 threshold_percent = ?, blocking_windows = ?, last_check_at = ?, next_check_at = ?, checks = checks + 1, updated_at = ?
+			 WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NULL`,
 		)
 		.run(
 			update.runner,
 			update.model,
 			update.accountKey,
 			update.reason,
+			update.thresholdPercent,
 			JSON.stringify(update.blockingWindows),
 			update.lastCheckAt,
 			update.nextCheckAt,
@@ -471,26 +488,49 @@ export function recordQuotaRecheck(id: string, update: QuotaRecheckUpdate): Quot
 }
 
 /**
- * Claims a wait for its resume: ONE statement that clears it with outcome
- * `resumed` only while it is still active and not paused by the operator.
- * Whoever gets the row back — and only that caller — launches the deferred
- * operation; every concurrent recheck (the API, the tick, the boot pass, an
- * operator Resume) gets null and launches nothing.
+ * Claims a wait for its resume: ONE statement that marks it `claimed_at` only
+ * while it is still active, unclaimed and not paused by the operator. Whoever
+ * gets the row back — and only that caller — launches the deferred operation;
+ * every concurrent recheck (the API, the tick, the boot pass, an operator
+ * Resume) gets null and launches nothing. The row stays active until the
+ * launch is done (`finishClaimedQuotaWait`), so a hub that stops in between
+ * still finds it at boot and re-arms it (`unclaimQuotaWait`).
  */
 export function claimQuotaWait(id: string, at: string): QuotaWait | null {
 	const changed = open()
 		.prepare(
-			`UPDATE quota_waits SET cleared_at = ?, outcome = 'resumed', last_check_at = ?, checks = checks + 1, updated_at = ?
-			 WHERE id = ? AND cleared_at IS NULL AND paused_by_operator = 0`,
+			`UPDATE quota_waits SET claimed_at = ?, last_check_at = ?, checks = checks + 1, updated_at = ?
+			 WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NULL AND paused_by_operator = 0`,
 		)
 		.run(at, at, at, id).changes;
+	return changed > 0 ? getQuotaWait(id) : null;
+}
+
+/** The claimed wait's operation was launched: it is cleared with outcome `resumed`. */
+export function finishClaimedQuotaWait(id: string, at: string): QuotaWait | null {
+	const changed = open()
+		.prepare("UPDATE quota_waits SET cleared_at = ?, outcome = 'resumed', updated_at = ? WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NOT NULL")
+		.run(at, at, id).changes;
+	return changed > 0 ? getQuotaWait(id) : null;
+}
+
+/**
+ * A claim the launch never finished (the hub stopped mid-launch): the wait is
+ * active and unclaimed again, due now, with its replay data as given.
+ */
+export function unclaimQuotaWait(id: string, at: string, replay: QuotaWaitReplay): QuotaWait | null {
+	const changed = open()
+		.prepare(
+			"UPDATE quota_waits SET claimed_at = NULL, next_check_at = ?, replay = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NOT NULL",
+		)
+		.run(at, JSON.stringify(replay), at, id).changes;
 	return changed > 0 ? getQuotaWait(id) : null;
 }
 
 /** Marks an active wait paused (or no longer paused) by the operator. Null when it is not active. */
 export function setQuotaWaitPaused(id: string, paused: boolean, at = new Date().toISOString()): QuotaWait | null {
 	const changed = open()
-		.prepare("UPDATE quota_waits SET paused_by_operator = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL")
+		.prepare("UPDATE quota_waits SET paused_by_operator = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NULL")
 		.run(paused ? 1 : 0, at, id).changes;
 	return changed > 0 ? getQuotaWait(id) : null;
 }

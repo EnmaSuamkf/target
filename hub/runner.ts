@@ -664,10 +664,18 @@ export async function dispatchStep(
 	// The quota gate, before ANY side effect of the launch. Synchronous unless a
 	// reading has to be made (claude/codex with the gate on).
 	if (!options.quotaCleared) {
-		const runtime = launchRuntime(step, workflow);
-		const pending = gateLaunch(runtime.runner, runtime.model);
-		const check = isPendingGate(pending) ? await pending : pending;
-		if (isPendingGate(pending)) {
+		// The engine's own launch of a step follows its selection; a ▶ run, a judge,
+		// a retry or a branch agent does not.
+		const engineExec = (() => {
+			const { operation } = dispatchOperation(step, options);
+			return operation.kind === "exec" && !operation.manual;
+		})();
+		let runtime = launchRuntime(step, workflow);
+		let check: Awaited<ReturnType<typeof gateLaunch>>;
+		for (let round = 1; ; round++) {
+			const pending = gateLaunch(runtime.runner, runtime.model);
+			check = isPendingGate(pending) ? await pending : pending;
+			if (!isPendingGate(pending)) break;
 			// The reading took a while: act only on the step as it still is.
 			const fresh = getStep(step.id);
 			if (
@@ -675,12 +683,23 @@ export async function dispatchStep(
 				fresh.status !== step.status ||
 				fresh.phase !== step.phase ||
 				fresh.retryCount !== step.retryCount ||
-				fresh.retryAt !== step.retryAt
+				fresh.retryAt !== step.retryAt ||
+				(engineExec && fresh.selected !== step.selected)
 			) {
 				log(`step ${step.id} (workflow ${workflow.id}) changed while its quota was read; not launching`, "warning");
 				return "cancelled";
 			}
 			step = fresh;
+			// Its runner or model changed meanwhile (an edited standalone step, a new
+			// workflow model): the decision was about another account or family, so
+			// the quota is read again for the one the launch would now use.
+			const now = launchRuntime(step, workflow);
+			if (now.runner === runtime.runner && now.model === runtime.model) break;
+			if (round >= 3) {
+				log(`step ${step.id} (workflow ${workflow.id}) keeps changing its runner or model while its quota is read; not launching`, "warning");
+				return "cancelled";
+			}
+			runtime = now;
 		}
 		const where = `step ${step.id}, workflow ${workflow.id}, ${mode}${options.branchTask ? ` ${options.branchTask.branch}` : ""}`;
 		if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where), "warning");

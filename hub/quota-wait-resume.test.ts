@@ -70,13 +70,13 @@ const brokerPort = (broker.address() as { port: number }).port;
 fs.writeFileSync(path.join(tmpHome, "hooks.json"), JSON.stringify({ host: "127.0.0.1", port: brokerPort, hooks: {} }));
 
 const db = await import("./db.ts");
-const { closeDatabase, getStep, getWorkflow, listRecoveries, open, promoteQueuedToRunning, saveReportSettings } = db;
+const { closeDatabase, consumeHeldRetry, getStep, getWorkflow, listRecoveries, open, promoteQueuedToRunning, resumeHeldStep, saveReportSettings } = db;
 const { loadConfig } = await import("./config.ts");
 const { createServer } = await import("./server.ts");
 const { insertPipeline } = await import("./pipeline-store.ts");
 const { listPipelineRunsForStep } = await import("./pipeline-runs.ts");
 const { saveQuotaSettings } = await import("./quota-gate.ts");
-const { _quotaLaunchImpl, claimQuotaWait, getActiveQuotaWait, getQuotaWait, listQuotaWaits } = await import("./quota-wait.ts");
+const { _quotaLaunchImpl, claimQuotaWait, getActiveQuotaWait, getQuotaWait, listQuotaWaits, setQuotaWaitReplay } = await import("./quota-wait.ts");
 const {
 	QUOTA_UNAVAILABLE_BACKOFF_MS,
 	addStep,
@@ -93,6 +93,7 @@ const {
 	runStep,
 	setQuotaWaitRuntime,
 	setSchedule,
+	setWorkflowStepSelection,
 	startQuotaWaitTicker,
 	startWorkflow,
 } = await import("./workflow.ts");
@@ -476,13 +477,13 @@ test("replay: a retry after a judge's rejection carries its reason and consumes 
 	setUsage("claude", 95, 10);
 	await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "it says QA-NO" }), sessionId: "sess-retry" }, cfg, log);
 	assert.equal(getActiveQuotaWait(workflow.id)?.operation.kind, "retry");
-	assert.equal(getStep(step.id)?.retryCount, 1);
+	assert.equal(getStep(step.id)?.retryCount, 0, "no retry consumed while it waits");
 	setUsage("claude", 20, 10);
 	assert.equal((await recheck(workflow.id)).json.resumed, true);
 	const sent = posts(workflow.agentName);
 	assert.equal(sent.length, 3, "exec, judge, and the retry");
 	assert.match(sent[2]!.body.input ?? "", /it says QA-NO/, "the judge's reason reaches the retry");
-	assert.equal(getStep(step.id)?.retryCount, 1, "no other retry consumed");
+	assert.equal(getStep(step.id)?.retryCount, 1, "the retry is counted when it launches, once");
 	assert.equal(getStep(step.id)?.status, "queued");
 	assert.equal(events(workflow.id, "step.started").at(-1)?.retry_reason, "it says QA-NO");
 	assert.equal(getWorkflow(workflow.id)?.status, "running");
@@ -498,6 +499,7 @@ test("replay: a timeout retry carries its timeout note; the run is not killed ag
 	expireStale({ ...cfg, stepHardTimeoutMs: 1_000, stepIdleTimeoutMs: 1_000 }, log);
 	await until(() => getActiveQuotaWait(workflow.id) !== null, "the timeout retry is deferred");
 	assert.equal(getActiveQuotaWait(workflow.id)?.replay.timedOut, true);
+	assert.equal(getStep(step.id)?.retryCount, 0, "no retry consumed while it waits");
 	const killed = aborts(workflow.agentName).length;
 	assert.equal(killed, 1);
 	setUsage("claude", 20, 10);
@@ -833,4 +835,168 @@ test("schedules are unaffected: an armed instance keeps its schedule through quo
 	assert.equal(after.nextRunAt, nextRunAt);
 	assert.equal(getActiveQuotaWait(scheduled.id), null);
 	assert.equal(posts(scheduled.agentName).length, 0);
+});
+
+// ---------------------------------------------------------------------------------
+// Code review of PR #154
+
+test("a paused wait rechecked after renewal keeps its confirmed windows; Resume during an outage past their reset runs it once", async () => {
+	const { workflow, wait } = await deferredExec();
+	await api("POST", `/api/workflows/${workflow.id}/pause`);
+	setUsage("claude", 20, 10);
+	const checked = await recheck(workflow.id);
+	assert.equal(checked.json.resumed, false, "paused: only the reading is recorded");
+	assert.deepEqual(checked.json.quotaWait.blockingWindows, wait.blockingWindows, "the confirmed limit is kept");
+	// The provider is unreachable at Resume, but the blocking window's own reset has passed.
+	setUsage("claude", 0, 0, { unavailable: "timeout" });
+	clockNow = Date.parse(FIVE_HOUR_RESET) + MIN;
+	const resumed = await api("POST", `/api/workflows/${workflow.id}/resume`, { stepIds: [wait.stepId] });
+	assert.equal(resumed.json.workflow.status, "running");
+	assert.equal(resumed.json.workflow.quotaWait, null);
+	assert.equal(posts(workflow.agentName).length, 1);
+});
+
+test("deselecting the step of a deferred ▶ run clears its wait; a step that was never ticked keeps its ▶ wait", async () => {
+	setUsage("claude", 95, 10);
+	const workflow = agentWorkflow();
+	const step = addStep(workflow.id, "Reply exactly QA-OK", {});
+	await runStep(workflow.id, step.id, cfg, log);
+	const wait = getActiveQuotaWait(workflow.id)!;
+	assert.equal(wait.operation.manual, true);
+	const res = await api("PUT", `/api/workflows/${workflow.id}/selection`, { stepIds: [] });
+	assert.equal(res.status, 200);
+	assert.equal(getQuotaWait(wait.id)?.outcome, "cancelled");
+	assert.notEqual(getWorkflow(workflow.id)?.status, "quota_wait");
+	setUsage("claude", 20, 10);
+	clockNow = BASE + 100 * HOUR;
+	await runQuotaWaitTick(cfg, log);
+	assert.equal(posts(workflow.agentName).length, 0, "the deselected ▶ run never launches");
+
+	// A ▶ run of an unticked step: pushing the (unchanged) selection does not clear it.
+	clockNow = BASE;
+	setUsage("claude", 95, 10);
+	const other = agentWorkflow();
+	const unticked = addStep(other.id, "Reply exactly QA-OK", {});
+	setWorkflowStepSelection(other.id, []);
+	await runStep(other.id, unticked.id, cfg, log);
+	const held = getActiveQuotaWait(other.id)!;
+	await api("PUT", `/api/workflows/${other.id}/selection`, { stepIds: [] });
+	assert.equal(getActiveQuotaWait(other.id)?.id, held.id, "still waiting");
+});
+
+test("an interrupted claim (the hub stopped mid-launch) is re-armed at boot and resumes once", async () => {
+	const { workflow, step, wait } = await deferredExec();
+	setUsage("claude", 20, 10);
+	// The claim committed, then the hub stopped before the launch.
+	assert.ok(claimQuotaWait(wait.id, new Date(clockNow).toISOString()));
+	assert.equal(await runQuotaWaitTick(cfg, log), 0, "a claimed wait is not rechecked twice");
+	closeDatabase();
+	rearmQuotaWaits(log);
+	const rearmed = getActiveQuotaWait(workflow.id)!;
+	assert.equal(rearmed.id, wait.id, "still the same wait, not lost");
+	assert.equal(rearmed.claimedAt, null);
+	assert.equal(getWorkflow(workflow.id)?.status, "quota_wait");
+	assert.equal(getStep(step.id)?.status, "pending");
+	assert.equal(await runQuotaWaitTick(cfg, log), 1, "due at once");
+	assert.equal(posts(workflow.agentName).length, 1);
+	assert.equal(getQuotaWait(wait.id)?.outcome, "resumed");
+	assert.equal(await runQuotaWaitTick(cfg, log), 0);
+	assert.equal(posts(workflow.agentName).length, 1, "once");
+});
+
+test("an interrupted claim of a judge or a retry is held again at boot: the work is not repeated, the retry counted once", async () => {
+	// A judge whose step the resume had already put back in flight.
+	const judged = agentWorkflow();
+	const judgedStep = addStep(judged.id, "Write QA-OK", { acceptanceCriteria: "it says QA-OK" });
+	await startWorkflow(judged.id, cfg, log, [judgedStep.id]);
+	setUsage("claude", 95, 10);
+	await onStepResult(judgedStep.id, { ok: true, result: "QA-OK written", sessionId: "s-claim" }, cfg, log);
+	const judgeWait = getActiveQuotaWait(judged.id)!;
+	assert.ok(claimQuotaWait(judgeWait.id, new Date(clockNow).toISOString()));
+	assert.ok(resumeHeldStep(judgedStep.id));
+	// A retry whose resume had already taken its retry back.
+	const retried = agentWorkflow();
+	const retriedStep = addStep(retried.id, "Write QA-OK", { acceptanceCriteria: "it says QA-OK", maxRetries: 2 });
+	setUsage("claude", 10, 10);
+	await startWorkflow(retried.id, cfg, log, [retriedStep.id]);
+	await onStepResult(retriedStep.id, { ok: true, result: "QA-NO", sessionId: "s-claim-r" }, cfg, log);
+	setUsage("claude", 95, 10);
+	await onStepResult(retriedStep.id, { ok: true, result: JSON.stringify({ ok: false, reason: "QA-NO" }), sessionId: "s-claim-r" }, cfg, log);
+	const retryWait = getActiveQuotaWait(retried.id)!;
+	assert.equal(getStep(retriedStep.id)?.retryCount, 0);
+	assert.ok(claimQuotaWait(retryWait.id, new Date(clockNow).toISOString()));
+	consumeHeldRetry(retriedStep.id);
+	setQuotaWaitReplay(retryWait.id, { ...retryWait.replay, retryReleased: false });
+
+	closeDatabase();
+	rearmQuotaWaits(log);
+	assert.equal(getStep(judgedStep.id)?.status, "pending");
+	assert.equal(getStep(judgedStep.id)?.phase, "judge");
+	assert.equal(getStep(judgedStep.id)?.result, "QA-OK written");
+	assert.equal(getStep(retriedStep.id)?.retryCount, 0, "the retry given back again");
+	assert.equal(getActiveQuotaWait(retried.id)?.replay.retryReleased, true);
+
+	setUsage("claude", 20, 10);
+	assert.equal(await runQuotaWaitTick(cfg, log), 2);
+	assert.equal(posts(judged.agentName).length, 2, "exec + the judge, the work not repeated");
+	assert.match(posts(judged.agentName)[1]!.body.input ?? "", /"ok": true\|false/);
+	assert.equal(posts(retried.agentName).length, 3, "exec, judge, the retry");
+	assert.equal(getStep(retriedStep.id)?.retryCount, 1, "counted once");
+});
+
+test("editing a waiting branch agent's retry settings keeps its phase: it waits again or runs once, the pipeline is not re-run", async () => {
+	setUsage("claude", 95, 10);
+	const workflow = agentWorkflow();
+	const step = commandStep(workflow.id, "echo QA-echo", { onSuccessTask: "Reply exactly QA-BRANCH-OK" });
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	await until(() => getActiveQuotaWait(workflow.id) !== null, "the branch agent waits");
+	const first = getActiveQuotaWait(workflow.id)!;
+	const description = getStep(step.id)!.description;
+	// Still over: the old wait goes, the phase waits again (a new wait for the branch agent).
+	const edited = await api("PATCH", `/api/workflows/${workflow.id}/steps/${step.id}`, { description, maxRetries: 2 });
+	assert.equal(edited.status, 200);
+	assert.equal(getQuotaWait(first.id)?.outcome, "cancelled");
+	await until(() => getActiveQuotaWait(workflow.id) !== null, "the branch agent waits again");
+	const second = getActiveQuotaWait(workflow.id)!;
+	assert.notEqual(second.id, first.id);
+	assert.deepEqual(second.operation, { kind: "branch", phase: "on_success", manual: false, branch: "on_success" });
+	assert.equal(listPipelineRunsForStep(step.id).length, 1);
+	assert.equal(posts(workflow.agentName).length, 0);
+	// Renewed: an edit lets it run at once, with the task as edited, the pipeline still once.
+	setUsage("claude", 20, 10);
+	await api("PATCH", `/api/workflows/${workflow.id}/steps/${step.id}`, { description, onSuccessTask: "Reply exactly QA-EDITED-TASK" });
+	await until(() => posts(workflow.agentName).length === 1, "the branch agent ran");
+	assert.match(posts(workflow.agentName)[0]!.body.input ?? "", /QA-EDITED-TASK/);
+	assert.equal(getStep(step.id)?.phase, "on_success");
+	assert.equal(listPipelineRunsForStep(step.id).length, 1, "the pipeline ran once");
+});
+
+test("editing a waiting judge's criteria keeps its phase: the judge runs, the work is not re-run", async () => {
+	const workflow = agentWorkflow();
+	const step = addStep(workflow.id, "Write QA-OK", { acceptanceCriteria: "it says QA-OK" });
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	setUsage("claude", 95, 10);
+	await onStepResult(step.id, { ok: true, result: "QA-OK written", sessionId: "s-edit-judge" }, cfg, log);
+	assert.equal(getActiveQuotaWait(workflow.id)?.operation.kind, "judge");
+	setUsage("claude", 20, 10);
+	await api("PATCH", `/api/workflows/${workflow.id}/steps/${step.id}`, { description: "Write QA-OK", acceptanceCriteria: "it says QA-OK, exactly" });
+	await until(() => posts(workflow.agentName).length === 2, "the judge ran");
+	assert.match(posts(workflow.agentName)[1]!.body.input ?? "", /it says QA-OK, exactly/);
+	assert.equal(getStep(step.id)?.phase, "judge");
+	assert.equal(getStep(step.id)?.result, "QA-OK written");
+});
+
+test("a recheck records the threshold it evaluated", async () => {
+	const { workflow } = await deferredExec();
+	try {
+		saveQuotaSettings({ thresholdPercent: 80 });
+		setUsage("claude", 85, 10);
+		const res = await recheck(workflow.id);
+		assert.equal(res.json.resumed, false);
+		assert.equal(res.json.quotaWait.thresholdPercent, 80);
+		assert.equal(res.json.quotaWait.reason, "claude five_hour 85% > 80%");
+		assert.equal(lastQuotaEvent(workflow.id).threshold_percent, 80);
+	} finally {
+		saveQuotaSettings({ enabled: true, thresholdPercent: 90 });
+	}
 });
