@@ -376,6 +376,22 @@
 	animation: none;
 }
 
+/* A step whose launch waits for quota: the neutral grey of the "Quota wait"
+   badge, dashed like a retry wait — nothing runs, nothing failed, and the hub
+   starts it by itself when the quota allows. No dot (see isLiveState). The pill
+   reads a sentence ("Waiting for quota"), so it is not capitalised. */
+.state_quota_wait {
+	border-style: dashed;
+	border-left-color: var(--gray-500);
+	background: var(--gray-50);
+}
+
+.state_quota_wait .cardState {
+	background: var(--gray-200);
+	color: var(--gray-700);
+	text-transform: none;
+}
+
 /* The failed step a Failure recovery is fixing: the recovery violet (tokens.css). */
 .state_recovering {
 	border-left-color: var(--recovery-500);

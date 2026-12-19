@@ -62,6 +62,10 @@ import type {
 	UiSettings,
 	UiSettingsInput,
 	PermissionsState,
+	QuotaReading,
+	QuotaRecheckResult,
+	QuotaSettings,
+	QuotaSettingsInput,
 	Step,
 	StepConfigInput,
 	StepConversation,
@@ -1294,6 +1298,49 @@ export async function abortRecovery(workflowId: string): Promise<Workflow> {
 		admin: true,
 	});
 	return data.workflow;
+}
+
+/**
+ * Rechecks a workflow's quota wait now (POST …/quota-wait/recheck, contract row
+ * G4): the hub reads the deferred launch's quota with refresh. Still over the
+ * threshold → `{ resumed: false, quotaWait }` (updated); otherwise the deferred
+ * launch starts, once → `{ resumed: true, quotaWait: null }`. A wait the
+ * operator paused only records the reading (Resume launches it). A workflow
+ * without a wait answers 409 `no_quota_wait`. Same permission as Resume.
+ */
+export async function recheckQuotaWait(workflowId: string): Promise<QuotaRecheckResult> {
+	return await request<QuotaRecheckResult>(`/api/workflows/${workflowId}/quota-wait/recheck`, {
+		method: "POST",
+		admin: true,
+	});
+}
+
+/** Settings → Quota: whether launches are checked against the account's quota, and the threshold. */
+export async function getQuotaSettings(): Promise<QuotaSettings> {
+	return await request<QuotaSettings>("/api/settings/quota");
+}
+
+/**
+ * Saves the quota settings (either or both fields). A bad value saves nothing
+ * and answers 400 `invalid_quota_settings`; the write needs the permission of
+ * pausing a workflow (client.workflows.execute or manage).
+ */
+export async function saveQuotaSettings(input: QuotaSettingsInput): Promise<QuotaSettings> {
+	return await request<QuotaSettings>("/api/settings/quota", {
+		method: "PUT",
+		admin: true,
+		body: json(input),
+	});
+}
+
+/**
+ * Both runners' quota readings (GET /api/quota: claude, then codex). `refresh`
+ * bypasses the hub's 60 s cache (?refresh=1). A provider problem is a reading
+ * with status `unavailable` or `stale` and a reason code, never an error.
+ */
+export async function getQuotaReadings(options: { refresh?: boolean } = {}): Promise<QuotaReading[]> {
+	const data = await request<{ readings: QuotaReading[] }>(`/api/quota${options.refresh ? "?refresh=1" : ""}`);
+	return data.readings;
 }
 
 /**

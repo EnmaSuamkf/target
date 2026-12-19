@@ -422,6 +422,69 @@ test("reopen_step reports the hub's refusal as a tool error", async () => {
 	assert.match(reply.result.content[0].text, /step_not_failed/);
 });
 
+// --- usage protection: recheck_quota_wait (contract row S4) ---------------------------
+
+test("recheck_quota_wait is listed with { workflowId } and describes the route, its answers and its 409", async () => {
+	const tool = (await listTools()).find((t) => t.name === "recheck_quota_wait");
+	assert.ok(tool, "recheck_quota_wait is listed");
+	assert.deepEqual(Object.keys(tool.inputSchema.properties), ["workflowId"]);
+	assert.equal(tool.inputSchema.properties.workflowId.type, "string");
+	assert.deepEqual(tool.inputSchema.required, ["workflowId"]);
+	assert.equal(tool.inputSchema.additionalProperties, false);
+	assert.match(tool.description, /POST \/api\/workflows\/:id\/quota-wait\/recheck/);
+	assert.match(tool.description, /\{resumed: false, quotaWait\}/);
+	assert.match(tool.description, /\{resumed: true, quotaWait: null\}/);
+	assert.match(tool.description, /409 no_quota_wait/);
+	assert.match(tool.description, /get_workflow/, "points to where the current wait is read");
+});
+
+test("recheck_quota_wait posts to the hub's recheck route and returns its JSON unchanged", async () => {
+	const still = {
+		resumed: false,
+		quotaWait: {
+			id: "qw-1",
+			runner: "claude",
+			model: "claude-opus-5-5",
+			stepId: "s1",
+			reason: "claude five_hour 95% > 90%",
+			thresholdPercent: 90,
+			blockingWindows: [{ kind: "five_hour", scope: null, usedPercent: 95, resetsAt: "2026-12-19T17:40:00.000Z" }],
+			checks: 2,
+			pausedByOperator: false,
+		},
+	};
+	const { captured, reply } = await callTool("recheck_quota_wait", { workflowId: "wf 1" }, () => ({ payload: still }));
+	assert.equal(captured.length, 1);
+	assert.equal(captured[0].method, "POST");
+	assert.equal(captured[0].url, "/api/workflows/wf%201/quota-wait/recheck");
+	assert.equal(captured[0].auth, "Bearer test-admin-token");
+	assert.equal(captured[0].body, undefined, "no body, like the route expects");
+	assert.equal(reply.result.isError, undefined);
+	assert.deepEqual(JSON.parse(reply.result.content[0].text), still);
+
+	const resumed = await callTool("recheck_quota_wait", { workflowId: "wf-2" }, () => ({ payload: { resumed: true, quotaWait: null } }));
+	assert.deepEqual(JSON.parse(resumed.reply.result.content[0].text), { resumed: true, quotaWait: null });
+});
+
+test("recheck_quota_wait reports the hub's 409 no_quota_wait (and 404) as a tool error", async () => {
+	const { reply } = await callTool("recheck_quota_wait", { workflowId: "idle" }, () => ({ status: 409, payload: { error: "no_quota_wait" } }));
+	assert.equal(reply.result.isError, true);
+	const error = JSON.parse(reply.result.content[0].text);
+	assert.equal(error.error, "hub_error");
+	assert.deepEqual(JSON.parse(error.message), { error: "no_quota_wait" });
+
+	const unknown = await callTool("recheck_quota_wait", { workflowId: "nope" }, () => ({ status: 404, payload: { error: "unknown_workflow" } }));
+	assert.equal(unknown.reply.result.isError, true);
+	assert.match(unknown.reply.result.content[0].text, /unknown_workflow/);
+});
+
+test("recheck_quota_wait without a workflowId is a tool error and calls nothing", async () => {
+	const { captured, reply } = await callTool("recheck_quota_wait", {});
+	assert.equal(reply.result.isError, true);
+	assert.match(reply.result.content[0].text, /missing_workflowId/);
+	assert.equal(captured.length, 0);
+});
+
 test("fail_attempt is listed and posts the reason to the hub's fail-attempt route", async () => {
 	const tools = await listTools();
 	const tool = tools.find((t) => t.name === "fail_attempt");

@@ -145,6 +145,77 @@ beforeEach(() => {
 	resetSyncExecutorState();
 });
 
+test("older server: omit only rejected commands on register, heartbeat and later ticks, then probe again", async (t) => {
+	const mock = createMockSyncServer();
+	const config = { enabled: true, url: MOCK_BASE, token: "", intervalMs: 10_000 };
+	const hubConfig = loadConfig();
+	const now = Date.now();
+	const clock = t.mock.method(Date, "now", () => now);
+	const requests: string[][] = [];
+	const fetchImpl: FetchLike = async (url, init) => {
+		if (url.endsWith("/register") || url.endsWith("/heartbeat")) {
+			const { commands } = JSON.parse(String(init.body)).capabilities;
+			requests.push(commands);
+			if (requests.length === 1) {
+				const field = `capabilities.commands.${commands.indexOf("workflow.quota_recheck")}`;
+				return Response.json({ errors: [{ field, code: "any.only" }] }, { status: 400 });
+			}
+		}
+		return mock.fetchImpl(url, init);
+	};
+	const tick = () => runSyncTick({ config, hubConfig, fetchImpl });
+	await tick();
+	await tick();
+	const full = requests[0]!;
+	assert.ok(full.includes("workflow.quota_recheck"));
+	const reduced = full.filter((command) => command !== "workflow.quota_recheck");
+	assert.deepEqual(requests, [full, reduced, reduced, reduced, reduced]);
+	clock.mock.mockImplementation(() => now + 3_600_001);
+	await tick();
+	assert.deepEqual(requests.slice(5), [full, full]);
+});
+
+test("an already registered client can negotiate commands on heartbeat alone", async () => {
+	const mock = createMockSyncServer();
+	mock.state.clientToken = "existing-token";
+	const config = { enabled: true, url: MOCK_BASE, token: mock.state.clientToken, intervalMs: 10_000 };
+	let attempts = 0;
+	await runSyncTick({
+		config, hubConfig: loadConfig(),
+		fetchImpl: async (url, init) => {
+			assert.ok(!url.endsWith("/register"));
+			if (url.endsWith("/heartbeat") && ++attempts === 1) {
+				return Response.json({ errors: [{ field: "capabilities.commands.0", code: "any.only" }] }, { status: 400 });
+			}
+			return mock.fetchImpl(url, init);
+		},
+	});
+	assert.equal(attempts, 2);
+	const hb = mock.state.heartbeats[0] as { capabilities: { commands: string[] } };
+	assert.ok(!hb.capabilities.commands.includes("workflow.create"));
+	assert.ok(hb.capabilities.commands.includes("workflow.quota_recheck"));
+});
+
+test("registration does not retry unrelated validation errors or loop on repeated rejection", async () => {
+	const config = { enabled: true, url: MOCK_BASE, token: "", intervalMs: 10_000 };
+	const command = { field: "capabilities.commands.0", code: "any.only" };
+	for (const { errors, expectedAttempts } of [
+		{ errors: [command, { field: "name", code: "string.max" }], expectedAttempts: 1 },
+		{ errors: [{ ...command, code: "string.base" }], expectedAttempts: 1 },
+		{ errors: [{ ...command, field: "capabilities.commands.999" }], expectedAttempts: 1 },
+		{ errors: [command], expectedAttempts: 2 },
+	]) {
+		let attempts = 0;
+		const fetchImpl: FetchLike = async () => {
+			attempts++;
+			if (attempts > 2) throw new Error("too many attempts");
+			return Response.json({ errors }, { status: 400 });
+		};
+		await assert.rejects(runSyncTick({ config, hubConfig: loadConfig(), fetchImpl }), /sync register failed \(400\)/);
+		assert.equal(attempts, expectedAttempts);
+	}
+});
+
 test("mock server: register → poll → apply workflow.create → ack → push events", async () => {
 	const mock = createMockSyncServer();
 	const hubCfg = loadConfig();

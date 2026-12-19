@@ -488,8 +488,10 @@ CREATE INDEX IF NOT EXISTS idx_report_pending
         <table>
           <thead><tr><th>Área</th><th><code>kind</code></th><th>Payload (resumen)</th></tr></thead>
           <tbody>
-            <tr><td rowspan="2">Workflows</td><td><code>workflow.created</code> / <code>workflow.renamed</code> / <code>workflow.removed</code></td><td>id, nombre, agente, nº de steps, <code>created_at</code></td></tr>
+            <tr><td rowspan="4">Workflows</td><td><code>workflow.created</code> / <code>workflow.renamed</code> / <code>workflow.removed</code></td><td>id, nombre, agente, nº de steps, <code>created_at</code></td></tr>
             <tr><td><code>workflow.status_changed</code></td><td>id, <code>from</code>→<code>to</code>, si fue manual</td></tr>
+            <tr><td><code>workflow.plan</code></td><td>The whole step list as a snapshot (sent only when it changes), with <code>quota_wait</code>: the current quota wait or <code>null</code> (§7.6)</td></tr>
+            <tr><td><code>workflow.quota_wait</code></td><td>Usage protection: a launch deferred because the account is over its quota threshold — one event per change of the wait (§7.6)</td></tr>
             <tr><td rowspan="3">Steps</td><td><code>step.added</code></td><td>step id, order_index, descripción, <code>manual_review</code>, <code>has_acceptance_criteria</code> — la lista de steps planificada</td></tr>
             <tr><td><code>step.started</code> / <code>step.done</code> / <code>step.failed</code> / <code>step.waiting</code></td><td>step id, order_index, descripción, status, phase, retries, duración</td></tr>
             <tr><td><code>step.judged</code></td><td>veredicto del auto-eval y criterio de aceptación</td></tr>
@@ -627,7 +629,9 @@ X-Target-Version: 0.2.0
             <tr><td><code>workflow.updated</code></td><td><code>name</code>, <code>agent_name</code>, <code>agent</code>, <code>sandbox</code>, <code>image</code>, <code>target_id</code> y <code>milestone_id</code> (el Target y el milestone en que está el workflow, o <code>null</code>) — rename, cambio de runtime, o el workflow entra, cambia o sale de un milestone; también se emite al arrancar el hub para re-anunciar los workflows conocidos (rellena filas de workflows creados antes de que existieran estos campos)</td></tr>
             <tr><td><code>workflow.renamed</code></td><td><code>from</code>, <code>to</code></td></tr>
             <tr><td><code>workflow.removed</code></td><td><code>name</code></td></tr>
-            <tr><td><code>workflow.status_changed</code></td><td><code>from</code>, <code>to</code> (<code>draft|running|paused|waiting|completed|failed</code>), <code>manual</code> (bool). Si <code>to = "failed"</code> ⇒ incluye <code>error</code> (§7.3)</td></tr>
+            <tr><td><code>workflow.status_changed</code></td><td><code>from</code>, <code>to</code> (<code>draft|running|paused|waiting|quota_wait|completed|failed</code>), <code>manual</code> (bool). Si <code>to = "failed"</code> ⇒ incluye <code>error</code> (§7.3). <code>quota_wait</code> is a plain status: a launch waits for quota (§7.6); it is active, never failed</td></tr>
+            <tr><td><code>workflow.plan</code></td><td><code>name</code>, <code>status</code>, <code>status_manual</code>, <code>recovery_model</code>, <code>steps[]</code> (each step as the canvas draws it), <code>quota_wait</code>: <code>null</code>, or the <code>workflow.quota_wait</code> data object below with <code>state: "waiting"</code> (§7.6). A hub older than usage protection milestone 3 sends no <code>quota_wait</code>: read a missing one as <code>null</code></td></tr>
+            <tr><td><code>workflow.quota_wait</code></td><td><code>state</code> (<code>waiting|cleared</code>), <code>outcome</code> (<code>null</code> while waiting; <code>resumed|cancelled</code> when cleared), <code>runner</code> (<code>claude|codex</code>), <code>model</code> (or <code>null</code>), <code>step_id</code>, <code>operation</code> = <code>{kind: exec|judge|retry|timeout_retry|branch|recovery, phase: exec|judge|on_success|on_failure, manual (bool), branch: on_success|on_failure|null}</code>, <code>reason</code> (one line, e.g. <code>"claude five_hour 95% &gt; 90%"</code>), <code>threshold_percent</code>, <code>blocking_windows[]</code> = <code>{kind: five_hour|weekly, scope (model family or null), used_percent (unrounded), resets_at (ISO or null)}</code>, <code>since</code>, <code>next_check_at</code>, <code>last_check_at</code> (ISO), <code>checks</code>, <code>paused_by_operator</code> (bool). One per change of the wait (§7.6)</td></tr>
             <tr><td><code>step.added</code></td><td><code>step_id</code>, <code>order_index</code>, <code>description</code> (recortada a 300 chars), <code>manual_review</code> (bool), <code>has_acceptance_criteria</code> (bool)</td></tr>
             <tr><td><code>step.started</code></td><td><code>step_id</code>, <code>order_index</code>, <code>kind</code> (<code>task|context</code>), <code>phase</code> (<code>exec|judge</code>), <code>use_subagent</code>, <code>attempt</code> (=<code>retry_count</code>+1), <code>max_retries</code></td></tr>
             <tr><td><code>step.done</code></td><td><code>step_id</code>, <code>order_index</code>, <code>duration_ms</code>, <code>retry_count</code>, <code>result_len</code> (longitud del resultado, no el texto)</td></tr>
@@ -760,6 +764,74 @@ X-Target-Version: 0.2.0
           antigüedad/cantidad para que un servidor caído no llene el disco.
         </p>
       </div>
+
+      <h3 id="quota-wait">7.6 &nbsp;Usage protection: quota waits</h3>
+      <p>
+        Before an agent launch the hub reads the selected Claude or Codex account's
+        quota. Above the threshold (90% by default) in an applicable window the launch
+        is deferred: the workflow goes <code>quota_wait</code> and the same operation
+        resumes by itself, once, when the quota allows it (the hub's
+        <code>docs/quota.md</code>, "Dispatch gate and quota_wait"). The server sees
+        the wait three ways; none of them ever carries a token, an email, an account
+        id, a credential path or raw provider output.
+      </p>
+      <ul>
+        <li>
+          <strong><code>workflow.quota_wait</code></strong> (data in §7.2): exactly one
+          event per change of the wait — it starts (<code>waiting</code>), a recheck
+          keeps it (updated <code>reason</code>, <code>blocking_windows</code>,
+          <code>last_check_at</code>, <code>next_check_at</code>, <code>checks</code>),
+          the operator pauses it (<code>paused_by_operator: true</code>) or resumes it
+          (<code>false</code>; the immediate recheck of the resume is an event of its own),
+          the hub re-arms it at boot (one <code>waiting</code> event per wait and per boot),
+          and it clears: <code>cleared</code> with <code>outcome: "resumed"</code> (the
+          deferred operation launched) or <code>"cancelled"</code> (abort, restart,
+          archive, delete, an edit or a deselect of its step, a forced status). Nothing
+          that changes nothing emits one.
+        </li>
+        <li>
+          <strong><code>workflow.plan.quota_wait</code></strong>: the same data object
+          with <code>state: "waiting"</code>, or <code>null</code>. A plan is reported
+          once per change of the wait (start, change, clear), so the latest plan alone
+          tells the current wait even when events were missed. From the moment a recheck
+          claims the wait to launch it, the plan already reads <code>null</code> (the
+          workflow is <code>running</code> again); the <code>cleared</code> event
+          follows once the launch is done.
+        </li>
+        <li>
+          <strong>Remote command <code>workflow.quota_recheck</code></strong>
+          (Remote Sync, listed in the hub's <code>capabilities.commands</code>): the
+          server's "Recheck now". It is addressed and shaped like
+          <code>workflow.resume</code> — the workflow's <code>remote_id</code>, payload
+          <code>{}</code> or <code>{"step_keys": [...]}</code> (accepted and ignored) — and
+          needs the same permission (the server authorizes who may send it; the hub
+          checks nothing beyond the device's <code>sync:write</code> scope, as for every
+          command). The hub runs the same recheck as
+          <code>POST /api/workflows/:id/quota-wait/recheck</code>: one refreshed reading,
+          every applicable window. It acknowledges with
+          <code>POST /api/sync/commands/:id/ack</code>:
+        </li>
+      </ul>
+      <pre><code>// still over the threshold: the wait was updated and kept
+{ "status": "applied", "local_id": "wf-123", "remote_id": "rwf-9",
+  "result": { "resumed": false, "quota_wait": { "state": "waiting", "outcome": null, "runner": "claude", … } } }
+
+// the quota allowed it: the deferred operation was launched, exactly once
+{ "status": "applied", "local_id": "wf-123", "remote_id": "rwf-9",
+  "result": { "resumed": true, "quota_wait": null } }
+
+// the workflow has no quota wait (none, or another recheck already resumed it)
+{ "status": "failed", "remote_id": "rwf-9",
+  "error": { "message": "this workflow has no quota wait to recheck", "code": "no_quota_wait" } }</code></pre>
+      <p>
+        A command racing the hub's own tick, the local recheck route or another
+        recheck launches the deferred operation once (the claim in the hub). A wait
+        the operator paused is only re-read (<code>resumed: false</code>); the
+        operator's Resume (<code>workflow.resume</code>) launches it. The
+        <code>command.ack</code> event carries the error's <code>code</code> but no
+        result data; a re-delivered command id is acknowledged as applied without
+        running again and without <code>result</code>.
+      </p>
 
       <!-- 8 -->
       <h2 id="privacy"><span class="num">8</span>Privacidad y seguridad</h2>

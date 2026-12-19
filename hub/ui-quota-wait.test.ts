@@ -1,9 +1,9 @@
 /**
  * The hub UI and the `quota_wait` workflow status (usage protection, milestone
- * 2 D5): the minimal mapping only — a neutral "Quota wait" badge, an ACTIVE
- * status (not finished, not failed) wherever the UI switches on status, and
- * filters that keep working. The wait panel, its controls and the settings page
- * are a later milestone, and none of them is added here.
+ * 2 D5): the minimal mapping — a neutral "Quota wait" badge, an ACTIVE status
+ * (not finished, not failed) wherever the UI switches on status, and filters
+ * that keep working. The wait panel and its controls (milestone 3) are covered
+ * by hub/ui-quota-wait-panel.test.ts.
  *
  * Pure helpers are imported directly; components are checked at source level,
  * like the other ui-*.test.ts files.
@@ -97,10 +97,8 @@ test("the filters keep working: a 'Quota wait' tab offered only while something 
 	assert.match(filters, /OCCASIONAL_STATUSES[^;]*"quota_wait"/);
 });
 
-test("nothing else of the wait is in the UI yet: no wait panel, settings page or controls", () => {
-	const src = (rel: string) => read(rel);
-	for (const rel of ["src/App.tsx", "src/views/WorkflowDetail.tsx", "src/api/client.ts"]) {
-		const text = src(rel);
-		assert.doesNotMatch(text, /quota-wait\/recheck|settings\/quota|quotaWait/, rel);
-	}
+test("milestone 3 builds on this mapping: the wait panel reads quotaWait and rechecks through the G4 route", () => {
+	assert.match(read("src/api/client.ts"), /\/quota-wait\/recheck/);
+	assert.match(read("src/views/WorkflowDetail.tsx"), /<QuotaWaitPanel/);
+	assert.match(read("src/App.tsx"), /onRecheckQuotaWait=\{handleRecheckQuotaWait\}/);
 });

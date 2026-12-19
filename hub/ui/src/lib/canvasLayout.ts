@@ -81,6 +81,13 @@ export interface CanvasStep {
 	 * draws its card as `recovering` while the recovery runs.
 	 */
 	recovering?: boolean;
+	/**
+	 * The step whose launch waits for quota (the workflow's `quotaWait.stepId`).
+	 * Not a stored status: the step stays `pending` (or `failed` under a deferred
+	 * recovery); this draws its card as `quota_wait` — "Waiting for quota" —
+	 * never running or failed, while it waits.
+	 */
+	quotaWait?: boolean;
 }
 
 /**
@@ -105,6 +112,7 @@ export type CanvasNodeState =
 	| "waiting"
 	| "retrying"
 	| "recovering"
+	| "quota_wait"
 	| "done"
 	| "failed";
 
@@ -223,6 +231,9 @@ const CARD_STATES = new Set<string>(["pending", "queued", "running", "waiting", 
 
 /** The card's own state: the step's status, except that judging is its own word. */
 function cardState(step: CanvasStep): CanvasNodeState {
+	// A launch deferred for quota: whatever the stored status says, nothing runs
+	// and nothing failed while it waits.
+	if (step.quotaWait) return "quota_wait";
 	if (step.recovering && step.status === "failed") return "recovering";
 	if (step.status === "running" && step.phase === "judge") return "judging";
 	// A step in its retry wait is still `pending` in the database. The wait is what
@@ -248,7 +259,9 @@ function judgeState(step: CanvasStep): CanvasNodeState {
 /**
  * Whether a node's state means "there is a job on this right now". A `retrying`
  * card counts: its job will run when the wait ends, so it lights the dot and the
- * arrow into it. It does not count as `running` — nothing is in flight yet.
+ * arrow into it. It does not count as `running` — nothing is in flight yet. A
+ * `quota_wait` card counts the same way: the run is at that step, and its launch
+ * starts when the quota allows (the card itself draws no dot, see WorkflowCanvas).
  */
 function isLive(state: CanvasNodeState): boolean {
 	return (
@@ -257,7 +270,8 @@ function isLive(state: CanvasNodeState): boolean {
 		state === "judging" ||
 		state === "waiting" ||
 		state === "retrying" ||
-		state === "recovering"
+		state === "recovering" ||
+		state === "quota_wait"
 	);
 }
 
@@ -594,6 +608,7 @@ export function focusNodeId(nodes: readonly CanvasNode[]): string | null {
 	const node =
 		byState("running", "judging") ??
 		byState("recovering") ??
+		byState("quota_wait") ??
 		byState("queued") ??
 		byState("waiting") ??
 		byState("pending") ??

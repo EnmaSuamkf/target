@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Workflow } from "../api/types.ts";
 import { ArchivedBadge, Badge, OriginBadge, ScheduleBadge } from "../components/Badge.tsx";
+import { quotaWaitBadgeLabel } from "../lib/quotaWait.ts";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { ProgressBar } from "../components/Progress.tsx";
 import { usePermissions } from "../hooks/usePermissions.ts";
@@ -305,6 +306,8 @@ function WorkflowCard({
 	/** How many workflows its milestone holds (the "k" of "i/k"); null when it is in none. */
 	milestoneSize: number | null;
 }): React.JSX.Element {
+	// "Quota wait · next check 17:41" while a launch waits for quota; undefined otherwise.
+	const quotaLabel = quotaWaitBadgeLabel(workflow);
 	return (
 		<button
 			type="button"
@@ -324,14 +327,28 @@ function WorkflowCard({
 				<span className={styles.cardBadges}>
 					<OriginBadge origin={workflow.origin} />
 					<ArchivedBadge archivedAt={workflow.archivedAt} />
-					<Badge status={workflow.status} manual={workflow.statusManual} manualAt={workflow.statusManualAt} />
+					{!quotaLabel && (
+						<Badge status={workflow.status} manual={workflow.statusManual} manualAt={workflow.statusManualAt} />
+					)}
 				</span>
 			</span>
 
 			{/* Its own line, not beside the status: "Scheduled · next in 14h" or
 			    "Run of <series> · <occurrence>" is long enough that sharing the
-			    title row squeezed the name down to a few letters. */}
+			    title row squeezed the name down to a few letters. A workflow
+			    waiting for quota has its status badge here too, for the same
+			    reason: "Quota wait · next check 17:41" would crush the name. */}
 			<span className={styles.cardSchedule}>
+				{quotaLabel && (
+					<span data-quota-wait-badge>
+						<Badge
+							status={workflow.status}
+							label={quotaLabel}
+							manual={workflow.statusManual}
+							manualAt={workflow.statusManualAt}
+						/>
+					</span>
+				)}
 				<ScheduleBadge workflow={workflow} />
 			</span>
 

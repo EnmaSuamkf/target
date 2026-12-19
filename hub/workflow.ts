@@ -212,6 +212,7 @@ import {
 	listActiveQuotaWaits,
 	publicQuotaWait,
 	quotaUnknownLine,
+	quotaWaitEventData,
 	recordQuotaRecheck,
 	reportQuotaWait,
 	setQuotaDeferralHandler,
@@ -691,8 +692,8 @@ export interface QuotaRecheckResult {
 	quotaWait: PublicQuotaWait | null;
 }
 
-/** Who asked for a recheck (for the log line). */
-export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume";
+/** Who asked for a recheck (for the log line): `remote` is target-server's `workflow.quota_recheck` (sync.ts). */
+export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume" | "remote";
 
 /**
  * The hub's engine context for the paths that clear a wait and must let the
@@ -850,7 +851,10 @@ export async function performQuotaRecheck(
 			lastCheckAt: at,
 			nextCheckAt: at,
 		});
-		if (kept) reportQuotaWait(kept, "waiting");
+		if (kept) {
+			reportQuotaWait(kept, "waiting");
+			writeStatusMd(workflowId);
+		}
 		return { resumed: false, quotaWait: current() };
 	}
 	const claimed = claimQuotaWait(wait.id, at);
@@ -870,7 +874,12 @@ async function resumeClaimedQuotaWait(wait: QuotaWait, cfg: HubConfig, log: Logg
 	// that finds it still claimed at boot and re-arms it (`rearmQuotaWaits`).
 	const finish = (): void => {
 		const done = finishClaimedQuotaWait(wait.id, new Date(_quotaLaunchImpl.clock()).toISOString());
-		if (done) reportQuotaWait(done, "cleared", "resumed");
+		if (!done) return;
+		reportQuotaWait(done, "cleared", "resumed");
+		// The plan already reads `quota_wait: null` from the claim on
+		// (`quotaWaitSnapshot`); this keeps the snapshot in line should anything
+		// of the launch have changed it since, and is a no-op otherwise (digest).
+		if (getWorkflow(done.workflowId)) writeStatusMd(done.workflowId);
 	};
 	const workflow = getWorkflow(wait.workflowId);
 	let step = getStep(wait.stepId);
@@ -1117,8 +1126,10 @@ export function startQuotaWaitTicker(cfg: HubConfig, log: Logger, intervalMs = Q
  * Boot: the persisted waits are re-armed, never cleared (unlike retry waits,
  * whose timers die with the process). Each workflow's badge is put back in line
  * with its wait (`quota_wait`, or `paused` for one the operator paused); a wait
- * whose workflow is gone is cancelled. The first tick (run right after this by
- * the daemon) rechecks the ones whose time passed while the hub was down.
+ * whose workflow is gone is cancelled. Each re-armed wait queues one
+ * `workflow.quota_wait` (`waiting`) and its plan (contract rows S1, S2). The
+ * first tick (run right after this by the daemon) rechecks the ones whose time
+ * passed while the hub was down.
  */
 export function rearmQuotaWaits(log: Logger): QuotaWait[] {
 	const rearmed: QuotaWait[] = [];
@@ -1130,7 +1141,10 @@ export function rearmQuotaWaits(log: Logger): QuotaWait[] {
 			if (!workflow || (wait.operation.kind === "recovery" && wait.replay.recoveryId)) {
 				// Its recovery exists (its own watchdog takes it from here), or there is nothing left to launch.
 				const done = finishClaimedQuotaWait(wait.id, at);
-				if (done) reportQuotaWait(done, "cleared", "resumed");
+				if (done) {
+					reportQuotaWait(done, "cleared", "resumed");
+					if (workflow) writeStatusMd(workflow.id);
+				}
 				continue;
 			}
 			// Otherwise the launch is not known to have happened: the step is held
@@ -1150,6 +1164,11 @@ export function rearmQuotaWaits(log: Logger): QuotaWait[] {
 		}
 		const status: WorkflowStatus = wait.pausedByOperator ? "paused" : "quota_wait";
 		if (workflow.status !== status) setWorkflowStatus(workflow.id, status);
+		// Contract row S1: a boot re-arm is a change of the wait the server hears
+		// of — one `waiting` event per re-armed wait — and the plan follows it
+		// (sent only when it differs from the last one reported, S2).
+		reportQuotaWait(wait, "waiting");
+		writeStatusMd(workflow.id);
 		log(
 			`quota wait ${wait.id} of workflow ${workflow.id} re-armed (${wait.operation.kind} of step ${wait.stepId}${wait.pausedByOperator ? ", paused by the operator" : ""}): ${wait.reason}; next check at ${wait.nextCheckAt}`,
 		);
@@ -1414,7 +1433,9 @@ export function forceWorkflowStatus(workflowId: string, status: OverridableWorkf
 	const wait = getActiveQuotaWait(workflowId);
 	if (wait) {
 		if (status === "paused") {
-			const paused = setQuotaWaitPaused(wait.id, true, new Date(_quotaLaunchImpl.clock()).toISOString());
+			// Only a change is reported (S1): forcing `paused` on a wait already
+			// paused by the operator leaves it as it is.
+			const paused = wait.pausedByOperator ? null : setQuotaWaitPaused(wait.id, true, new Date(_quotaLaunchImpl.clock()).toISOString());
 			if (paused) reportQuotaWait(paused, "waiting");
 		} else {
 			cancelQuotaWait(workflowId, `the operator set the workflow ${status}`, log);
@@ -2267,8 +2288,8 @@ function backfillLegacyReportDigests(): void {
 			const workflow = getWorkflow(id);
 			if (!workflow) continue;
 			const metaDigest = JSON.stringify(workflowReportMeta(workflow));
-			const planDigest = JSON.stringify(planPayload(workflow, listSteps(workflow.id)));
-			setReportedDigests(id, { meta: metaDigest, plan: planDigest });
+			const plan = planDigest(planPayload(workflow, listSteps(workflow.id)));
+			setReportedDigests(id, { meta: metaDigest, plan });
 		} catch {
 			// Best-effort: a workflow that can't be read/serialized just stays
 			// NULL and gets picked up by the normal announce path instead.
@@ -4423,7 +4444,7 @@ export function pauseWorkflow(workflowId: string): Workflow {
 	if (workflow.status === "quota_wait") {
 		setWorkflowStatus(workflowId, "paused");
 		const wait = getActiveQuotaWait(workflowId);
-		const paused = wait ? setQuotaWaitPaused(wait.id, true, new Date(_quotaLaunchImpl.clock()).toISOString()) : null;
+		const paused = wait && !wait.pausedByOperator ? setQuotaWaitPaused(wait.id, true, new Date(_quotaLaunchImpl.clock()).toISOString()) : null;
 		if (paused) reportQuotaWait(paused, "waiting");
 		writeStatusMd(workflowId);
 		const updated = getWorkflow(workflowId);
@@ -4468,7 +4489,9 @@ export async function resumeWorkflow(
 			// the engine continues below as on any Resume.
 			cancelQuotaWait(workflowId, "its step was deselected", log);
 		} else {
-			const unpaused = setQuotaWaitPaused(wait.id, false, new Date(_quotaLaunchImpl.clock()).toISOString());
+			// The operator's resume is one change of the wait (S1); the immediate
+			// recheck below is another, reported by the recheck itself.
+			const unpaused = wait.pausedByOperator ? setQuotaWaitPaused(wait.id, false, new Date(_quotaLaunchImpl.clock()).toISOString()) : null;
 			setWorkflowStatus(workflowId, "quota_wait");
 			if (unpaused) reportQuotaWait(unpaused, "waiting");
 			writeStatusMd(workflowId);
@@ -4904,7 +4927,34 @@ function planPayload(workflow: Workflow, steps: readonly Step[]): Record<string,
 		status_manual: workflow.statusManual === true,
 		recovery_model: workflow.recoveryModel ?? null,
 		steps: steps.map(planStep),
+		// Usage protection (contract row S2): the wait holding the workflow, so the
+		// server's latest snapshot alone tells the current wait. Kept LAST: see `planDigest`.
+		quota_wait: quotaWaitSnapshot(workflow.id),
 	};
+}
+
+/**
+ * The workflow's quota wait as the server sees it (contract rows S2 and S3):
+ * the G5 `workflow.quota_wait` data with state `waiting`, or null. A wait being
+ * launched right now (claimed by a recheck) already reads null: the workflow is
+ * back to `running` and its `cleared` event follows once the launch is done.
+ */
+export function quotaWaitSnapshot(workflowId: string): Record<string, unknown> | null {
+	const wait = getActiveQuotaWait(workflowId);
+	return wait && wait.claimedAt === null ? quotaWaitEventData(wait, "waiting", null) : null;
+}
+
+/**
+ * What a plan is deduplicated by: its JSON, without `quota_wait` while that is
+ * null. A plan without a wait then digests exactly as it did before the field
+ * existed, so the first boot of a hub that learned it does not re-send every
+ * workflow's plan (`announceWorkflows`); a wait starting, changing or clearing
+ * still changes the digest, so each of those goes out once.
+ */
+function planDigest(payload: Record<string, unknown>): string {
+	if (payload.quota_wait !== null && payload.quota_wait !== undefined) return JSON.stringify(payload);
+	const { quota_wait: _none, ...rest } = payload;
+	return JSON.stringify(rest);
 }
 
 /** One step, as the canvas needs to see it (mirrors `CanvasStep` in the UI). */
@@ -4988,7 +5038,7 @@ function reportPlan(workflow: Workflow, steps: readonly Step[]): void {
 	if (!rc.enabled) return;
 	try {
 		const payload = planPayload(workflow, steps);
-		const body = JSON.stringify(payload);
+		const body = planDigest(payload);
 		if (lastPlanDigest.get(workflow.id) === body) return;
 		if (getReportedDigests(workflow.id).plan === body) {
 			lastPlanDigest.set(workflow.id, body);

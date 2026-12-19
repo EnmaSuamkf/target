@@ -1,0 +1,239 @@
+/* Settings → Quota (QuotaSection.tsx). The settings form follows the other
+   sections (SettingsView.module.css); the usage table is this section's own:
+   three columns on a wide screen, one stacked block per runner on a phone. */
+
+.form {
+	display: grid;
+	gap: var(--space-4);
+}
+
+/* A percentage, not a sentence: no need for a full-width field. */
+.threshold {
+	max-width: 8rem;
+}
+
+.usage {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.usageHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+
+.usageTitle {
+	margin: 0;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--text);
+}
+
+.table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+	font-size: var(--text-sm);
+}
+
+.table th {
+	padding: var(--space-2);
+	border-bottom: 1px solid var(--border-strong);
+	text-align: left;
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
+.table th:nth-child(1) {
+	width: 30%;
+}
+
+.table th:nth-child(3) {
+	width: 26%;
+}
+
+.table td {
+	padding: var(--space-3) var(--space-2);
+	border-bottom: 1px solid var(--border);
+	vertical-align: top;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.runner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+}
+
+.runnerName {
+	font-weight: 600;
+	color: var(--text);
+}
+
+.status {
+	display: inline-flex;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--gray-200);
+	background: var(--gray-100);
+	color: var(--gray-700);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	line-height: 1.6;
+	white-space: nowrap;
+}
+
+.status_ok {
+	background: var(--success-50);
+	border-color: var(--success-200);
+	color: var(--success-700);
+}
+
+.status_stale {
+	background: var(--warn-50);
+	border-color: var(--warn-200);
+	color: var(--warn-700);
+}
+
+/* Unavailable is unknown, not a limit: neutral grey, never the danger red. */
+.status_unavailable {
+	background: var(--gray-100);
+	border-color: var(--gray-300);
+	color: var(--gray-700);
+}
+
+.reason,
+.account {
+	margin: var(--space-1) 0 0;
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.reason code {
+	font-size: 0.95em;
+	color: var(--gray-800);
+}
+
+.account {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-2);
+}
+
+.windows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	gap: var(--space-1);
+}
+
+.window {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 var(--space-2);
+	padding: 2px var(--space-2);
+	border-radius: var(--radius-sm);
+	border: 1px solid transparent;
+}
+
+/* Above the saved threshold: the warning amber, the same as a paused wait. */
+.windowAbove {
+	border-color: var(--warn-200);
+	background: var(--warn-50);
+}
+
+.windowName {
+	color: var(--gray-800);
+}
+
+.windowPercent {
+	font-variant-numeric: tabular-nums;
+	color: var(--gray-900);
+}
+
+.windowAbove .windowPercent {
+	color: var(--warn-700);
+}
+
+.windowReset {
+	font-size: var(--text-xs);
+	color: var(--gray-600);
+}
+
+.aboveTag {
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--warn-700);
+}
+
+.none {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.fetched,
+.age {
+	display: block;
+}
+
+.age {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+/* --- phone --- (keep in sync with MOBILE_QUERY in hooks/useIsMobile.ts)
+   Three columns don't fit beside each other: each runner becomes a block, each
+   cell a labelled line. */
+@media (max-width: 768px) {
+	.threshold {
+		max-width: none;
+	}
+
+	.table,
+	.table tbody,
+	.table tr,
+	.table td {
+		display: block;
+		width: 100%;
+	}
+
+	.table thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+
+	.table tr {
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border-strong);
+	}
+
+	.table td {
+		padding: var(--space-2) 0;
+		border-bottom: none;
+	}
+
+	.table td::before {
+		content: attr(data-label);
+		display: block;
+		margin-bottom: 2px;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+
+	.table td:first-child::before {
+		display: none;
+	}
+}

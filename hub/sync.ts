@@ -55,6 +55,7 @@ import {
 	type Workflow,
 } from "./db.ts";
 import { enabledModels, validModelId } from "./model-catalog.ts";
+import { getActiveQuotaWait } from "./quota-wait.ts";
 import { normalizeResourceSelections } from "./rci-selection.ts";
 import {
 	applyTemplateResourcesToWorkflow,
@@ -87,6 +88,8 @@ import {
 	moveStep,
 	operatorWorkdir,
 	pauseWorkflow,
+	quotaWaitSnapshot,
+	recheckQuotaWait,
 	removeStep,
 	removeWorkflow,
 	renameWorkflow,
@@ -139,6 +142,8 @@ export const SYNC_COMMAND_TYPES = [
 	"workflow.start",
 	"workflow.pause",
 	"workflow.resume",
+	// Usage protection (contract row S3): recheck a workflow's quota wait now.
+	"workflow.quota_recheck",
 	"workflow.restart",
 	"workflow.set_selection",
 	"workflow.set_status",
@@ -164,11 +169,31 @@ export interface CommandApplyResult {
 	localId?: string;
 	/** `step.abort` only: the broker kill verdict. */
 	abort?: { result: string; confirmed: boolean };
+	/**
+	 * The command's result data, sent as the ack's `result` (snake_case). Only
+	 * the commands that answer something set it: `workflow.quota_recheck`
+	 * (`{ resumed, quota_wait }`). Absent on a no-op re-delivery.
+	 */
+	result?: Record<string, unknown>;
 	/** True when this command_id was already applied — handler was not re-run. */
 	noop: boolean;
 }
 
-type HandlerResult = { localId?: string; abort?: { result: string; confirmed: boolean } };
+type HandlerResult = { localId?: string; abort?: { result: string; confirmed: boolean }; result?: Record<string, unknown> };
+
+/**
+ * A command refused with a machine-readable code, sent as the ack's
+ * `error.code` next to its message (e.g. `no_quota_wait`). Any other error is
+ * acknowledged with its message only, as before.
+ */
+export class SyncCommandError extends WorkflowError {
+	readonly code: string;
+	constructor(code: string, message: string) {
+		super(message);
+		this.name = "SyncCommandError";
+		this.code = code;
+	}
+}
 
 type CommandHandler = (
 	command: SyncCommand,
@@ -508,6 +533,50 @@ export function syncClientCapabilities() {
 	};
 }
 
+// Older servers validate each advertised command against a closed list, on
+// both register and heartbeat. Retry once, only for explicit command errors.
+// Probe again after an hour so a server upgrade needs no hub restart.
+let commandExclusions: { url: string; until: number; commands: Set<SyncCommandType> } | undefined;
+
+async function postCapabilities(
+	config: SyncConfig,
+	path: "/api/sync/register" | "/api/sync/heartbeat",
+	token: string | null,
+	payload: Record<string, unknown>,
+	fetchImpl: FetchLike,
+	log: SyncTickOptions["log"],
+) {
+	const capabilities = syncClientCapabilities();
+	const excluded = new Set<SyncCommandType>();
+	if (commandExclusions?.url === config.url && commandExclusions.until > Date.now()) {
+		for (const command of commandExclusions.commands) excluded.add(command);
+	}
+	const send = async () => {
+		const commands = capabilities.commands.filter((command) => !excluded.has(command));
+		const body = JSON.stringify({ ...payload, capabilities: { ...capabilities, commands } });
+		// Each attempt needs a fresh device signature over its exact body.
+		const headers = token === null ? { "content-type": "application/json" } : authHeaders(token, "POST", path, body);
+		const res = await syncFetch(syncUrl(config.url, path), { method: "POST", headers, body }, fetchImpl);
+		const errorBody = res.ok ? null : await res.json().catch(() => null);
+		return { res, errorBody, commands };
+	};
+	const first = await send();
+	const errors = first.errorBody?.errors;
+	if (first.res.status !== 400 || !Array.isArray(errors) || !errors.length) return first;
+	for (const error of errors) {
+		const match = typeof error?.field === "string" && /^capabilities\.commands\.(\d+)$/.exec(error.field);
+		const command = match && first.commands[Number(match[1])];
+		if (error?.code !== "any.only" || !command) return first;
+		excluded.add(command);
+	}
+	const retry = await send();
+	if (retry.res.ok) {
+		commandExclusions = { url: config.url, until: Date.now() + 3_600_000, commands: excluded };
+		logMessage(log, `remote sync: server does not support ${[...excluded].join(", ")}. Retrying these capabilities in one hour.`);
+	}
+	return retry;
+}
+
 function parseResourceEnvelope(payload: Record<string, unknown>): {
 	id: string;
 	name: string;
@@ -542,29 +611,22 @@ async function ensureRegistered(
 	const device = remoteAuth("sync:write").kind === "device";
 	if (!device && config.token.length > 0) return config.token;
 	const instanceId = getOrCreateInstanceId(process.env.TARGET_INSTANCE_ID ?? null);
-	const body = JSON.stringify({
-		name: osHostname(),
-		instance_id: instanceId,
-		version: TARGET_VERSION,
-		capabilities: syncClientCapabilities(),
-	});
 	let res: Response;
+	let errorBody: unknown;
 	try {
-		res = await syncFetch(
-			syncUrl(config.url, "/api/sync/register"),
-			{
-				method: "POST",
-				headers: device ? authHeaders("", "POST", "/api/sync/register", body) : { "content-type": "application/json" },
-				body,
-			},
+		({ res, errorBody } = await postCapabilities(
+			config,
+			"/api/sync/register",
+			device ? "" : null,
+			{ name: osHostname(), instance_id: instanceId, version: TARGET_VERSION },
 			fetchImpl,
-		);
+			log,
+		));
 	} catch {
 		if (device) setDeviceLinkRemoteState("temporarily_disconnected", "remote_transport_unavailable");
 		logMessage(log, "remote sync registration failed at /api/sync/register (transport)", "warning");
 		throw new Error("sync register transport failed");
 	}
-	const errorBody = !res.ok ? await res.json().catch(() => null) : null;
 	const errorCode = errorBody && typeof errorBody === "object" ? (errorBody as { error?: unknown }).error : undefined;
 	handleDeviceAuthResponse(res.status, errorCode);
 	if (!res.ok) {
@@ -607,6 +669,7 @@ async function sendHeartbeat(
 	config: SyncConfig,
 	token: string,
 	fetchImpl: FetchLike,
+	log: SyncTickOptions["log"],
 ): Promise<void> {
 	const activeRemoteIds = listWorkflows()
 		.filter(
@@ -616,21 +679,18 @@ async function sendHeartbeat(
 				(w.status === "running" || w.status === "waiting" || w.status === "recovering" || w.status === "quota_wait"),
 		)
 		.map((w) => w.remoteId as string);
-	const body = JSON.stringify({
-		status: clientAvailability(),
-		version: TARGET_VERSION,
-		instance_id: getOrCreateInstanceId(process.env.TARGET_INSTANCE_ID ?? null),
-		active_remote_ids: activeRemoteIds,
-		capabilities: syncClientCapabilities(),
-	});
-	const res = await syncFetch(
-		syncUrl(config.url, "/api/sync/heartbeat"),
+	const { res } = await postCapabilities(
+		config,
+		"/api/sync/heartbeat",
+		token,
 		{
-			method: "POST",
-			headers: authHeaders(token, "POST", "/api/sync/heartbeat", body),
-			body,
+			status: clientAvailability(),
+			version: TARGET_VERSION,
+			instance_id: getOrCreateInstanceId(process.env.TARGET_INSTANCE_ID ?? null),
+			active_remote_ids: activeRemoteIds,
 		},
 		fetchImpl,
+		log,
 	);
 	handleDeviceAuthResponse(res.status);
 	if (!res.ok) {
@@ -678,13 +738,16 @@ async function ackCommand(
 	config: SyncConfig,
 	token: string,
 	command: SyncCommand,
-	result: { status: "applied" | "failed"; localId?: string; error?: string },
+	result: { status: "applied" | "failed"; localId?: string; error?: string; errorCode?: string; result?: Record<string, unknown> },
 	fetchImpl: FetchLike,
 ): Promise<void> {
 	const body: Record<string, unknown> = { status: result.status };
 	if (result.localId) body.local_id = result.localId;
 	if (command.remote_id) body.remote_id = command.remote_id;
-	if (result.error) body.error = { message: result.error };
+	// A command's result data (`workflow.quota_recheck`: { resumed, quota_wait }).
+	if (result.result) body.result = result.result;
+	const error = result.error ? { message: result.error, ...(result.errorCode ? { code: result.errorCode } : {}) } : null;
+	if (error) body.error = error;
 	const encoded = JSON.stringify(body);
 	const path = `/api/sync/commands/${command.id}/ack`;
 	const res = await syncFetch(
@@ -702,7 +765,9 @@ async function ackCommand(
 		payload: {
 			command_id: command.id,
 			status: result.status === "applied" ? "acked" : "failed",
-			...(result.error ? { error: { message: result.error } } : {}),
+			// The `command.ack` event carries no result data: the server's schema
+			// for it has no such field. The error's code rides along.
+			...(error ? { error } : {}),
 		},
 	});
 }
@@ -1194,6 +1259,33 @@ const COMMAND_HANDLERS: Record<SyncCommandType, CommandHandler> = {
 		workflowStatusCache.set(updated.id, updated.status);
 		return { localId: updated.id };
 	},
+	// Usage protection (contract row S3): the server's "Recheck now". Addressed,
+	// shaped and permitted like `workflow.resume` (its remote_id, an optional
+	// `step_keys` the recheck has no use for, no hub-side permission beyond the
+	// device's sync scope that every command needs). It runs the recheck of
+	// POST /api/workflows/:id/quota-wait/recheck (contract row G4): one refreshed
+	// reading, every applicable window; still over → the wait is updated and
+	// kept; otherwise the deferred operation is launched, exactly once even when
+	// the hub's own tick rechecks at the same moment (the claim in
+	// `performQuotaRecheck`). Acked with `{ resumed, quota_wait }` (quota_wait:
+	// the G5 data object, state "waiting", or null); no wait → failed with
+	// `no_quota_wait`.
+	"workflow.quota_recheck": async (command, hubConfig, log) => {
+		const workflow = resolveLocalWorkflow(command.remote_id);
+		if (command.payload.step_keys !== undefined && !Array.isArray(command.payload.step_keys)) {
+			throw new WorkflowError("step_keys must be an array of step keys");
+		}
+		if (!getActiveQuotaWait(workflow.id)) {
+			throw new SyncCommandError("no_quota_wait", "this workflow has no quota wait to recheck");
+		}
+		const outcome = await recheckQuotaWait(workflow.id, hubConfig, (m) => logMessage(log, m), "remote");
+		const after = getWorkflow(workflow.id);
+		if (after) workflowStatusCache.set(after.id, after.status);
+		return {
+			localId: workflow.id,
+			result: { resumed: outcome.resumed, quota_wait: outcome.resumed ? null : quotaWaitSnapshot(workflow.id) },
+		};
+	},
 	"workflow.restart": async (command, hubConfig, log) => {
 		const workflow = resolveLocalWorkflow(command.remote_id);
 		const stepIds = resolveRunStepIds(command.remote_id, command.payload);
@@ -1476,20 +1568,27 @@ export async function runSyncTick(options: SyncTickOptions = {}): Promise<void> 
 	if (remoteAuth("sync:write").kind === "device") token = await ensureRegistered(config, fetchImpl, log);
 	else if (!token) token = await ensureRegistered(config, fetchImpl, log);
 
-	await sendHeartbeat(config, token, fetchImpl);
+	await sendHeartbeat(config, token, fetchImpl, log);
 
 	const commands = await pollCommands(config, token, fetchImpl);
 	for (const command of commands) {
 		try {
 			const result = await executeSyncCommand(command, hubConfig, log);
-			await ackCommand(config, token, command, { status: "applied", localId: result.localId }, fetchImpl);
+			await ackCommand(
+				config,
+				token,
+				command,
+				{ status: "applied", localId: result.localId, ...(result.result ? { result: result.result } : {}) },
+				fetchImpl,
+			);
 			if (!result.noop) {
 				logMessage(log, `sync applied ${command.type} for remote ${command.remote_id}`);
 			}
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			logMessage(log, `sync command ${command.id} failed: ${message}`, "warning");
-			await ackCommand(config, token, command, { status: "failed", error: message }, fetchImpl);
+			const errorCode = err instanceof SyncCommandError ? err.code : undefined;
+			await ackCommand(config, token, command, { status: "failed", error: message, ...(errorCode ? { errorCode } : {}) }, fetchImpl);
 		}
 	}
 
@@ -1514,6 +1613,7 @@ export function initSyncStateCache(): void {
 
 /** Reset in-memory sync state and the applied-command ledger (tests). */
 export function resetSyncExecutorState(): void {
+	commandExclusions = undefined;
 	workflowStatusCache.clear();
 	stepStatusCache.clear();
 	scheduleSnapshotCache.clear();

@@ -4,6 +4,7 @@ import type { CanvasEdge, CanvasNode } from "../lib/canvasLayout.ts";
 import { edgePath, focusNodeId, layoutWorkflow } from "../lib/canvasLayout.ts";
 import { StandaloneMark } from "../components/StandaloneMark.tsx";
 import { queuedCanvasLabel, queuedReasonLabel, queuedStepTooltip, retryCanvasLabel } from "../lib/format.ts";
+import { QUOTA_WAIT_STEP_LABEL } from "../lib/quotaWait.ts";
 import { STANDALONE_TITLE } from "../lib/standalone.ts";
 import styles from "./WorkflowCanvas.module.css";
 
@@ -74,21 +75,30 @@ export function WorkflowCanvas({
 	onOpenStep,
 	/** The failed step a running Failure recovery is working on; its card reads `recovering`. */
 	recoveringStepId = null,
+	/** The step whose launch waits for quota; its card reads "Waiting for quota". */
+	quotaWaitStepId = null,
 }: {
 	steps: Step[];
 	selectedIds: ReadonlySet<string>;
 	onOpenStep: (stepId: string) => void;
 	recoveringStepId?: string | null;
+	quotaWaitStepId?: string | null;
 }): React.JSX.Element {
 	const graph = useMemo(
 		() =>
 			layoutWorkflow(
-				recoveringStepId
-					? steps.map((step) => (step.id === recoveringStepId ? { ...step, recovering: true } : step))
+				recoveringStepId || quotaWaitStepId
+					? steps.map((step) =>
+							step.id === recoveringStepId
+								? { ...step, recovering: true }
+								: step.id === quotaWaitStepId
+									? { ...step, quotaWait: true }
+									: step,
+						)
 					: steps,
 				selectedIds,
 			),
-		[steps, selectedIds, recoveringStepId],
+		[steps, selectedIds, recoveringStepId, quotaWaitStepId],
 	);
 	const stepById = useMemo(() => new Map(steps.map((s) => [s.id, s])), [steps]);
 	const [zoomIndex, setZoomIndex] = useState(DEFAULT_ZOOM_INDEX);
@@ -291,11 +301,15 @@ function StepCard({
 	const queued = node.state === "queued";
 	// A step in its retry wait reads its countdown (plan D6), not the bare state name.
 	const retrying = node.state === "retrying";
+	// A step whose launch waits for quota reads it in words, like the list.
+	const quotaWaiting = node.state === "quota_wait";
 	const stateText = queued && step
 		? queuedCanvasLabel(step.queuedAt)
 		: retrying && step?.retryAt
 			? retryCanvasLabel(step.retryAt, Date.now())
-			: node.state;
+			: quotaWaiting
+				? QUOTA_WAIT_STEP_LABEL
+				: node.state;
 	const stateTitle = queued && step ? queuedStepTooltip(step.manualRun) : undefined;
 	return (
 		<button
@@ -470,6 +484,10 @@ function JudgeCircle({ node, onOpen }: { node: CanvasNode; onOpen: (stepId: stri
 	);
 }
 
+/**
+ * Whether a node pulses its dot. Not `quota_wait`: nothing runs while a launch
+ * waits for quota (the workflow badge has no dot either).
+ */
 function isLiveState(state: CanvasNode["state"]): boolean {
 	return (
 		state === "running" ||

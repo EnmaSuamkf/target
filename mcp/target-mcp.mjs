@@ -761,6 +761,18 @@ const TOOLS = [
 			}),
 	},
 	{
+		name: "recheck_quota_wait",
+		description:
+			"Recheck a workflow's quota wait now (usage protection; POST /api/workflows/:id/quota-wait/recheck, same permission as resume_workflow). A launch the hub deferred because the selected Claude/Codex account was over its quota threshold waits in the workflow's quotaWait (see get_workflow) and is rechecked on its own at nextCheckAt; this rechecks it at once: one refreshed reading, every applicable window. Still over → {resumed: false, quotaWait} with the wait updated (reason, blockingWindows, lastCheckAt, nextCheckAt, checks); otherwise the deferred step is launched, exactly once → {resumed: true, quotaWait: null}. A wait the operator paused is only re-read: resume_workflow launches it. A workflow without a wait is a tool error 409 no_quota_wait; an unknown workflow 404 unknown_workflow.",
+		inputSchema: {
+			type: "object",
+			properties: { workflowId: { type: "string", description: "The workflow whose quota wait to recheck." } },
+			required: ["workflowId"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("POST", `/api/workflows/${enc(pickString(a, "workflowId", true))}/quota-wait/recheck`),
+	},
+	{
 		name: "restart_workflow",
 		description: "Reset all steps and start over (refused with 409 scheduled_armed on the armed next run of a schedule)",
 		inputSchema: {

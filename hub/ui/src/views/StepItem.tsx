@@ -13,6 +13,7 @@ import { OVERRIDABLE_STEP_STATUSES } from "../api/types.ts";
 import { Badge, RecoveryMarker } from "../components/Badge.tsx";
 import { RecoveryFields } from "../components/RecoveryFields.tsx";
 import { parseMaxRecoveries } from "../lib/recovery.ts";
+import { quotaStepBadge } from "../lib/quotaWait.ts";
 import { CommandRunPanel } from "./CommandRunPanel.tsx";
 import { BranchAgentFields, CommandStepFields } from "./CommandStepFields.tsx";
 import { ExpandableTextarea } from "../components/ExpandableTextarea.tsx";
@@ -142,6 +143,7 @@ export function StepItem({
 	archived = false,
 	scheduledArmed = false,
 	workflowRecovering = false,
+	quotaWaitStepId = null,
 	busy,
 }: {
 	step: Step;
@@ -189,6 +191,12 @@ export function StepItem({
 	 * recovering is the workflow's `recovery.stepId`.
 	 */
 	workflowRecovering?: boolean | { stepId: string };
+	/**
+	 * The step whose launch waits for quota (the workflow's `quotaWait.stepId`),
+	 * or null. That step reads "Waiting for quota" — never running or failed —
+	 * while it waits (usage protection, docs/quota.md).
+	 */
+	quotaWaitStepId?: string | null;
 	busy: boolean;
 }): React.JSX.Element {
 	const [editing, setEditing] = useState(false);
@@ -247,9 +255,16 @@ export function StepItem({
 	// A pending step with a due time is in its retry wait (plan D6): the badge
 	// reads the countdown and takes the `retrying` colour. The status is still `pending`.
 	const retryAt = step.status === "pending" ? step.retryAt : null;
-	const badgeStatus = recoveringThis ? "recovering" : retryAt ? "retrying" : step.status;
+	// The deferred launch of a quota wait reads "Waiting for quota" over the
+	// stored status (a deferred recovery's step is still `failed`, a deferred
+	// judge is back to `pending`). It never meets `recoveringThis`: a recovery
+	// that waits for quota has not started, so the workflow is not `recovering`.
+	const quotaBadge = quotaStepBadge(quotaWaitStepId, step.id);
+	const badgeStatus = recoveringThis ? "recovering" : quotaBadge ? quotaBadge.status : retryAt ? "retrying" : step.status;
 	const statusLabel = recoveringThis
 		? "recovering"
+		: quotaBadge
+		? quotaBadge.label
 		: retryAt
 		? retryListLabel(retryAt, Date.now())
 		: !running
@@ -292,7 +307,7 @@ export function StepItem({
 		<li
 			className={`${styles.step} ${running ? styles.stepRunning : ""} ${waiting ? styles.stepWaiting : ""} ${
 				recoveringThis ? styles.stepRecovering : ""
-			}`}
+			} ${quotaBadge ? styles.stepQuotaWait : ""}`}
 			data-step-id={step.id}
 		>
 			<div className={styles.head}>
@@ -391,6 +406,13 @@ export function StepItem({
 				)}
 				<Badge status={badgeStatus} label={statusLabel} manual={step.statusManual} manualAt={step.statusManualAt} />
 			</div>
+
+			{quotaBadge && (
+				<p className={styles.quotaWaitNote} role="status" data-step-quota-wait>
+					This step&rsquo;s launch waits for the account&rsquo;s quota. The hub starts it once, by itself, when the
+					quota allows — see Quota wait above.
+				</p>
+			)}
 
 			{recoveringThis && (
 				<p className={styles.recoveringNote} role="status" data-step-recovering>

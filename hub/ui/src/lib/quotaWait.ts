@@ -1,0 +1,242 @@
+/**
+ * Pure helpers behind the hub UI of a quota wait (usage protection, milestone 3,
+ * contract row S5): the workflow detail's Quota wait panel
+ * (views/QuotaWaitPanel.tsx), the deferred step's "Waiting for quota" label in
+ * the step list and on the canvas, the list badge's "next check HH:MM", the
+ * Targets view's "waiting for quota" hint, and what a "Recheck now" answered.
+ *
+ * The wait itself is the hub's (`quotaWait` on every workflow, docs/quota.md
+ * "The wait on the API"); nothing here decides anything about it. Kept free of
+ * React and the DOM so the hub's node:test suite can drive it
+ * (hub/ui-quota-wait-panel.test.ts). Every clock is a parameter.
+ */
+import type {
+	QuotaBlockingWindow,
+	QuotaRecheckResult,
+	QuotaWait,
+	QuotaWaitOperation,
+	TargetMilestone,
+	Workflow,
+	WorkflowStatus,
+} from "../api/types.ts";
+import { formatCountdown } from "./format.ts";
+
+/** The deferred step's status text, in the step list and on its canvas card. */
+export const QUOTA_WAIT_STEP_LABEL = "Waiting for quota";
+/** Shown in the panel while the operator has the wait paused. */
+export const QUOTA_WAIT_PAUSED_LABEL = "Paused by operator";
+/** The Targets view's hint on a milestone whose workflow waits for quota. */
+export const MILESTONE_QUOTA_HINT = "waiting for quota";
+
+type WithWait = { quotaWait?: QuotaWait | null };
+
+/** Whether the detail shows the Quota wait panel: exactly while the hub reports a wait. */
+export function showQuotaWaitPanel(workflow: WithWait): boolean {
+	return Boolean(workflow.quotaWait);
+}
+
+/** The step whose launch waits for quota, or null. */
+export function quotaWaitStepId(workflow: WithWait): string | null {
+	return workflow.quotaWait?.stepId ?? null;
+}
+
+/** Whether `stepId` is the deferred step: it reads "Waiting for quota", never running or failed. */
+export function isQuotaWaitStep(workflow: WithWait, stepId: string): boolean {
+	return quotaWaitStepId(workflow) === stepId;
+}
+
+/**
+ * The status pill of a step in the list: the deferred step reads "Waiting for
+ * quota" in the neutral `quota_wait` colour, whatever its stored status — a
+ * deferred judge or branch agent is back to `pending`, a deferred recovery's
+ * step is still `failed` — so it never reads running or failed while it waits.
+ * Null for every other step (it keeps its own pill). `deferredStepId` is
+ * `quotaWaitStepId(workflow)`.
+ */
+export function quotaStepBadge(deferredStepId: string | null | undefined, stepId: string): { status: "quota_wait"; label: string } | null {
+	return deferredStepId && deferredStepId === stepId ? { status: "quota_wait", label: QUOTA_WAIT_STEP_LABEL } : null;
+}
+
+const pad = (n: number): string => String(n).padStart(2, "0");
+
+function parse(iso: string | null | undefined): Date | null {
+	if (!iso) return null;
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Local `HH:MM` (24 h) of an ISO time, or "" when there is none. */
+export function clockTime(iso: string | null | undefined): string {
+	const date = parse(iso);
+	return date ? `${pad(date.getHours())}:${pad(date.getMinutes())}` : "";
+}
+
+/**
+ * Local date and 24 h time of an ISO time: "Dec 19, 17:41", or with seconds
+ * "Dec 19, 17:41:05" — the panel's since, last check and next check carry the
+ * seconds so a recheck within the same minute still shows a new last check.
+ */
+export function quotaDateTime(iso: string | null | undefined, withSeconds = false): string {
+	const date = parse(iso);
+	if (!date) return "";
+	const day = date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+	const time = `${pad(date.getHours())}:${pad(date.getMinutes())}${withSeconds ? `:${pad(date.getSeconds())}` : ""}`;
+	return `${day}, ${time}`;
+}
+
+/**
+ * Time left until the next check, from the caller's clock: `seconds` rounded
+ * up, 0 once it is due (never negative).
+ */
+export function quotaCountdown(nextCheckAt: string, nowMs: number): { due: boolean; seconds: number } {
+	const remainingMs = Date.parse(nextCheckAt) - nowMs;
+	if (!(remainingMs > 0)) return { due: true, seconds: 0 };
+	return { due: false, seconds: Math.ceil(remainingMs / 1000) };
+}
+
+/**
+ * The live countdown beside the next check: "in 1h 02m", "in 4m 05s", "in 12s";
+ * "due — the hub checks within 30 s" once the time has come (its tick runs every
+ * 30 s); and, while the operator has it paused, that nothing is checked on its
+ * own (the tick skips a paused wait; Resume rechecks at once).
+ */
+export function quotaCountdownLabel(wait: Pick<QuotaWait, "nextCheckAt" | "pausedByOperator">, nowMs: number): string {
+	if (wait.pausedByOperator) return "paused: not checked until Resume";
+	const { due, seconds } = quotaCountdown(wait.nextCheckAt, nowMs);
+	return due ? "due — the hub checks within 30 s" : `in ${formatCountdown(seconds)}`;
+}
+
+/**
+ * A used percentage as the provider gave it: whole numbers bare ("95%"),
+ * fractions with up to two decimals ("90.4%", "90.04%"). Never rounded to a
+ * whole number: 90.4 is over a threshold of 90, and "90%" would say it is not.
+ */
+export function formatUsedPercent(value: number): string {
+	if (!Number.isFinite(value)) return "?%";
+	if (Number.isInteger(value)) return `${value}%`;
+	return `${value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}%`;
+}
+
+/** A window's name: its kind, with its model scope when it has one ("weekly · opus"). */
+export function quotaWindowName(window: Pick<QuotaBlockingWindow, "kind" | "scope">): string {
+	return window.scope ? `${window.kind} · ${window.scope}` : window.kind;
+}
+
+/** When a window resets: "resets Dec 19, 17:40", or that the provider did not say. */
+export function quotaWindowReset(window: Pick<QuotaBlockingWindow, "resetsAt">): string {
+	const when = quotaDateTime(window.resetsAt);
+	return when ? `resets ${when}` : "no reset time given";
+}
+
+/** One blocking window on one line: "five_hour 95% · resets Dec 19, 17:40". */
+export function quotaWindowLabel(window: QuotaBlockingWindow): string {
+	return `${quotaWindowName(window)} ${formatUsedPercent(window.usedPercent)} · ${quotaWindowReset(window)}`;
+}
+
+/** What was deferred, in words: "its judge", "a retry after a timeout (▶ run)". */
+export function quotaOperationLabel(operation: QuotaWaitOperation): string {
+	const what: Record<QuotaWaitOperation["kind"], string> = {
+		exec: "its work",
+		judge: "its judge",
+		retry: "a retry after the judge's rejection",
+		timeout_retry: "a retry after a timeout",
+		branch: operation.branch === "on_failure" ? "its on-failure agent" : "its on-success agent",
+		recovery: "the Failure recovery agent",
+	};
+	return `${what[operation.kind] ?? operation.kind}${operation.manual ? " (▶ run)" : ""}`;
+}
+
+/**
+ * The status badge text of a workflow in the lists: "Quota wait · next check
+ * 17:41" while it waits for quota, plain "Quota wait" when the hub did not send
+ * the wait (an older hub), and undefined for every other status — the badge
+ * then keeps its own text.
+ */
+export function quotaWaitBadgeLabel(workflow: { status: WorkflowStatus; quotaWait?: QuotaWait | null }): string | undefined {
+	if (workflow.status !== "quota_wait") return undefined;
+	const next = clockTime(workflow.quotaWait?.nextCheckAt);
+	return next ? `Quota wait · next check ${next}` : "Quota wait";
+}
+
+/** Each listed workflow's wait by id, for the Targets view (its milestone rows carry no wait). */
+export function quotaWaitsById(workflows: readonly (WithWait & { id: string })[]): Map<string, QuotaWait> {
+	const byId = new Map<string, QuotaWait>();
+	for (const w of workflows) if (w.quotaWait) byId.set(w.id, w.quotaWait);
+	return byId;
+}
+
+/**
+ * The Targets view's hint on a milestone: "waiting for quota" while one of its
+ * workflows is `quota_wait`, "waiting for quota (paused)" when the only waits
+ * are ones the operator paused, null otherwise. The milestone's status itself
+ * is the hub's, which counts a `quota_wait` workflow as active, so such a
+ * milestone shows running (never failed or done) beside this hint
+ * (targets-store.ts `deriveMilestoneStatus`).
+ */
+export function milestoneQuotaHint(
+	milestone: Pick<TargetMilestone, "workflows">,
+	waits: ReadonlyMap<string, QuotaWait> = new Map(),
+): string | null {
+	if (milestone.workflows.some((w) => w.status === "quota_wait")) return MILESTONE_QUOTA_HINT;
+	if (milestone.workflows.some((w) => waits.get(w.id)?.pausedByOperator)) return `${MILESTONE_QUOTA_HINT} (paused)`;
+	return null;
+}
+
+// --- Recheck now ------------------------------------------------------------
+
+/** What a "Recheck now" ended in, as the panel reports it. */
+export type QuotaRecheckOutcome =
+	| { kind: "resumed" }
+	| { kind: "waiting"; nextCheckAt: string; checks: number; paused: boolean }
+	/** The wait was already gone (409 `no_quota_wait`): the view just refreshes. */
+	| { kind: "gone" }
+	| { kind: "error"; message: string };
+
+/** The 200 of the recheck route as an outcome. */
+export function recheckOutcomeFromResult(result: QuotaRecheckResult): QuotaRecheckOutcome {
+	if (result.resumed) return { kind: "resumed" };
+	if (!result.quotaWait) return { kind: "gone" };
+	return {
+		kind: "waiting",
+		nextCheckAt: result.quotaWait.nextCheckAt,
+		checks: result.quotaWait.checks,
+		paused: result.quotaWait.pausedByOperator,
+	};
+}
+
+/**
+ * A failed recheck as an outcome, from the HTTP status (0 when the hub did not
+ * answer) and the hub's `error` code. A 409 `no_quota_wait` is not an error to
+ * show: the wait ended meanwhile (another recheck or the hub's own tick resumed
+ * it), and a refresh says so.
+ */
+export function recheckOutcomeFromError(status: number, code: string): QuotaRecheckOutcome {
+	if (status === 409 && code === "no_quota_wait") return { kind: "gone" };
+	if (status === 404) return { kind: "error", message: "Recheck failed: this workflow no longer exists." };
+	if (status === 403) return { kind: "error", message: "Recheck failed: your role does not allow it (requires client.workflows.execute)." };
+	if (status === 401) return { kind: "error", message: "Recheck failed: log in again (admin token missing or invalid)." };
+	if (status === 0) return { kind: "error", message: `Recheck failed: the hub did not answer${code ? ` (${code})` : ""}.` };
+	return { kind: "error", message: `Recheck failed: ${code || `HTTP ${status}`}.` };
+}
+
+/** The line the panel shows under its facts after a recheck, or null for nothing to say. */
+export function recheckOutcomeMessage(outcome: QuotaRecheckOutcome | null): { tone: "success" | "muted" | "error"; text: string } | null {
+	if (!outcome) return null;
+	switch (outcome.kind) {
+		case "resumed":
+			return { tone: "success", text: "Resumed: the quota allows it, so the deferred launch has started." };
+		case "waiting":
+			return outcome.paused
+				? { tone: "muted", text: "Still waiting (paused by operator): the reading was recorded. Resume rechecks and launches it once the quota allows." }
+				: { tone: "muted", text: `Still waiting: next check ${quotaDateTime(outcome.nextCheckAt, true)}.` };
+		case "gone":
+			return null;
+		case "error":
+			return { tone: "error", text: outcome.message };
+	}
+}
+
+/** The workflow statuses whose detail offers the panel's Pause (the hub pauses a `quota_wait` workflow). */
+export function quotaWaitPausable(workflow: Pick<Workflow, "status">): boolean {
+	return workflow.status === "quota_wait";
+}

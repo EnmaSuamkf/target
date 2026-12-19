@@ -15,9 +15,9 @@
 /**
  * `quota_wait` (usage protection): an agent launch was deferred because the
  * selected Claude/Codex account is over its quota threshold; the hub resumes it
- * by itself once the quota allows it. Active, never finished or failed. The UI
- * only shows it as a neutral "Quota wait" badge (the wait panel and its
- * controls are a later milestone).
+ * by itself once the quota allows it. Active, never finished or failed. Shown as
+ * a neutral "Quota wait" badge, and the workflow's `quotaWait` (below) feeds the
+ * detail's Quota wait panel (views/QuotaWaitPanel.tsx).
  */
 export type WorkflowStatus = "draft" | "running" | "paused" | "waiting" | "recovering" | "quota_wait" | "completed" | "failed";
 
@@ -380,8 +380,123 @@ export interface Workflow {
 	milestone?: MilestoneRef | null;
 	milestoneOrder?: number | null;
 	plannerOf?: { id: string; name: string } | null;
+	/**
+	 * The launch deferred for quota (docs/quota.md, contract row G3), or null when
+	 * none waits. Set while the workflow is `quota_wait`, and kept, with
+	 * `pausedByOperator`, while the operator has it paused. Absent on a hub that
+	 * predates usage protection.
+	 */
+	quotaWait?: QuotaWait | null;
 	createdAt: string;
 	updatedAt: string;
+}
+
+// --- Usage protection: the quota wait (hub/quota-wait.ts, docs/quota.md) ------
+
+/** The runners whose quota the hub reads (hub/quota.ts `QUOTA_RUNNERS`). */
+export type QuotaRunner = "claude" | "codex";
+/** A usage window: the account's 5-hour window or its weekly one. */
+export type QuotaWindowKind = "five_hour" | "weekly";
+
+/** One window over the threshold when the wait was last checked. */
+export interface QuotaBlockingWindow {
+	kind: QuotaWindowKind;
+	/** A model family the window is limited to (e.g. `opus`), or null for the whole account. */
+	scope: string | null;
+	/** The provider's unrounded value (90.4 is over 90). */
+	usedPercent: number;
+	/** When the window resets (ISO 8601 UTC), or null when the provider did not say. */
+	resetsAt: string | null;
+}
+
+/** What was deferred: the step's own work, its judge, a retry, a branch agent, a recovery. */
+export interface QuotaWaitOperation {
+	kind: "exec" | "judge" | "retry" | "timeout_retry" | "branch" | "recovery";
+	phase: "exec" | "judge" | "on_success" | "on_failure";
+	/** A ▶ run (outside the sequential engine). */
+	manual: boolean;
+	branch: "on_success" | "on_failure" | null;
+}
+
+/** A workflow's quota wait as the API serialises it (`publicQuotaWait`), without the replay data. */
+export interface QuotaWait {
+	id: string;
+	runner: QuotaRunner;
+	model: string | null;
+	/** An opaque hash of the account, never an email or an id. */
+	accountKey: string | null;
+	/** The deferred step. */
+	stepId: string;
+	operation: QuotaWaitOperation;
+	/** One line, e.g. "claude five_hour 91% > 90%". */
+	reason: string;
+	thresholdPercent: number;
+	blockingWindows: QuotaBlockingWindow[];
+	since: string;
+	lastCheckAt: string;
+	nextCheckAt: string;
+	checks: number;
+	pausedByOperator: boolean;
+}
+
+/** Settings → Quota (GET/PUT /api/settings/quota, contract row G4). */
+export interface QuotaSettings {
+	/** False switches usage protection off: every launch goes ahead without a reading. */
+	enabled: boolean;
+	/** A window blocks a launch only when its usedPercent is strictly above this (1–100, fractions allowed). */
+	thresholdPercent: number;
+}
+
+/** PUT /api/settings/quota: either or both fields (a left-out one keeps its stored value). */
+export type QuotaSettingsInput = Partial<QuotaSettings>;
+
+/** Why a reading is not `ok` (docs/quota.md "Reason codes"): always "unknown", never "limited". */
+export type QuotaReason =
+	| "not_logged_in"
+	| "token_expired"
+	| "unsupported_auth"
+	| "cli_missing"
+	| "timeout"
+	| "malformed"
+	| "http_error"
+	| "rate_limited"
+	| "provider_error";
+
+/** `ok` fresh; `stale` the same account's last good windows after a failed refresh; `unavailable` no usable reading. */
+export type QuotaReadingStatus = "ok" | "stale" | "unavailable";
+
+/** One usage window of a reading (contract row Q1). */
+export interface QuotaReadingWindow {
+	kind: QuotaWindowKind;
+	scope: string | null;
+	/** Exactly as the provider reports it: no rounding, no clamping. */
+	usedPercent: number;
+	resetsAt: string | null;
+	windowMinutes: number | null;
+}
+
+/**
+ * A runner's quota reading (GET /api/quota, contract rows Q1/Q6). Carries no
+ * token, email, account id, credential path or raw provider output:
+ * `accountKey` is an opaque hash and `plan` only a plan name.
+ */
+export interface QuotaReading {
+	runner: QuotaRunner;
+	accountKey: string | null;
+	plan: string | null;
+	status: QuotaReadingStatus;
+	reason: QuotaReason | null;
+	source: "codex-app-server" | "claude-oauth-usage" | "simulated";
+	fetchedAt: string | null;
+	ageSeconds: number | null;
+	windows: QuotaReadingWindow[];
+}
+
+/** POST /api/workflows/:id/quota-wait/recheck (contract row G4). */
+export interface QuotaRecheckResult {
+	/** True when the deferred launch was started (the wait is then gone). */
+	resumed: boolean;
+	quotaWait: QuotaWait | null;
 }
 
 // --- Targets (hub/targets-store.ts; GET/POST /api/targets…) -------------------

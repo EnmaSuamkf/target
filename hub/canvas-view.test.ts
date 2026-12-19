@@ -489,7 +489,7 @@ test("WorkflowDetail renders the canvas behind a List/Canvas toggle, in place of
 	assert.match(source, /data-steps-view=\{mode\}/, "the toggle needs a stable hook for its two halves");
 	assert.match(
 		source,
-		/stepsView === "canvas" \? \(\s*<WorkflowCanvas\s+steps=\{steps\}\s+selectedIds=\{selection\}\s+onOpenStep=\{openStepInList\}\s+recoveringStepId=\{recoveryStepId\}\s*\/>/,
+		/stepsView === "canvas" \? \(\s*<WorkflowCanvas\s+steps=\{steps\}\s+selectedIds=\{selection\}\s+onOpenStep=\{openStepInList\}\s+recoveringStepId=\{recoveryStepId\}\s+quotaWaitStepId=\{quotaStepId\}\s*\/>/,
 	);
 	// The canvas gets `steps`, not `taskSteps`: the context step is part of the
 	// picture (it runs before step 1), it is just not part of the numbering.

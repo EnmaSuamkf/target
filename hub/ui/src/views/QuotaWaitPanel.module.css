@@ -1,0 +1,182 @@
+/* The Quota wait panel (QuotaWaitPanel.tsx): the neutral grey of the "Quota
+   wait" badge — nothing runs and nothing failed, the hub resumes it by itself —
+   so it reads as information, not as an alarm. One column of blocks; the facts
+   are a grid that drops to two columns on a phone. */
+.panel {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--gray-300);
+	border-radius: var(--radius);
+	background: var(--gray-50);
+	color: var(--text);
+	min-width: 0;
+}
+
+.head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.title {
+	margin: 0;
+	font-size: var(--text-md);
+	font-weight: 600;
+	color: var(--gray-800);
+}
+
+/* "Paused by operator" is a sentence, not a status word: not capitalised word by word. */
+.head .paused {
+	text-transform: none;
+}
+
+.lead {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--gray-700);
+	overflow-wrap: anywhere;
+}
+
+.reason {
+	margin: 0;
+	padding: var(--space-2);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	font-size: var(--text-xs);
+	color: var(--gray-800);
+	overflow-wrap: anywhere;
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+	gap: var(--space-3) var(--space-5);
+	margin: 0;
+}
+
+.fact {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+/* The next check carries its countdown on a second line: a row of its own,
+   however many columns fit (never an implicit column that could overflow). */
+.factWide {
+	grid-column: 1 / -1;
+}
+
+.fact dt {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.fact dd {
+	margin: 0;
+	display: grid;
+	gap: 2px;
+	font-size: var(--text-sm);
+	color: var(--gray-800);
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+.countdown {
+	font-size: var(--text-xs);
+	color: var(--gray-600);
+	font-variant-numeric: tabular-nums;
+}
+
+.windows {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.windowsTitle {
+	margin: 0;
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.windowList {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	gap: var(--space-1);
+}
+
+.window {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-3);
+	padding: var(--space-2);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	font-size: var(--text-sm);
+	min-width: 0;
+}
+
+.windowName {
+	color: var(--gray-800);
+	overflow-wrap: anywhere;
+}
+
+.windowPercent {
+	font-variant-numeric: tabular-nums;
+	color: var(--gray-900);
+}
+
+.windowReset {
+	color: var(--gray-600);
+	font-size: var(--text-xs);
+}
+
+.muted {
+	margin: 0;
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
+.result {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+/* --- phone --- (keep in sync with MOBILE_QUERY in hooks/useIsMobile.ts) */
+@media (max-width: 768px) {
+	.panel {
+		padding: var(--space-3);
+	}
+
+	.facts {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-3);
+	}
+
+	/* Two thumb-sized buttons side by side, each half the row. */
+	.actions {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.actions :global(.btn) {
+		min-height: var(--tap-target);
+	}
+}

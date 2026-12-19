@@ -35,6 +35,24 @@
 	background: linear-gradient(to right, var(--recovery-50), var(--surface) 40%);
 }
 
+/* The step whose launch waits for quota: the neutral grey of the "Quota wait"
+   badge — nothing runs and nothing failed. */
+.stepQuotaWait {
+	border-color: var(--gray-300);
+	background: linear-gradient(to right, var(--gray-100), var(--surface) 40%);
+}
+
+.quotaWaitNote {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--gray-300);
+	border-radius: var(--radius-sm);
+	background: var(--gray-50);
+	color: var(--gray-700);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
 .recoveringNote {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);

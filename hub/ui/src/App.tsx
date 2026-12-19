@@ -65,6 +65,7 @@ import { usePolling } from "./hooks/usePolling.ts";
 import { HandledError, asCopilotTokenRequired } from "./lib/copilotToken.ts";
 import { downloadJson, jsonFilename } from "./lib/download.ts";
 import { asPrivilegeRefusal, type PrivilegeRefusal } from "./lib/standalone.ts";
+import { recheckOutcomeFromError, recheckOutcomeFromResult, type QuotaRecheckOutcome } from "./lib/quotaWait.ts";
 import {
 	tcpToolChangeAction,
 	tcpToolNamesAtRisk,
@@ -669,6 +670,35 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 			},
 			refreshCurrent,
 		);
+	};
+
+	/**
+	 * "Recheck now" on the Quota wait panel (POST …/quota-wait/recheck). Resolves
+	 * with what came of it for the panel to show, and never rejects: a failure is
+	 * an `error` outcome there, and a 409 `no_quota_wait` (the wait ended
+	 * meanwhile) is no error at all — the refresh below shows how it ended. The
+	 * view is refreshed either way, so the panel's checks, last and next check
+	 * (or its disappearance) follow at once instead of at the next poll. A resume
+	 * is also toasted: the panel that would say it goes away with the wait.
+	 * Deliberately not through `act`: a recheck reads the quota with refresh (up
+	 * to the hub's 10 s provider timeout) and must not lock every other control
+	 * meanwhile; the panel disables its own button while it runs.
+	 */
+	const handleRecheckQuotaWait = async (): Promise<QuotaRecheckOutcome> => {
+		const id = selectedId;
+		if (!id) return { kind: "error", message: "Recheck failed: no workflow is open." };
+		let outcome: QuotaRecheckOutcome;
+		try {
+			outcome = recheckOutcomeFromResult(await api.recheckQuotaWait(id));
+		} catch (err) {
+			outcome =
+				err instanceof ApiError
+					? recheckOutcomeFromError(err.status, err.message)
+					: { kind: "error", message: `Recheck failed: ${err instanceof Error ? err.message : String(err)}.` };
+		}
+		if (outcome.kind === "resumed") toast.success("Quota available: the deferred launch has started.");
+		await refreshCurrent().catch(() => undefined);
+		return outcome;
 	};
 
 	/**
@@ -1793,6 +1823,7 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 								onStart={handleStart}
 								onStop={handleStop}
 								onAbortRecovery={handleAbortRecovery}
+								onRecheckQuotaWait={handleRecheckQuotaWait}
 								onClone={handleClone}
 								onRename={handleRename}
 								onDelete={() => void handleDelete()}

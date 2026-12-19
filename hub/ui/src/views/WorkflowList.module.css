@@ -249,7 +249,24 @@
    widening the card. */
 .cardSchedule {
 	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1);
 	min-width: 0;
+}
+
+/* The status badge of a workflow waiting for quota ("Quota wait · next check
+   17:41"), on this line rather than the title row. Wrapped in a span so it can
+   be found; the wrapper is what shrinks with the ellipsis rule below. */
+.cardSchedule > [data-quota-wait-badge] {
+	display: inline-flex;
+	max-width: 100%;
+	min-width: 0;
+}
+
+.cardSchedule > [data-quota-wait-badge] > :global(.badge) {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .cardSchedule:empty {

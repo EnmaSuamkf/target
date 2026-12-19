@@ -124,6 +124,13 @@ Tools:
 
 While a workflow is **`recovering`**, its steps cannot be added, edited, moved, deleted or reopened, and start/restart/run are refused (409 `{"error":"recovering"}`): only the recovery agent changes the plan. To stop a recovery, `POST /api/workflows/:id/recovery/abort` (it settles as gave up). The history is `GET /api/workflows/:id/recoveries`. Every change the recovery made is a "Recovery: <field>: before → after" note on the changed step. The recovery agent itself does **not** use this MCP: it uses a separate recovery API with a token valid only for that workflow and that recovery.
 
+## Quota waits (usage protection)
+
+Before an agent launch on Claude or Codex, the hub reads the selected account's quota. When a usage window is above the threshold (Settings → Quota, 90% by default), the launch waits: the workflow is **`quota_wait`** (active, never failed), `get_workflow` shows the wait in `quotaWait` (runner, model, reason, `blockingWindows`, `nextCheckAt`, `checks`, `pausedByOperator`), and the hub rechecks it on its own at `nextCheckAt` and launches the deferred step once the quota allows it, exactly once. An unavailable reading never blocks a launch. Do not restart or re-run a waiting workflow to "unstick" it: Start and ▶ are refused (409 `quota_wait`) and a restart drops the wait.
+
+- `recheck_quota_wait` `{ workflowId }` — rechecks the wait now (one refreshed reading). Still over → `{resumed: false, quotaWait}` (updated); otherwise the deferred step is launched → `{resumed: true, quotaWait: null}`. A wait the operator paused is only re-read: `resume_workflow` launches it. No wait → tool error 409 `no_quota_wait`. Route: `POST /api/workflows/:id/quota-wait/recheck` (same permission as Resume).
+- `pause_workflow` keeps the wait, marked paused by the operator: nothing launches on its own until `resume_workflow`, which rechecks at once.
+
 ## Before mutating
 
 1. Confirm the hub is up: `GET /health` (no auth) or MCP `hub_health`.
@@ -154,6 +161,7 @@ While a workflow is **`recovering`**, its steps cannot be added, edited, moved, 
 | Workflow model | PATCH | `/api/workflows/:id/model` body `{ "model" }` or MCP `set_workflow_model` |
 | Recovery model | PATCH | `/api/workflows/:id/recovery-model` body `{ "recoveryModel" }` or MCP `set_recovery_model` |
 | Abort a recovery | POST | `/api/workflows/:id/recovery/abort` |
+| Recheck a quota wait | POST | `/api/workflows/:id/quota-wait/recheck` or MCP `recheck_quota_wait` (409 `no_quota_wait` without one) |
 | Fail an attempt (on-success agent) | POST | `/api/workflows/:id/steps/:stepId/fail-attempt` body `{ "reason" }` or MCP `fail_attempt` |
 | Start | POST | `/api/workflows/:id/start` |
 | Archive | POST | `/api/workflows/:id/archive` (completed/failed only; 409 `not_archivable`) or MCP `archive_workflow` |

@@ -28,6 +28,7 @@ import { CollapsibleSection } from "../components/CollapsibleSection.tsx";
 import { SecretsPanel } from "./SecretsPanel.tsx";
 import { AgentModelsSection } from "../components/AgentModelsSection.tsx";
 import { CopilotTokenPanel } from "../components/CopilotTokenPanel.tsx";
+import { QuotaSection } from "../components/QuotaSection.tsx";
 import { DockerMountEditor } from "../components/DockerMountEditor.tsx";
 import { Field } from "../components/Field.tsx";
 import { Switch } from "../components/Switch.tsx";
@@ -1152,6 +1153,10 @@ export function SettingsView({
 			</form>
 
 			<AgentModelsSection disabled={busy} />
+
+			{/* Usage protection: the quota gate's switch and threshold, and both
+			    accounts' usage. Loads and saves on its own, like Agent models. */}
+			<QuotaSection disabled={busy} />
 
 			{/* Copilot in Docker: the GitHub token the hub hands to copilot workflows
 			    that run in a container. Acts immediately (no Save): every button

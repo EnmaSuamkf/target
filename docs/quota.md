@@ -852,8 +852,53 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8893/api/work
 `workflow.quota_wait` (snake_case, like the other events) with data
 `{ state: "waiting" | "cleared", outcome: null | "resumed" | "cancelled", runner, model, step_id, operation, reason, threshold_percent, blocking_windows: [{ kind, scope, used_percent, resets_at }], since, next_check_at, last_check_at, checks, paused_by_operator }`,
 queued when a wait starts, when a recheck changes it, when the operator pauses
-or resumes it, and when it clears. The workflow's `workflow.status_changed`
-events carry `quota_wait` as a plain status.
+or resumes it, when boot re-arms it, and when it clears — exactly one per
+change, none for what changes nothing (contract row S1). The workflow's
+`workflow.status_changed` events carry `quota_wait` as a plain status.
+
+### Sync to target-server
+
+Milestone 3 (contract rows S1–S4; the server side is target-server's). Nothing
+here carries a token, an email, an account id, a credential path or raw
+provider output.
+
+- **S1 — events.** `workflow.quota_wait` (above) on every change of a wait:
+  start, each recheck that keeps it, operator pause and resume (the resume's
+  immediate recheck is one more), one per wait at each boot re-arm (an
+  interrupted claim included), and the clear (`resumed` or `cancelled`). A
+  pause of a wait already paused, the same launch deferred twice, or a tick
+  with nothing due emits none.
+- **S2 — the plan.** The `workflow.plan` snapshot (`planPayload` in
+  `workflow.ts`) gains `quota_wait`: `null`, or the event's data object with
+  `state: "waiting"` (`quotaWaitSnapshot`). Every wait change ends in one
+  plan, deduplicated like every plan, so the server's latest snapshot alone
+  tells the current wait. From the moment a recheck claims a wait to launch
+  it, the plan reads `null` (the workflow is `running` again); the `cleared`
+  event follows once the launch is done. A plan without a wait digests as it
+  did before the field existed (`planDigest`), so the first boot of an upgraded
+  hub does not re-send every workflow's plan; a hub older than this sends no
+  `quota_wait` at all, which the server reads as `null`.
+- **S3 — remote command `workflow.quota_recheck`.** In `SYNC_COMMAND_TYPES`,
+  so the hub's advertised `capabilities.commands` list it. Addressed by the
+  workflow's `remote_id` with `workflow.resume`'s payload (`{}` or
+  `{"step_keys": [...]}`, accepted and ignored) and its permission: the server
+  decides who may send it; the hub checks nothing beyond the device's
+  `sync:write` scope, as for every command. It runs the recheck of the route
+  above (`recheckQuotaWait`, trigger `remote`) and acknowledges with
+  `result: { resumed, quota_wait }` (`quota_wait`: the S2 object or `null`); a
+  workflow without a wait is acknowledged `failed` with
+  `error: { message, code: "no_quota_wait" }`. Racing the tick, the route or
+  another recheck, the deferred operation launches once (the claim). The
+  `command.ack` event carries the error's `code`, not the result data.
+- **S4 — MCP.** `recheck_quota_wait` `{ workflowId }` calls
+  `POST /api/workflows/:id/quota-wait/recheck` and returns its JSON; a 409
+  `no_quota_wait` (or 404) is the tool's error. `get_workflow` returns
+  `quotaWait`.
+
+The report contract (`docs/report-server.es.html`, §7.6) documents the same
+for the server. Tests: `hub/quota-wait-sync.test.ts` (S1–S3, the command's as
+"sync executor: workflow.quota_recheck …") and `mcp/target-mcp.test.mjs`
+(`recheck_quota_wait …`).
 
 ### Elsewhere in the hub
 
@@ -864,8 +909,91 @@ events carry `quota_wait` as a plain status.
   waits for quota skips its next run (`busy`) instead of firing a second one.
 - The sync heartbeat counts it as busy and active.
 - The hub UI shows it as a neutral "Quota wait" badge and offers it as a status
-  filter while something has it. The wait panel, the settings page and the
-  controls are milestone 3.
+  filter while something has it; the wait panel, its controls and Settings →
+  Quota are described in "Hub UI" below.
+
+### Hub UI
+
+Milestone 3 (contract row S5). Everything below reads the API objects above
+(`quotaWait`, `GET /api/quota`, `GET`/`PUT /api/settings/quota`); the UI polls
+every ~2 s, so a change made elsewhere (the tick, target-server, the MCP)
+shows within two polls. Nothing on these screens is a secret: no token, email,
+account id, credential path or raw provider output; the account key is an
+opaque hash.
+
+**Workflow detail → "Quota wait" panel.** Shown while the workflow's
+`quotaWait` is set (also while the operator has it paused), below the Failure
+recovery banner and above the steps. A lead line names the deferred step and
+what of it waits ("Step 2: its judge waits until the account's quota is back
+under the threshold"), then:
+
+| Field | Meaning |
+| --- | --- |
+| reason | The gate's one line, e.g. `claude five_hour 95% > 90%`. |
+| Runner, Model | The launch's effective runner and model (a standalone step's own, the recovery model for a recovery); "CLI default" when none. |
+| Threshold | "above 90%": a window must be strictly above it to block. |
+| Checks | How many times the quota was read for this wait (1 when it started). |
+| Since | When the launch was deferred (local time, with seconds). |
+| Last check | When the quota was last read for it. |
+| Next check | When the hub reads it again by itself, with a live countdown ("in 1 h 59 min", "due — the hub checks within 30 s"); while paused, "paused: not checked until Resume". |
+| Blocking windows | Each window over the threshold: kind and scope (`five_hour`, `weekly · opus`), the exact used % (90.4 is never shown as 90) and when it resets. |
+| "Paused by operator" | A badge in the panel's title while the operator has the wait paused. |
+
+Buttons:
+
+- **Recheck now** — `POST /api/workflows/:id/quota-wait/recheck` (needs
+  `client.workflows.execute`). Still over: "Still waiting: next check …",
+  with Checks and Last check updated; the quota allows it: "Resumed: …", the
+  deferred step starts once and the panel goes away with the wait; a wait that
+  ended meanwhile (409 `no_quota_wait`) just refreshes the view; other errors
+  are shown in words. On a paused wait it only records the reading.
+- **Pause / Resume** — the workflow's own controls (the header's Stop button
+  pauses a `quota_wait` workflow too). Pause keeps the wait, marked paused by
+  the operator, and nothing launches on its own; Resume rechecks at once:
+  still blocked → back to `quota_wait`, otherwise the deferred step runs once.
+
+**Step label.** The deferred step (`quotaWait.stepId`) reads "Waiting for
+quota" in neutral grey in the step list, with a short note, and on the canvas
+its card is grey and dashed with the same label and no pulsing dot — never
+"running" or "failed", even for a deferred recovery (its step stays `failed`
+underneath) or a deferred judge (`pending`).
+
+**List badge.** In the workflow lists a waiting workflow's badge reads
+"Quota wait · next check HH:MM" (local time of `nextCheckAt`); plain "Quota
+wait" from a hub that sends no `quotaWait`. "Quota wait" is a status filter
+while some workflow has it.
+
+**Targets hint.** A milestone that links a `quota_wait` workflow stays active
+(its status comes from the hub, which never fails or finishes a milestone
+because of a wait) and shows the hint "waiting for quota", or "waiting for
+quota (paused)" while the operator has that wait paused.
+
+**Settings → Quota.** Next to the other settings sections:
+
+- **Enabled** — usage protection on (launches are checked against the
+  selected account's quota) or off (every launch goes ahead without a reading).
+- **Threshold %** — 1 to 100, fractions allowed; a window strictly above it
+  makes launches wait. Empty, 0, 101 and non-numbers are refused inline and
+  nothing is sent; a 400 `invalid_quota_settings` from the hub is shown inline
+  too. **Save** writes both through `PUT /api/settings/quota` (needs
+  `client.workflows.execute` or `client.workflows.manage`).
+- A help line: launches wait while a usage window is above the threshold and
+  resume by themselves; an unavailable reading never blocks a launch.
+- **Usage** table from `GET /api/quota`, one row per runner (Claude, Codex):
+  the status (`ok`, `stale` in amber, `unavailable` in neutral grey — unknown
+  is not a limit), the reason code with a short explanation when not `ok`
+  (e.g. `timeout`), the plan and the shortened account key only when the API
+  returns them, each window (kind, scope, used %, local reset time; a window
+  above the saved threshold and not yet reset is highlighted "above
+  threshold"), when the reading was fetched and its age ("42 s ago", counting
+  on between reads), and "simulated" for a reading from
+  `quota-simulation.json`. **Refresh** reads both again past the 60 s cache
+  (`?refresh=1`) and shows "Refreshing…" meanwhile; the table is read once when
+  the page opens, never polled.
+
+Both screens fit a phone: at 390 px the panel's facts drop to two columns
+with the buttons side by side, and the usage table becomes one labelled block
+per runner.
 
 ### What milestone 3 may rely on (G1–G6)
 

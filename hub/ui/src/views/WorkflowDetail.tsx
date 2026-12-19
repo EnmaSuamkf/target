@@ -51,6 +51,7 @@ import {
 	type StandaloneWorkflow,
 } from "../lib/standalone.ts";
 import { isArchivable } from "../lib/workflowFilter.ts";
+import { quotaWaitPausable, quotaWaitStepId, type QuotaRecheckOutcome } from "../lib/quotaWait.ts";
 import {
 	adoptNewlyVisibleSteps,
 	reconcileSelectionWithServer,
@@ -73,6 +74,7 @@ import { ScheduleModal, type ScheduleSaveResult } from "./ScheduleModal.tsx";
 import { SeriesPanel } from "./SeriesPanel.tsx";
 import { SessionPanel } from "./SessionPanel.tsx";
 import { StandaloneStepFields } from "./StandaloneStepFields.tsx";
+import { QuotaWaitPanel } from "./QuotaWaitPanel.tsx";
 import { StepItem } from "./StepItem.tsx";
 import { WorkflowCanvas } from "./WorkflowCanvas.tsx";
 import styles from "./WorkflowDetail.module.css";
@@ -130,6 +132,13 @@ import styles from "./WorkflowDetail.module.css";
 /** Which of the two renderings of the same steps is on screen. */
 type StepsView = "list" | "canvas";
 
+/** Pause on a workflow waiting for quota (docs/quota.md, "The operator"). */
+const PAUSE_QUOTA_WAIT_TITLE =
+	"Pause the quota wait: the wait is kept, marked paused by you, and nothing resumes on its own until Resume.";
+/** Resume on a paused quota wait. */
+const RESUME_QUOTA_WAIT_TITLE =
+	"Resume: rechecks the quota at once. If it allows the launch, the deferred step runs once; otherwise the workflow waits for quota again.";
+
 export function WorkflowDetail({
 	workflow,
 	steps,
@@ -160,6 +169,7 @@ export function WorkflowDetail({
 	onSaveModel,
 	onSaveRecoveryModel,
 	onAbortRecovery,
+	onRecheckQuotaWait,
 	onAttachImages,
 	onRemoveAttachment,
 	onOpenTerminal,
@@ -226,6 +236,12 @@ export function WorkflowDetail({
 	onSaveRecoveryModel: (model: string) => Promise<boolean>;
 	/** Stops the running Failure recovery; the hub settles it as gave up. */
 	onAbortRecovery: () => void;
+	/**
+	 * "Recheck now" on the Quota wait panel: rechecks this workflow's quota wait
+	 * (POST …/quota-wait/recheck), refreshes the view and resolves with what came
+	 * of it. Never rejects: a failure is an `error` outcome.
+	 */
+	onRecheckQuotaWait: () => Promise<QuotaRecheckOutcome>;
 	/**
 	 * Pins images to one of this workflow's text inputs. `stepId` is null for the
 	 * conversation context and the step's id for its description / criteria.
@@ -457,10 +473,25 @@ export function WorkflowDetail({
 			? { stepId: recoveryStepId }
 			: true
 		: false;
+	// A launch deferred for quota (usage protection): the panel above the
+	// progress bar, and the deferred step reads "Waiting for quota" in the list
+	// and on the canvas. Set while `quota_wait`, and while the operator has it
+	// paused (`pausedByOperator`).
+	const quotaWait = workflow.quotaWait ?? null;
+	const quotaStepId = quotaWaitStepId(workflow);
+	const quotaStep = quotaStepId ? taskSteps.find((s) => s.id === quotaStepId) : undefined;
+	// Pause is offered on a running workflow and on one waiting for quota (the hub
+	// keeps the wait, marked paused by the operator).
+	const pausable = running || quotaWaitPausable(workflow);
 	const selectedCount = selection.size;
 	const allSelected = taskSteps.length > 0 && selectedCount === taskSteps.length;
 	const stepsFullyLoaded =
 		workflow.progress.total === 0 || taskSteps.length >= workflow.progress.total;
+
+	// Resuming a paused quota wait rechecks the wait itself, whatever is ticked
+	// (the hub keeps the wait of a step that was never ticked, e.g. a ▶ run), so
+	// an empty selection does not block it.
+	const resumesQuotaWait = startAction === "resume" && quotaWait !== null;
 
 	const startLabel = useMemo(() => {
 		if (startAction === "resume") return "Resume";
@@ -783,6 +814,32 @@ export function WorkflowDetail({
 					</div>
 				)}
 
+				{quotaWait && (
+					<QuotaWaitPanel
+						wait={quotaWait}
+						stepNumber={quotaStep ? quotaStep.orderIndex + 1 : null}
+						canRecheck={canExecute && !archived}
+						recheckDisabledTitle={canExecute ? undefined : requires("client.workflows.execute")}
+						onRecheck={onRecheckQuotaWait}
+						pause={{
+							disabled: !pausable || busy || !canPause,
+							title: canPause ? PAUSE_QUOTA_WAIT_TITLE : requires("client.workflows.execute", "client.workflows.manage"),
+							onClick: onStop,
+						}}
+						resume={{
+							// The workflow's own Resume (the button below reads the same): no
+							// selection needed, the hub rechecks the held wait itself.
+							disabled: !resumesQuotaWait || busy || !stepsFullyLoaded,
+							title: !canExecute
+								? requires("client.workflows.execute")
+								: startAction !== "resume"
+									? "Not paused."
+									: RESUME_QUOTA_WAIT_TITLE,
+							onClick: startRun,
+						}}
+					/>
+				)}
+
 				<div className={styles.progressRow}>
 					<ProgressBar progress={workflow.progress} running={running} />
 					<span className={styles.progressText}>
@@ -800,7 +857,7 @@ export function WorkflowDetail({
 						type="button"
 						className="btn btn--primary"
 						onClick={startRun}
-						disabled={!startAction || busy || selectedCount === 0 || !stepsFullyLoaded}
+						disabled={!startAction || busy || (selectedCount === 0 && !resumesQuotaWait) || !stepsFullyLoaded}
 						data-start-workflow
 						title={
 							!canExecute
@@ -819,9 +876,11 @@ export function WorkflowDetail({
 												: "Already running."
 									: !stepsFullyLoaded
 										? "Loading steps — wait until every step is listed before starting."
-										: selectedCount === 0
-											? "Select at least one step to run."
-											: `${startLabel} the ${selectedCount} selected step${selectedCount === 1 ? "" : "s"}. Alt/Shift+S presses this button.`
+										: resumesQuotaWait
+											? RESUME_QUOTA_WAIT_TITLE
+											: selectedCount === 0
+												? "Select at least one step to run."
+												: `${startLabel} the ${selectedCount} selected step${selectedCount === 1 ? "" : "s"}. Alt/Shift+S presses this button.`
 						}
 					>
 						{startLabel}
@@ -832,11 +891,13 @@ export function WorkflowDetail({
 						type="button"
 						className="btn"
 						onClick={onStop}
-						disabled={!running || busy || !canPause}
+						disabled={!pausable || busy || !canPause}
 						title={
-							canPause
-								? "Stops dispatching further steps. The step already in flight finishes on its own."
-								: requires("client.workflows.execute", "client.workflows.manage")
+							!canPause
+								? requires("client.workflows.execute", "client.workflows.manage")
+								: quotaWaitPausable(workflow)
+									? PAUSE_QUOTA_WAIT_TITLE
+									: "Stops dispatching further steps. The step already in flight finishes on its own."
 						}
 					>
 						Stop
@@ -1045,6 +1106,7 @@ export function WorkflowDetail({
 							selectedIds={selection}
 							onOpenStep={openStepInList}
 							recoveringStepId={recoveryStepId}
+							quotaWaitStepId={quotaStepId}
 						/>
 					) : (
 						<>
@@ -1082,6 +1144,7 @@ export function WorkflowDetail({
 									archived={archived}
 									scheduledArmed={scheduledArmed}
 									workflowRecovering={stepRecoveryLock}
+									quotaWaitStepId={quotaStepId}
 									busy={busy}
 								/>
 							</ul>
@@ -1125,6 +1188,7 @@ export function WorkflowDetail({
 										archived={archived}
 										scheduledArmed={scheduledArmed}
 										workflowRecovering={stepRecoveryLock}
+										quotaWaitStepId={quotaStepId}
 										busy={busy}
 									/>
 								))}

@@ -34,6 +34,7 @@ import { useIsMobile } from "../hooks/useIsMobile.ts";
 import { usePermissions, requires } from "../hooks/usePermissions.ts";
 import { usePolling } from "../hooks/usePolling.ts";
 import { relativeTime } from "../lib/format.ts";
+import { milestoneQuotaHint, quotaWaitsById } from "../lib/quotaWait.ts";
 import {
 	linkableWorkflows,
 	milestonePositionOptions,
@@ -564,6 +565,9 @@ function TargetDetailPane({
 	const counted = target.milestones.filter((m) => !m.skipped);
 	const done = counted.filter((m) => m.status === "done").length;
 	const milestoneById = new Map(target.milestones.map((m) => [m.id, m]));
+	// The milestone rows carry each workflow's status only; a wait the operator
+	// paused (status `paused`) is read from the workflow list.
+	const quotaWaits = quotaWaitsById(workflows);
 	const archived = Boolean(target.archivedAt);
 	const queued = target.queuedWakes ?? [];
 
@@ -720,6 +724,7 @@ function TargetDetailPane({
 							<MilestoneRow
 								key={milestone.id}
 								milestone={milestone}
+								quotaHint={milestoneQuotaHint(milestone, quotaWaits)}
 								first={index === 0}
 								last={index === target.milestones.length - 1}
 								open={expanded.has(milestone.id)}
@@ -801,6 +806,7 @@ function TargetDetailPane({
 
 function MilestoneRow({
 	milestone,
+	quotaHint,
 	first,
 	last,
 	open,
@@ -815,6 +821,8 @@ function MilestoneRow({
 	onDelete,
 }: {
 	milestone: TargetMilestone;
+	/** "waiting for quota" while one of its workflows waits for quota (lib/quotaWait.ts), else null. */
+	quotaHint: string | null;
 	first: boolean;
 	last: boolean;
 	open: boolean;
@@ -837,6 +845,17 @@ function MilestoneRow({
 					<span className={styles.milestoneTitleRow}>
 						<span className={styles.milestoneTitle}>{milestone.title}</span>
 						<StatusPill status={milestone.status} />
+						{/* The hub counts a workflow waiting for quota as active, so the
+						    status above reads running, never failed; this says why. */}
+						{quotaHint && (
+							<span
+								className={styles.quotaHint}
+								title="A launch in this milestone waits for the account's quota; the hub resumes it by itself."
+								data-milestone-quota-hint
+							>
+								{quotaHint}
+							</span>
+						)}
 						{milestone.release && (
 							<span className={styles.releasePill} title={milestone.release.tag || undefined}>
 								{milestone.release.version}
