@@ -5262,6 +5262,12 @@ export interface AppliedSyncCommand {
 	localId?: string;
 	remoteId: string;
 	type: string;
+	/**
+	 * The result data its ack carried (`workflow.quota_recheck`: `{ resumed,
+	 * quota_wait }`), kept so a re-delivery of the same command id (its first ack
+	 * was lost) is acknowledged with the same answer instead of none.
+	 */
+	result?: Record<string, unknown>;
 }
 
 function readAppliedSyncCommands(): Record<string, AppliedSyncCommand> {
@@ -5277,10 +5283,12 @@ function readAppliedSyncCommands(): Record<string, AppliedSyncCommand> {
 			if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
 			const rec = raw as Record<string, unknown>;
 			if (typeof rec.remoteId !== "string" || typeof rec.type !== "string") continue;
+			const result = rec.result;
 			out[id] = {
 				remoteId: rec.remoteId,
 				type: rec.type,
 				...(typeof rec.localId === "string" ? { localId: rec.localId } : {}),
+				...(result && typeof result === "object" && !Array.isArray(result) ? { result: result as Record<string, unknown> } : {}),
 			};
 		}
 		return out;

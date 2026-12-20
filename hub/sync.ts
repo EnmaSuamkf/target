@@ -172,7 +172,8 @@ export interface CommandApplyResult {
 	/**
 	 * The command's result data, sent as the ack's `result` (snake_case). Only
 	 * the commands that answer something set it: `workflow.quota_recheck`
-	 * (`{ resumed, quota_wait }`). Absent on a no-op re-delivery.
+	 * (`{ resumed, quota_wait }`). A no-op re-delivery (the first ack was lost)
+	 * repeats the result of the first run, kept in the applied-command ledger.
 	 */
 	result?: Record<string, unknown>;
 	/** True when this command_id was already applied — handler was not re-run. */
@@ -1531,7 +1532,10 @@ async function dispatchCommand(
 
 /**
  * Apply one sync command with idempotency: a duplicate command_id is a no-op
- * (the handler is not re-run; the prior local_id is returned).
+ * (the handler is not re-run; the prior local_id is returned, and so is the
+ * prior result data, so a command whose first ack was lost — the server sends
+ * it again — is still acknowledged with what it did, e.g. contract row S3's
+ * `{ resumed, quota_wait }`).
  */
 export async function executeSyncCommand(
 	command: SyncCommand,
@@ -1541,13 +1545,14 @@ export async function executeSyncCommand(
 	const prior = getAppliedSyncCommand(command.id);
 	if (prior) {
 		const localId = prior.localId ?? resolveLocalWorkflowId(command.remote_id) ?? undefined;
-		return { localId, noop: true };
+		return { localId, noop: true, ...(prior.result ? { result: prior.result } : {}) };
 	}
 	const result = await dispatchCommand(command, hubConfig, log);
 	markSyncCommandApplied(command.id, {
 		localId: result.localId,
 		remoteId: command.remote_id,
 		type: command.type,
+		...(result.result ? { result: result.result } : {}),
 	});
 	return { ...result, noop: false };
 }

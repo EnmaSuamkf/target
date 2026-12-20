@@ -3,6 +3,7 @@ import { ApiError, getQuotaReadings, getQuotaSettings, saveQuotaSettings } from 
 import type { QuotaReading, QuotaSettings } from "../api/types.ts";
 import { requires, usePermissions } from "../hooks/usePermissions.ts";
 import {
+	aboveThresholdTitle,
 	parseThresholdInput,
 	quotaSettingsSaveError,
 	quotaUsageRow,
@@ -296,8 +297,8 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 														key={`${w.name}:${i}`}
 														className={`${quotaStyles.window} ${w.above ? quotaStyles.windowAbove : ""}`}
 														title={
-															w.above && savedThreshold !== null
-																? `Above the ${formatUsedPercent(savedThreshold)} threshold: launches on this account wait.`
+															w.above && saved !== null
+																? aboveThresholdTitle(saved.thresholdPercent, saved.enabled)
 																: undefined
 														}
 														data-quota-window={w.name}

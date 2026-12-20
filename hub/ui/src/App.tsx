@@ -65,7 +65,7 @@ import { usePolling } from "./hooks/usePolling.ts";
 import { HandledError, asCopilotTokenRequired } from "./lib/copilotToken.ts";
 import { downloadJson, jsonFilename } from "./lib/download.ts";
 import { asPrivilegeRefusal, type PrivilegeRefusal } from "./lib/standalone.ts";
-import { recheckOutcomeFromError, recheckOutcomeFromResult, type QuotaRecheckOutcome } from "./lib/quotaWait.ts";
+import { QUOTA_RESUMED_TOAST, recheckOutcomeFromError, recheckOutcomeFromResult, type QuotaRecheckOutcome } from "./lib/quotaWait.ts";
 import {
 	tcpToolChangeAction,
 	tcpToolNamesAtRisk,
@@ -696,7 +696,7 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 					? recheckOutcomeFromError(err.status, err.message)
 					: { kind: "error", message: `Recheck failed: ${err instanceof Error ? err.message : String(err)}.` };
 		}
-		if (outcome.kind === "resumed") toast.success("Quota available: the deferred launch has started.");
+		if (outcome.kind === "resumed") toast.success(QUOTA_RESUMED_TOAST);
 		await refreshCurrent().catch(() => undefined);
 		return outcome;
 	};

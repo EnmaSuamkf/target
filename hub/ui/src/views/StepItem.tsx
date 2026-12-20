@@ -13,7 +13,7 @@ import { OVERRIDABLE_STEP_STATUSES } from "../api/types.ts";
 import { Badge, RecoveryMarker } from "../components/Badge.tsx";
 import { RecoveryFields } from "../components/RecoveryFields.tsx";
 import { parseMaxRecoveries } from "../lib/recovery.ts";
-import { quotaStepBadge } from "../lib/quotaWait.ts";
+import { quotaStepBadge, quotaStepNote } from "../lib/quotaWait.ts";
 import { CommandRunPanel } from "./CommandRunPanel.tsx";
 import { BranchAgentFields, CommandStepFields } from "./CommandStepFields.tsx";
 import { ExpandableTextarea } from "../components/ExpandableTextarea.tsx";
@@ -144,6 +144,7 @@ export function StepItem({
 	scheduledArmed = false,
 	workflowRecovering = false,
 	quotaWaitStepId = null,
+	quotaWaitPaused = false,
 	busy,
 }: {
 	step: Step;
@@ -197,6 +198,8 @@ export function StepItem({
 	 * while it waits (usage protection, docs/quota.md).
 	 */
 	quotaWaitStepId?: string | null;
+	/** Whether the operator has that wait paused (`quotaWait.pausedByOperator`): its note then promises no automatic launch. */
+	quotaWaitPaused?: boolean;
 	busy: boolean;
 }): React.JSX.Element {
 	const [editing, setEditing] = useState(false);
@@ -409,8 +412,7 @@ export function StepItem({
 
 			{quotaBadge && (
 				<p className={styles.quotaWaitNote} role="status" data-step-quota-wait>
-					This step&rsquo;s launch waits for the account&rsquo;s quota. The hub starts it once, by itself, when the
-					quota allows — see Quota wait above.
+					{quotaStepNote(quotaWaitPaused)}
 				</p>
 			)}
 

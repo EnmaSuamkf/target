@@ -615,10 +615,44 @@ test("sync executor: workflow.quota_recheck after renewal → launches the defer
 	assert.equal(posts(workflow.agentName).length, 1);
 	assert.equal(getQuotaWait(wait.id)?.outcome, "resumed");
 	assert.equal(getActiveQuotaWait(workflow.id), null);
-	// A re-delivered command id is a no-op: the handler is not run again.
+	// A re-delivered command id is a no-op: the handler is not run again, and
+	// its ack repeats the first run's result (S3: the first ack may have been lost).
 	const again = await executeSyncCommand(quotaRecheckCommand(remoteId, "cmd_qr_renewed"), cfg, log);
 	assert.equal(again.noop, true);
+	assert.equal(again.localId, workflow.id);
+	assert.deepEqual(again.result, { resumed: true, quota_wait: null });
 	assert.equal(posts(workflow.agentName).length, 1);
+});
+
+test("sync executor: workflow.quota_recheck re-delivered after a lost ack → not run again, acked with the first run's { resumed, quota_wait }", async () => {
+	deleteDeviceLink();
+	const { workflow, step } = await deferredExec();
+	const remoteId = mapRemote(workflow.id, step.id);
+	clockNow += 5 * MIN;
+	const mock = mockSyncServer();
+	const tick = () =>
+		runSyncTick({ hubConfig: cfg, fetchImpl: mock.fetchImpl, config: { enabled: true, url: MOCK_BASE, token: "", intervalMs: 10_000 }, log });
+
+	mock.enqueue(quotaRecheckCommand(remoteId, "cmd_qr_lost_ack"));
+	await tick();
+	const first = mock.state.acks.at(-1)!;
+	assert.equal(first.body.status, "applied");
+	assert.equal(first.body.result.resumed, false);
+	assert.equal(first.body.result.quota_wait.checks, 2);
+	const checks = getActiveQuotaWait(workflow.id)!.checks;
+	const events = quotaEvents(workflow.id).length;
+
+	// The server never got that ack and sends the same command id again.
+	clockNow += 5 * MIN;
+	mock.enqueue(quotaRecheckCommand(remoteId, "cmd_qr_lost_ack"));
+	await tick();
+	const second = mock.state.acks.at(-1)!;
+	assert.equal(mock.state.acks.length, 2);
+	assert.equal(second.commandId, "cmd_qr_lost_ack");
+	assert.deepEqual(second.body, first.body, "the same answer, result included");
+	assert.equal(getActiveQuotaWait(workflow.id)!.checks, checks, "not rechecked again");
+	assert.equal(quotaEvents(workflow.id).length, events, "no event for a re-delivery");
+	assert.equal(posts(workflow.agentName).length, 0, "nothing launched");
 });
 
 test("sync executor: workflow.quota_recheck without a wait fails with no_quota_wait; an unmapped remote_id fails like workflow.resume", async () => {
