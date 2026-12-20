@@ -935,7 +935,7 @@ under the threshold"), then:
 | Checks | How many times the quota was read for this wait (1 when it started). |
 | Since | When the launch was deferred (local time, with seconds). |
 | Last check | When the quota was last read for it. |
-| Next check | When the hub reads it again by itself, with a live countdown ("in 1 h 59 min", "due — the hub checks within 30 s"); while paused, "paused: not checked until Resume". |
+| Next check | When the hub reads it again by itself, with a live countdown that updates every second ("in 1h 59m", "in 4m 05s", "in 12s", then "due — the hub checks within 30 s"); while paused, "paused: not checked until Resume". |
 | Blocking windows | Each window over the threshold: kind and scope (`five_hour`, `weekly · opus`), the exact used % (90.4 is never shown as 90) and when it resets. |
 | "Paused by operator" | A badge in the panel's title while the operator has the wait paused. |
 
@@ -968,7 +968,7 @@ while some workflow has it.
 because of a wait) and shows the hint "waiting for quota", or "waiting for
 quota (paused)" while the operator has that wait paused.
 
-**Settings → Quota.** Next to the other settings sections:
+**Settings → Quota.** A section of Settings, right after "Agent models":
 
 - **Enabled** — usage protection on (launches are checked against the
   selected account's quota) or off (every launch goes ahead without a reading).
@@ -994,6 +994,15 @@ quota (paused)" while the operator has that wait paused.
 Both screens fit a phone: at 390 px the panel's facts drop to two columns
 with the buttons side by side, and the usage table becomes one labelled block
 per runner.
+
+Code: `hub/ui/src/views/QuotaWaitPanel.tsx` and `hub/ui/src/lib/quotaWait.ts`
+(panel, step label, list badge, Targets hint),
+`hub/ui/src/components/QuotaSection.tsx` and `hub/ui/src/lib/quotaUsage.ts`
+(Settings → Quota). Tests: `hub/ui-quota-wait-panel.test.ts` and
+`hub/ui-quota-settings.test.ts`. QA: `QA/usage-protection-m3/` — the browser
+cases at 390 px and 1440 px in `report.html`, and the API side (settings round
+trip, wait/recheck/renewal/pause, queued report events, advertised commands,
+the MCP tool) in `api-cases.mjs`, run against the throwaway hub only.
 
 ### What milestone 3 may rely on (G1–G6)
 
