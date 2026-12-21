@@ -256,7 +256,7 @@ test("stale: a reading over the threshold blocks while fresh, and no longer once
 	const fresh: QuotaReading = { ...reading, status: "ok", reason: null, fetchedAt: new Date(T0).toISOString() };
 	const settings = { enabled: true, thresholdPercent: 90 };
 	const decide = (now: number) => evaluateQuotaGate({ runner: "copilot", reading: fresh, settings, now }).decision;
-	assert.deepEqual([decide(T0), decide(T0 + 60_000), decide(T0 + 61_000)], ["wait", "wait", "unknown"]);
+	assert.deepEqual([decide(T0), decide(T0 + 60_000), decide(T0 + 60_999), decide(T0 + 61_000)], ["wait", "wait", "unknown", "unknown"], "a reading 60.999 s old is older than the cache");
 });
 
 test("unavailable: no reason code blocks a launch", async () => {

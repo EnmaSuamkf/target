@@ -291,6 +291,9 @@ test("the copilot highlight follows its gate: an unusable or passed reset time s
 	assert.match(passed.resets, /\(passed\)$/);
 	assert.equal(passed.above, true);
 	assert.equal(quotaUsageRow(copilot(95, { status: "stale", reason: "timeout" }), 90, NOW, NOW).windows[0]!.above, false);
+	// The reading's age is aged live (the default reading is 30 s old when it arrives): past the gate's 60 s it no longer blocks, as the gate says.
+	assert.equal(quotaUsageRow(copilot(95), 90, NOW, NOW + 30_000).windows[0]!.above, true, "60 s old: still fresh");
+	assert.equal(quotaUsageRow(copilot(95), 90, NOW, NOW + 31_000).windows[0]!.above, false, "61 s old: stale, not highlighted");
 });
 
 // --- the component, at source level -----------------------------------------------------

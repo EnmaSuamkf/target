@@ -206,13 +206,13 @@ function resetMs(window: QuotaWindow, reading: QuotaReading): number | null {
 
 /**
  * Why a Copilot reading with status "ok" or "stale" confirms nothing, or null
- * when it does. The age is counted in whole seconds, like `ageSeconds`: a
- * reading served at the very end of its TTL is not stale a moment later.
+ * when it does. The age is counted in milliseconds, like the cache's own TTL
+ * check (readQuota): a reading 60.999 s old is older than the 60 s cache.
  */
 function copilotUnconfirmed(reading: QuotaReading, now: number): string | null {
 	if (reading.status === "stale") return `stale: ${reading.reason ?? "older than the cache"}`;
-	const ageSeconds = reading.fetchedAt === null ? Number.NaN : Math.floor((now - Date.parse(reading.fetchedAt)) / 1000);
-	if (!(ageSeconds <= QUOTA_DEFAULTS.ttlMs / 1000)) return "stale: older than the cache";
+	const ageMs = reading.fetchedAt === null ? Number.NaN : now - Date.parse(reading.fetchedAt);
+	if (!(ageMs <= QUOTA_DEFAULTS.ttlMs)) return "stale: older than the cache";
 	return reading.entitlement === "limited" || reading.entitlement === "unlimited" ? null : "entitlement unknown";
 }
 

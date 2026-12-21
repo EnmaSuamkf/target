@@ -98,13 +98,27 @@ function hasInvalidReset(reading: QuotaReading, window: QuotaReadingWindow): boo
 }
 
 /**
+ * The hub's cache TTL for a Copilot reading (quota-gate.ts `copilotUnconfirmed`,
+ * which uses the 60 s cache): a reading older than this is stale and blocks nothing.
+ */
+const COPILOT_FRESH_MAX_SECONDS = 60;
+
+/**
  * Whether this window makes launches wait, by the gate's rules. Claude and
  * Codex: above the threshold and not yet reset. Copilot: above the threshold in
- * a fresh reading (a stale one never blocks), whatever its reset time says.
+ * a reading that is still fresh now (`ageSeconds`, aged live: a stale one never
+ * blocks), whatever its reset time says.
  */
-function windowBlocks(reading: QuotaReading, window: QuotaReadingWindow, thresholdPercent: number | null, nowMs: number): boolean {
+function windowBlocks(
+	reading: QuotaReading,
+	window: QuotaReadingWindow,
+	thresholdPercent: number | null,
+	nowMs: number,
+	ageSeconds: number | null,
+): boolean {
 	if (!windowAboveThreshold(window.usedPercent, thresholdPercent)) return false;
-	return reading.runner === "copilot" ? reading.status === "ok" : !windowResetPassed(window.resetsAt, nowMs);
+	if (reading.runner !== "copilot") return !windowResetPassed(window.resetsAt, nowMs);
+	return reading.status === "ok" && ageSeconds !== null && ageSeconds <= COPILOT_FRESH_MAX_SECONDS;
 }
 
 // --- age -----------------------------------------------------------------------------
@@ -210,6 +224,7 @@ export function quotaUsageRow(
 	const reason = status === "ok" ? null : (reading.reason ?? null);
 	// An unavailable reading shows no windows, whatever it carries.
 	const windows = status === "unavailable" ? [] : (reading.windows ?? []);
+	const ageSeconds = readingAgeSeconds(reading.ageSeconds, receivedAtMs, nowMs);
 	return {
 		runner: reading.runner,
 		runnerLabel: RUNNER_LABEL[reading.runner] ?? reading.runner,
@@ -221,10 +236,10 @@ export function quotaUsageRow(
 			name: quotaWindowName({ kind: w.kind, scope: w.scope }),
 			percent: formatUsedPercent(w.usedPercent),
 			resets: hasInvalidReset(reading, w) ? "no valid reset time" : usageWindowReset(w.resetsAt, nowMs),
-			above: windowBlocks(reading, w, thresholdPercent, nowMs),
+			above: windowBlocks(reading, w, thresholdPercent, nowMs, ageSeconds),
 		})),
 		fetched: quotaDateTime(reading.fetchedAt, true) || "—",
-		age: formatAge(readingAgeSeconds(reading.ageSeconds, receivedAtMs, nowMs)),
+		age: formatAge(ageSeconds),
 		plan: typeof reading.plan === "string" && reading.plan !== "" ? reading.plan : null,
 		accountKey: typeof reading.accountKey === "string" && reading.accountKey !== "" ? reading.accountKey : null,
 		source: reading.source,

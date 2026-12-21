@@ -684,6 +684,11 @@ not the one resolved here, the answer is dropped (`provider_error`). A custom
 model provider (`COPILOT_PROVIDER_BASE_URL`) or a classic `ghp_` token is
 `unsupported_auth`; a login the CLI cannot authenticate is `token_expired`.
 
+If the login (or a Docker token) changes while the quota is being asked, the
+read is made again once, for the account that is logged in when it ends: a
+reading never keeps the account that was logged in before the call. Claude and
+Codex are not re-read this way.
+
 **Entitlement.** Only `quotaSnapshots.premium_interactions` counts, the
 allowance a Copilot CLI run spends (`chat` and `completions` are left out):
 

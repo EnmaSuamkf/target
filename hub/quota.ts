@@ -527,6 +527,13 @@ export function quotaAccountKey(runner: QuotaRunner, accountId: string): string 
  */
 export async function readQuota(runner: QuotaRunner, options: ReadQuotaOptions = {}): Promise<QuotaReading> {
 	if (!isQuotaRunner(runner)) throw new TypeError("readQuota: unsupported runner");
+	return readQuotaAttempt(runner, options, 1);
+}
+
+/** Copilot reads are made again at most once when the login changed during them (see below). */
+const COPILOT_READ_ATTEMPTS = 2;
+
+async function readQuotaAttempt(runner: QuotaRunner, options: ReadQuotaOptions, attempt: number): Promise<QuotaReading> {
 	const real = _quotaImpl.providers[runner];
 	try {
 		const simulation = loadSimulation();
@@ -552,21 +559,38 @@ export async function readQuota(runner: QuotaRunner, options: ReadQuotaOptions =
 
 		const state = accountState(cacheKey);
 		const fresh = state.last !== null && Date.now() - state.last.atMs < timings.ttlMs;
+		let asked = false;
 		if (state.inFlight) {
 			// Any read of this account while a provider call is in flight shares
 			// that call (Q3), plain or refresh, even when the cache is still fresh.
 			await state.inFlight;
+			asked = true;
 		} else if (!fresh || options.refresh) {
 			const current = state;
 			current.inFlight = callProvider(runner, provider, identity, accountKey, current, timings).finally(() => {
 				current.inFlight = null;
 			});
 			await current.inFlight;
+			asked = true;
+		}
+		// Copilot only: a Docker launch's token can be rotated while the provider is
+		// asked (the hub hands the CLI a token it resolves again at each launch). A
+		// reading made under the login that was current before the call is not about
+		// the account a launch uses now: read again, for the login at the end of the
+		// read, at most COPILOT_READ_ATTEMPTS times. Claude and Codex keep their reads.
+		if (runner === "copilot" && asked && accountKeyOf(runner, await resolveIdentity(provider, options)) !== accountKey) {
+			if (attempt < COPILOT_READ_ATTEMPTS) return readQuotaAttempt(runner, options, attempt + 1);
+			return unavailableReading(runner, provider.source, null, null, "provider_error");
 		}
 		return readingFromState(runner, provider.source, accountKey, identity, state, timings);
 	} catch {
 		return unavailableReading(runner, real.source, null, null, "provider_error");
 	}
+}
+
+/** The accountKey a reading made under this identity carries (null when nobody is logged in). */
+function accountKeyOf(runner: QuotaRunner, identity: QuotaIdentity): string | null {
+	return identity.accountId === null ? null : quotaAccountKey(runner, identity.accountId);
 }
 
 /**

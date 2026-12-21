@@ -483,21 +483,28 @@ test("a hub restart keeps an invalid_reset wait: re-armed without a launch, then
 
 test("one workflow.quota_wait event and one workflow.plan with the same quota_wait per change; none without a change", async () => {
 	setCopilot(95, "now");
-	const { workflow, step } = await deferredExec();
-	let seenEvents = 0;
-	let seenPlans = plans(workflow.id).length - 1;
+	const workflow = copilotWorkflow();
+	const step = addStep(workflow.id, "Reply exactly QA-OK", {});
+	// The baselines are taken before the start, so the deferral's own events and plans are counted: a duplicate would show.
+	let seenEvents = quotaEvents(workflow.id).length;
+	let seenPlans = plans(workflow.id).length;
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	assert.equal(getWorkflow(workflow.id)?.status, "quota_wait");
 	/** Exactly `count` new events, each with its plan; the last ones say the same thing. */
-	const expectChange = (what: string, count = 1): Record<string, any> => {
+	const expectChange = (what: string, count = 1, plansCount = count): Record<string, any> => {
 		const queued = quotaEvents(workflow.id);
 		const planned = plans(workflow.id);
-		assert.deepEqual([queued.length - seenEvents, planned.length - seenPlans], [count, count], what);
+		assert.deepEqual([queued.length - seenEvents, planned.length - seenPlans], [count, plansCount], what);
 		[seenEvents, seenPlans] = [queued.length, planned.length];
 		const event = queued.at(-1)!;
 		assert.deepEqual(Object.keys(event).sort(), G5_KEYS, what);
 		assert.deepEqual(planned.at(-1)!.quota_wait, event, `${what}: the plan carries the same wait`);
 		return event;
 	};
-	assert.deepEqual([expectChange("start").reason, plans(workflow.id).at(-1)!.status], ["invalid_reset", "quota_wait"]);
+	// The start moves the workflow to running, then to quota_wait: two new plans, and only the second carries the wait.
+	const startPlans = plans(workflow.id).slice(seenPlans).map((p) => [p.status, p.quota_wait === null]);
+	assert.deepEqual(startPlans, [["running", true], ["quota_wait", false]], "the start's plans");
+	assert.deepEqual([expectChange("start", 1, 2).reason, plans(workflow.id).at(-1)!.status], ["invalid_reset", "quota_wait"]);
 
 	at(T0 + 5 * MIN);
 	assert.equal(await runQuotaWaitTick(cfg, log), 0);

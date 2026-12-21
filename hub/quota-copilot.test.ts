@@ -10,6 +10,7 @@
  * credential below is a fake string.
  */
 import * as assert from "node:assert/strict";
+import * as crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -34,6 +35,7 @@ const { _copilotQuotaImpl, copilotQuotaProvider, fetchCopilotQuota, parseCopilot
 );
 const { saveCopilotToken } = await import("./db.ts");
 const { QuotaFailure, _quotaImpl, ageQuotaReading, quotaAccountKey, quotaSimulationPath, readQuota } = await import("./quota.ts");
+const { _impl: awbImpl } = await import("./awb.ts");
 type QuotaReading = import("./quota.ts").QuotaReading;
 type QuotaReason = import("./quota.ts").QuotaReason;
 
@@ -155,6 +157,22 @@ let children: FakeChild[];
 let responder: Responder;
 let logs: string[];
 
+/**
+ * The `gh` seam of copilot-token.ts (`gh auth token` for a Docker launch with no
+ * token in the environment or Settings) is swapped for "not installed", so this
+ * file never runs the installed GitHub CLI.
+ */
+const realSpawnSync = awbImpl.spawnSync;
+const noGhCli = (() => ({
+	pid: 0,
+	output: [],
+	stdout: "",
+	stderr: "",
+	status: null,
+	signal: null,
+	error: Object.assign(new Error("gh is not installed (test)"), { code: "ENOENT" }),
+})) as unknown as typeof realSpawnSync;
+
 beforeEach(() => {
 	for (const name of ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL"]) delete process.env[name];
 	_quotaImpl.reset();
@@ -166,6 +184,7 @@ beforeEach(() => {
 	spawnCalls = [];
 	children = [];
 	responder = answering(fixture());
+	awbImpl.spawnSync = noGhCli;
 	_copilotQuotaImpl.findCopilot = () => "/fake/bin/copilot";
 	_copilotQuotaImpl.spawn = (command, args, options) => {
 		spawnCalls.push({ command, args: [...args], options });
@@ -178,7 +197,10 @@ beforeEach(() => {
 	writeLogin(LOGIN_A);
 });
 
-test.after(() => fs.rmSync(tmpHome, { recursive: true, force: true }));
+test.after(() => {
+	awbImpl.spawnSync = realSpawnSync;
+	fs.rmSync(tmpHome, { recursive: true, force: true });
+});
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -410,6 +432,31 @@ test("a Docker launch reads the account of the token the hub hands it, not the h
 	}
 });
 
+test("a Docker token rotated while its quota is read: the reading is the account logged in when the read ends, read again once", async () => {
+	const tokenKey = (token: string) => quotaAccountKey("copilot", `token:${crypto.createHash("sha256").update(token).digest("hex")}`);
+	const answers = [premium({ remainingPercentage: 90 }), premium({ remainingPercentage: 5 })]; // account A at 10 %, account B at 95 %
+	let asked = 0;
+	saveCopilotToken(FAKE_TOKEN);
+	try {
+		responder = server(
+			() => {
+				asked += 1;
+				// The answer for account A arrives after the hub's token was rotated to account B.
+				if (asked === 1) saveCopilotToken(FAKE_TOKEN_B);
+				return { result: { quotaSnapshots: answers[Math.min(asked, 2) - 1].quotaSnapshots } };
+			},
+			{ type: "env", host: "https://github.com", login: LOGIN_B, envVar: "COPILOT_GITHUB_TOKEN" },
+		);
+		const reading = await readQuota("copilot", { dockerToken: true });
+		assert.equal(asked, 2, "the read that ended under another login is made again, once");
+		assert.deepEqual([reading.accountKey, reading.windows[0]?.usedPercent], [tokenKey(FAKE_TOKEN_B), 95], "the reading is about account B, the one a launch would use");
+		assert.deepEqual([spawnCalls[0].options.env?.COPILOT_GITHUB_TOKEN, spawnCalls[1].options.env?.COPILOT_GITHUB_TOKEN], [FAKE_TOKEN, FAKE_TOKEN_B]);
+		assertNoSecrets([reading, logs]);
+	} finally {
+		saveCopilotToken("");
+	}
+});
+
 test("a login switched while the CLI answers is never filed under the previous account", async () => {
 	responder = server(() => {
 		writeLogin(LOGIN_B);
@@ -417,7 +464,8 @@ test("a login switched while the CLI answers is never filed under the previous a
 	});
 	const reading = await readQuota("copilot");
 	assertUnavailable(reading, "provider_error");
-	assert.equal(reading.accountKey, KEY_A);
+	// The read is made again under the login that is current when it ends (B): it is never filed under A.
+	assert.equal(reading.accountKey, KEY_B);
 });
 
 test("expired or rejected logins, rate limits and other JSON-RPC errors map to reason codes only", async () => {
