@@ -45,7 +45,9 @@
  *
  * How a launch is counted: the rows of the throwaway broker's
  * `$QA_HOME/awb/events.db` whose body carries `jobId` = the step's id (one per
- * accepted launch), read only. `consumer` (`spawn:copilot`) says which runner.
+ * accepted launch). The live file is never opened: a copy is read (see
+ * `brokerJobs`), so the broker's own writes are never blocked by this script.
+ * `consumer` (`spawn:copilot`) says which runner.
  *
  * Records: everything it creates is named `QA-UP5-…`. The cleanup before the
  * cases and at the end deletes EVERY workflow and Target named `QA-…` on the
@@ -273,10 +275,36 @@ async function waitFor(ctx, what, probe, { timeoutMs = 20_000, intervalMs = 400 
 // --------------------------------------------------------------------------------
 // The launch count: the throwaway broker's job list ($QA_HOME/awb/events.db).
 
-/** The broker's jobs for a step (one row per accepted agent launch), oldest first. Never their bodies. */
+/**
+ * The broker's jobs for a step (one row per accepted agent launch), oldest first.
+ * Never their bodies. The broker writes its database with no busy timeout: a
+ * reader that holds the lock while the broker commits makes the broker fail,
+ * and in the first run that killed the QA broker. So this never opens the live
+ * file: it reads a copy of the database (and its journal, when one exists) in a
+ * scratch folder, and takes the copy again when a commit was under way.
+ */
+const BROKER_COPY_DIR = path.join(QA_HOME, "awb-read");
+
 function brokerJobs(stepId) {
 	if (!fs.existsSync(AWB_DB)) return [];
-	const db = new DatabaseSync(AWB_DB, { readOnly: true });
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return readBrokerCopy(stepId);
+		} catch (err) {
+			if (attempt >= 5) throw err;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+		}
+	}
+}
+
+function readBrokerCopy(stepId) {
+	fs.mkdirSync(BROKER_COPY_DIR, { recursive: true });
+	const copy = path.join(BROKER_COPY_DIR, "events.db");
+	for (const suffix of ["", "-journal"]) {
+		fs.rmSync(copy + suffix, { force: true });
+		if (fs.existsSync(AWB_DB + suffix)) fs.copyFileSync(AWB_DB + suffix, copy + suffix);
+	}
+	const db = new DatabaseSync(copy, { readOnly: true });
 	try {
 		return db
 			.prepare("SELECT id, consumer, received_at FROM events WHERE json_extract(body, '$.jobId') = ? ORDER BY id")
@@ -284,6 +312,16 @@ function brokerJobs(stepId) {
 			.map((row) => ({ id: Number(row.id), consumer: String(row.consumer), receivedAt: String(row.received_at) }));
 	} finally {
 		db.close();
+	}
+}
+
+/** Deletes the copy folder (no broker state is kept here). */
+function removeBrokerCopy() {
+	try {
+		fs.rmSync(BROKER_COPY_DIR, { recursive: true, force: true });
+		return !fs.existsSync(BROKER_COPY_DIR);
+	} catch {
+		return false;
 	}
 }
 const launches = (stepId) => brokerJobs(stepId).length;
@@ -869,20 +907,35 @@ async function restoreQuotaSettings(ctx) {
  */
 async function cleanup(ctx) {
 	const records = await deleteQaRecords(ctx);
-	const out = { records, quotaSettingsRestored: await restoreQuotaSettings(ctx), simulationFileRemoved: false, workdirsRemoved: false };
+	const out = { records, quotaSettingsRestored: await restoreQuotaSettings(ctx), simulationFileRemoved: false, workdirsRemoved: false, brokerCopyRemoved: removeBrokerCopy() };
 	if (records.left === 0 && records.failed.length === 0) {
 		out.simulationFileRemoved = removeSimulation();
 		out.workdirsRemoved = removeWorkdirs();
 	}
-	out.clean = records.left === 0 && records.failed.length === 0 && out.quotaSettingsRestored && out.simulationFileRemoved && out.workdirsRemoved;
+	out.clean = records.left === 0 && records.failed.length === 0 && out.quotaSettingsRestored && out.simulationFileRemoved && out.workdirsRemoved && out.brokerCopyRemoved;
 	return out;
 }
 
-/** The hub must be able to create the workflows the cases need. */
+/**
+ * The hub must be able to create the workflows the cases need. The hub fills its
+ * runner cache a few seconds after boot: until the first probe lands every runner
+ * reads installed:false. So this polls GET /api/runners (every 750 ms) until
+ * claude and copilot both read installed, for at most 30 s and never past the
+ * setup context's deadline; only then does it fail, with the same message.
+ */
 async function checkRunners(ctx) {
-	const json = expectStatus(await api(ctx, "GET", "/api/runners"), 200, "GET /api/runners");
-	const ids = (Array.isArray(json?.runners) ? json.runners : []).filter((r) => r.available !== false && r.installed !== false).map((r) => r.id);
-	for (const runner of ["claude", "copilot"]) check(ids.includes(runner), `the throwaway hub does not offer the ${runner} runner (GET /api/runners: ${excerpt(json)})`);
+	const until = Math.min(ctx.deadline, Date.now() + 30_000);
+	for (;;) {
+		const res = await api(ctx, "GET", "/api/runners");
+		const json = res.status === 200 ? res.json : null;
+		const ids = (Array.isArray(json?.runners) ? json.runners : []).filter((r) => r.available !== false && r.installed !== false).map((r) => r.id);
+		const missing = ["claude", "copilot"].find((runner) => !ids.includes(runner));
+		if (missing === undefined) return;
+		if (Date.now() >= until) {
+			check(false, `the throwaway hub does not offer the ${missing} runner (GET /api/runners: ${excerpt(json ?? res.text)})`);
+		}
+		await sleep(750);
+	}
 }
 
 async function main() {
