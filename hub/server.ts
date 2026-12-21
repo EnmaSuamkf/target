@@ -118,8 +118,8 @@
  *   PUT    /api/settings/archive                          → replace auto-archive preference (admin token; 400 unless a non-negative integer)
  *   GET    /api/settings/quota                            → usage-protection gate settings {enabled, thresholdPercent} (defaults true / 90; quota-gate.ts)
  *   PUT    /api/settings/quota                            → save either or both {enabled: boolean, thresholdPercent: 1–100} → the saved settings (execute or manage, like pause; 400 {error:"invalid_quota_settings"})
- *   GET    /api/quota                                     → subscription quota readings {readings:[claude, codex]} (docs/quota.md); ?refresh=1 bypasses the 60 s cache (one shared provider call per account); provider problems are readings with status "unavailable"/"stale", never 5xx
- *   GET    /api/quota/:runner                             → one QuotaReading for claude or codex; 404 {error:"quota_unsupported_runner"} for any other runner; ?refresh=1 as above
+ *   GET    /api/quota                                     → subscription quota readings {readings:[claude, codex, copilot]} (docs/quota.md); ?refresh=1 bypasses the 60 s cache (one shared provider call per account); provider problems are readings with status "unavailable"/"stale", never 5xx
+ *   GET    /api/quota/:runner                             → one QuotaReading for claude, codex or copilot; 404 {error:"quota_unsupported_runner"} for any other runner; ?refresh=1 as above
  *   GET    /                                           → ui/index.html
  *
  * Every route except /health, the /api/auth stack and the awb per-step-token

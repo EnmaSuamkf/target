@@ -3,8 +3,8 @@
  * protection, milestone 3, contract row S5): the threshold field's validation,
  * and the usage table built from GET /api/quota — one row per runner with its
  * status, the reason code when it is not `ok`, each window (kind, scope, used %,
- * local reset time, highlighted above the threshold), when it was fetched and
- * how old it is.
+ * local reset time, highlighted above the threshold), Copilot's entitlement,
+ * when it was fetched and how old it is.
  *
  * A row is built from an explicit list of the reading's fields, so nothing the
  * API might add later reaches the page by accident; and the reading itself
@@ -12,7 +12,7 @@
  * Kept free of React and the DOM so the hub's node:test suite can drive it
  * (hub/ui-quota-settings.test.ts).
  */
-import type { QuotaReading, QuotaReadingStatus, QuotaReason, QuotaRunner } from "../api/types.ts";
+import type { QuotaEntitlement, QuotaReading, QuotaReadingStatus, QuotaReadingWindow, QuotaReason, QuotaRunner } from "../api/types.ts";
 import { formatUsedPercent, quotaDateTime, quotaWindowName } from "./quotaWait.ts";
 
 // --- the threshold field -------------------------------------------------------
@@ -88,6 +88,25 @@ export function usageWindowReset(resetsAt: string | null | undefined, nowMs: num
 	return windowResetPassed(resetsAt, nowMs) ? `reset ${when} (passed)` : `resets ${when}`;
 }
 
+/**
+ * Copilot can give a reset time that is not after its own read: no renewal time
+ * at all (the gate's `invalid_reset`, docs/quota.md "Copilot").
+ */
+function hasInvalidReset(reading: QuotaReading, window: QuotaReadingWindow): boolean {
+	if (reading.runner !== "copilot" || !window.resetsAt || !reading.fetchedAt) return false;
+	return Date.parse(window.resetsAt) <= Date.parse(reading.fetchedAt);
+}
+
+/**
+ * Whether this window makes launches wait, by the gate's rules. Claude and
+ * Codex: above the threshold and not yet reset. Copilot: above the threshold in
+ * a fresh reading (a stale one never blocks), whatever its reset time says.
+ */
+function windowBlocks(reading: QuotaReading, window: QuotaReadingWindow, thresholdPercent: number | null, nowMs: number): boolean {
+	if (!windowAboveThreshold(window.usedPercent, thresholdPercent)) return false;
+	return reading.runner === "copilot" ? reading.status === "ok" : !windowResetPassed(window.resetsAt, nowMs);
+}
+
 // --- age -----------------------------------------------------------------------------
 
 /**
@@ -113,7 +132,7 @@ export function formatAge(seconds: number | null): string {
 
 // --- the rows -------------------------------------------------------------------------
 
-const RUNNER_LABEL: Record<QuotaRunner, string> = { claude: "Claude", codex: "Codex" };
+const RUNNER_LABEL: Record<QuotaRunner, string> = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
 
 /** What each reason code means (docs/quota.md "Reason codes"): always unknown, never limited. */
 const REASON_TEXT: Record<QuotaReason, string> = {
@@ -164,6 +183,16 @@ export interface QuotaUsageRow {
 	accountKey: string | null;
 	/** Where the windows come from ("simulated" on a QA hub). */
 	source: string;
+	/** Copilot only: what the account is entitled to. Absent for the other runners. */
+	entitlement?: QuotaEntitlement;
+}
+
+/** What the Windows cell says without windows. Never a percentage: unlimited and unknown are not 0% used. */
+export function noWindowsText(row: Pick<QuotaUsageRow, "status" | "entitlement">): string {
+	if (row.status === "unavailable") return "No reading — never blocks a launch.";
+	if (row.entitlement === "unlimited") return "Unlimited — never blocks a launch.";
+	if (row.entitlement === "unknown") return "Usage unknown: Copilot did not say what is included — never blocks a launch.";
+	return "No windows reported.";
 }
 
 /**
@@ -191,14 +220,15 @@ export function quotaUsageRow(
 		windows: windows.map((w) => ({
 			name: quotaWindowName({ kind: w.kind, scope: w.scope }),
 			percent: formatUsedPercent(w.usedPercent),
-			resets: usageWindowReset(w.resetsAt, nowMs),
-			above: windowAboveThreshold(w.usedPercent, thresholdPercent) && !windowResetPassed(w.resetsAt, nowMs),
+			resets: hasInvalidReset(reading, w) ? "no valid reset time" : usageWindowReset(w.resetsAt, nowMs),
+			above: windowBlocks(reading, w, thresholdPercent, nowMs),
 		})),
 		fetched: quotaDateTime(reading.fetchedAt, true) || "—",
 		age: formatAge(readingAgeSeconds(reading.ageSeconds, receivedAtMs, nowMs)),
 		plan: typeof reading.plan === "string" && reading.plan !== "" ? reading.plan : null,
 		accountKey: typeof reading.accountKey === "string" && reading.accountKey !== "" ? reading.accountKey : null,
 		source: reading.source,
+		...(reading.runner === "copilot" ? { entitlement: reading.entitlement ?? "unknown" } : {}),
 	};
 }
 

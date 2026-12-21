@@ -40,6 +40,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ParsedQuota, QuotaIdentity, QuotaProvider, QuotaWindow } from "./quota.ts";
+import { findCliBinary, killProcessTree } from "./quota-child.ts";
 import { QuotaFailure, isQuotaScope, isoFromProviderTime, windowKindForMinutes, type QuotaReason } from "./quota-shared.ts";
 
 /** The Codex home the runs use: CODEX_HOME, else ~/.codex (as awb.ts and codex-mcp.ts resolve it). */
@@ -137,7 +138,7 @@ function idTokenAuthClaims(idToken: unknown): Record<string, unknown> | null {
 /** Test seams: the process spawner, the binary lookup, the process-tree killer and the close grace. */
 export const _codexQuotaImpl = {
 	spawn: spawn as (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess,
-	findCodex: findCodexBinary as () => string | null,
+	findCodex: (() => findCliBinary("codex")) as () => string | null,
 	killTree: killProcessTree as (child: ChildProcess, signal: NodeJS.Signals) => void,
 	/** After SIGTERM, a child still running this long later gets SIGKILL. */
 	closeGraceMs: 2_000,
@@ -147,40 +148,6 @@ const INITIALIZE_ID = 1;
 const READ_ID = 2;
 /** More than this on stdout without the answer is not a rate-limit read. */
 const MAX_STDOUT_BYTES = 1024 * 1024;
-
-/** `codex` on PATH, else next to the node binary (where an nvm global install puts it). null when none is executable. */
-function findCodexBinary(): string | null {
-	const name = process.platform === "win32" ? "codex.exe" : "codex";
-	const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-	dirs.push(path.dirname(process.execPath));
-	for (const dir of dirs) {
-		const file = path.join(dir, name);
-		try {
-			fs.accessSync(file, fs.constants.X_OK);
-			if (fs.statSync(file).isFile()) return file;
-		} catch {
-			// not here
-		}
-	}
-	return null;
-}
-
-/** The child runs in its own process group (detached), so the whole group goes, not just codex. */
-function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
-	if (child.pid !== undefined && process.platform !== "win32") {
-		try {
-			process.kill(-child.pid, signal);
-			return;
-		} catch {
-			// group already gone or not a group leader: fall back to the child itself
-		}
-	}
-	try {
-		child.kill(signal);
-	} catch {
-		// already exited
-	}
-}
 
 /**
  * Only what codex needs from the hub's environment: system basics, proxy and

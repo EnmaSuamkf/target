@@ -4952,7 +4952,7 @@ export function saveArchiveSettings(input: { archiveAfterDays: unknown }): Archi
 
 // --- Usage protection: the quota gate (Settings) ---------------------------
 //
-// Whether the hub checks the selected Claude/Codex account's subscription
+// Whether the hub checks the selected Claude/Codex/Copilot account's subscription
 // quota before an agent launch, and the percentage above which a window
 // blocks it (see quota-gate.ts, docs/quota.md). Stored like every other
 // setting: one JSON blob under its own `settings` key. Defaults: on, 90 %.

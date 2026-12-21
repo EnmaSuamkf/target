@@ -1,10 +1,11 @@
 /**
- * Subscription quota readings for the runners that have plan limits: Claude
- * and Codex. A reading tells, for the account a runner's runs use on this
- * machine, how much of each plan window (five-hour, weekly, model-scoped
- * weekly) is used, when it resets, when it was read and whether it can be
- * trusted at all. This is the plan's usage, NOT the context tokens of a
- * session (transcript.ts / usage.snapshot are a different thing).
+ * Subscription quota readings for the runners that have plan limits: Claude,
+ * Codex and GitHub Copilot. A reading tells, for the account a runner's runs
+ * use on this machine, how much of each plan window (five-hour, weekly,
+ * model-scoped weekly; for Copilot its monthly premium requests or AI credits)
+ * is used, when it resets, when it was read and whether it can be trusted at
+ * all. This is the plan's usage, NOT the context tokens of a session
+ * (transcript.ts / usage.snapshot are a different thing).
  *
  * Layout:
  *  - `QuotaReading` is the one shape that leaves this module (contract row
@@ -19,7 +20,7 @@
  *    and the last good reading of the SAME account returned as "stale" for up
  *    to 10 minutes after a failed refresh. Identity is resolved before the
  *    cache lookup, so a change of account never serves the previous one's
- *    reading. Claude and Codex, and different accounts, never share entries,
+ *    reading. Different runners, and different accounts, never share entries,
  *    calls or errors.
  *  - Reason codes (Q4): every one of them means "unknown", never "limited".
  *    A confirmed limit is only a window's `usedPercent` in an "ok" or "stale"
@@ -36,7 +37,9 @@
  *
  * Providers: Codex reads `account/rateLimits/read` from a short-lived
  * `codex app-server` child (quota-codex.ts); Claude reads the OAuth usage
- * endpoint with Claude Code's local access token (quota-claude.ts).
+ * endpoint with Claude Code's local access token (quota-claude.ts); Copilot
+ * reads `account.getQuota` from a short-lived `copilot --headless` child
+ * (quota-copilot.ts).
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -45,15 +48,18 @@ import { targetDir } from "./config.ts";
 import { redactSecrets } from "./redact.ts";
 import { claudeQuotaProvider } from "./quota-claude.ts";
 import { codexQuotaProvider } from "./quota-codex.ts";
+import { copilotQuotaProvider } from "./quota-copilot.ts";
 import {
 	QUOTA_REASONS,
 	QuotaFailure,
 	httpStatusReason,
+	isQuotaEntitlement,
 	isQuotaPlan,
 	isQuotaReason,
 	isQuotaScope,
 	isoFromProviderTime,
 	windowKindForMinutes,
+	type QuotaEntitlement,
 	type QuotaReason,
 	type QuotaWindowKind,
 } from "./quota-shared.ts";
@@ -62,12 +68,12 @@ import {
 // leaf module quota-shared.ts (so the providers can use them without an import
 // cycle); this module is their public entry.
 export { QUOTA_REASONS, QuotaFailure, httpStatusReason, isQuotaPlan, isQuotaReason, isQuotaScope, isoFromProviderTime, windowKindForMinutes };
-export type { QuotaReason, QuotaWindowKind };
+export type { QuotaEntitlement, QuotaReason, QuotaWindowKind };
 
 // ---------------------------------------------------------------------------
 // Contract types (Q1, Q2, Q4)
 
-export const QUOTA_RUNNERS = ["claude", "codex"] as const;
+export const QUOTA_RUNNERS = ["claude", "codex", "copilot"] as const;
 export type QuotaRunner = (typeof QUOTA_RUNNERS)[number];
 
 export function isQuotaRunner(runner: string): runner is QuotaRunner {
@@ -75,7 +81,7 @@ export function isQuotaRunner(runner: string): runner is QuotaRunner {
 }
 
 export type QuotaStatus = "ok" | "stale" | "unavailable";
-export type QuotaSource = "codex-app-server" | "claude-oauth-usage" | "simulated";
+export type QuotaSource = "codex-app-server" | "claude-oauth-usage" | "copilot-account-quota" | "simulated";
 
 export interface QuotaWindow {
 	kind: QuotaWindowKind;
@@ -83,9 +89,12 @@ export interface QuotaWindow {
 	scope: string | null;
 	/** Exactly as the provider reports it: no rounding, no clamping (above 100 is kept). */
 	usedPercent: number;
-	/** ISO 8601 UTC; null only when the provider gives none. */
+	/**
+	 * ISO 8601 UTC; null only when the provider gives none. As the provider
+	 * gives it: Copilot's can be at or before `fetchedAt`, which is no renewal time.
+	 */
 	resetsAt: string | null;
-	/** 300 for five hours, 10080 for a week, when known. */
+	/** 300 for five hours, 10080 for a week, when known; null for Copilot's monthly windows. */
 	windowMinutes: number | null;
 }
 
@@ -103,8 +112,10 @@ export interface QuotaReading {
 	fetchedAt: string | null;
 	/** Whole seconds since fetchedAt when the reading is returned; null with fetchedAt. */
 	ageSeconds: number | null;
-	/** Empty when status is "unavailable"; the last good windows when "stale". */
+	/** Empty when status is "unavailable" or the entitlement is not "limited"; the last good windows when "stale". */
 	windows: QuotaWindow[];
+	/** Copilot readings only (absent for the other runners). "unknown" when status is "unavailable". */
+	entitlement?: QuotaEntitlement;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,18 +148,33 @@ export interface QuotaIdentity {
  * What `parse()` returns: the windows the provider reported, and a plan when
  * it gives one. Every QuotaWindow field must be present (null where the
  * contract allows it); the core rejects anything else as "malformed", and a
- * window whose `windowMinutes` does not match its kind (300 / 10080) too.
+ * window whose `windowMinutes` does not match its kind (300 / 10080 / null for
+ * the monthly kinds) too. Copilot also gives its `entitlement`: without windows
+ * unless it is "limited".
  */
 export interface ParsedQuota {
 	windows: QuotaWindow[];
 	plan?: string | null;
+	entitlement?: QuotaEntitlement;
+}
+
+export interface ReadQuotaOptions {
+	/** Bypass the cache. */
+	refresh?: boolean;
+	/**
+	 * Copilot only: read the account of a launch in a Docker sandbox. It cannot
+	 * use the host's login, so the hub hands it a token (copilot-token.ts) that
+	 * may belong to another account. Claude and Codex mount the host's login into
+	 * the container: for them this changes nothing.
+	 */
+	dockerToken?: boolean;
 }
 
 export interface QuotaProvider {
 	runner: QuotaRunner;
 	source: QuotaSource;
 	/** Cheap local read of the logged-in account. Never a network call. May throw a QuotaFailure. */
-	identify(): QuotaIdentity | Promise<QuotaIdentity>;
+	identify(options?: ReadQuotaOptions): QuotaIdentity | Promise<QuotaIdentity>;
 	/**
 	 * Asks the provider and returns its provider-shaped answer (unknown JSON).
 	 * Fails with a QuotaFailure carrying a reason code. `signal` is aborted on
@@ -162,7 +188,9 @@ export interface QuotaProvider {
 	httpStatusReason?(status: number): QuotaReason;
 }
 
-const KIND_MINUTES: Record<QuotaWindowKind, number> = { five_hour: 300, weekly: 10080 };
+/** Each kind's window length; null for a calendar month, which has no fixed one. The order is the display order. */
+const KIND_MINUTES: Record<QuotaWindowKind, number | null> = { five_hour: 300, weekly: 10080, premium_requests: null, ai_credits: null };
+const KIND_ORDER = Object.keys(KIND_MINUTES);
 
 // ---------------------------------------------------------------------------
 // Timing (Q3) and the simulation file (Q5)
@@ -205,7 +233,8 @@ export type QuotaSimulationFailure = (typeof QUOTA_SIMULATION_FAILURES)[number];
  *    simulate two accounts. Absent → nobody logged in (not_logged_in).
  *  - plan: the plan name the local login would report.
  *  - answer: the provider-shaped answer, exactly what the real provider's
- *    `fetchRaw` returns (the Codex app-server result, the Claude usage body).
+ *    `fetchRaw` returns (the Codex app-server result, the Claude usage body,
+ *    Copilot's `{ quotaSnapshots, tokenBasedBilling? }`).
  *    It goes through that provider's `parse` and the core validation.
  *  - failure: answer with this reason instead. "not_logged_in" acts at the
  *    identity (accountKey null), "timeout" never answers (the core's timeout
@@ -232,7 +261,7 @@ export interface QuotaSimulationEntry {
  * `<TARGET_HOME>/quota-simulation.json`. Every field is optional. The timing
  * overrides can only shorten the defaults and apply only while the file
  * exists. A runner the file does not name keeps its real provider. A file
- * that cannot be read or does not validate makes BOTH runners simulated with
+ * that cannot be read or does not validate makes ALL runners simulated with
  * "provider_error" (never a silent fall-back to the real accounts).
  */
 export interface QuotaSimulationFile {
@@ -241,6 +270,7 @@ export interface QuotaSimulationFile {
 	timeoutMs?: number;
 	claude?: QuotaSimulationEntry;
 	codex?: QuotaSimulationEntry;
+	copilot?: QuotaSimulationEntry;
 }
 
 interface LoadedSimulation {
@@ -281,7 +311,7 @@ function loadSimulation(): LoadedSimulation | null {
 			warnedInvalidSimulation = version;
 			_quotaImpl.log(`quota simulation file is invalid; simulated runners answer provider_error`, "warning");
 		}
-		return { timings: { ...QUOTA_DEFAULTS }, runners: { claude: "invalid", codex: "invalid" } };
+		return { timings: { ...QUOTA_DEFAULTS }, runners: { claude: "invalid", codex: "invalid", copilot: "invalid" } };
 	};
 	if (!stat || !stat.isFile() || stat.size > SIMULATION_MAX_BYTES) return invalid();
 	let data: unknown;
@@ -407,7 +437,8 @@ function placeholderProvider(runner: QuotaRunner, source: QuotaSource): QuotaPro
 
 /** Exposed for tests: a provider that answers "unavailable" / "provider_error". */
 export function placeholderQuotaProvider(runner: QuotaRunner): QuotaProvider {
-	return placeholderProvider(runner, runner === "claude" ? "claude-oauth-usage" : "codex-app-server");
+	const sources: Record<QuotaRunner, QuotaSource> = { claude: "claude-oauth-usage", codex: "codex-app-server", copilot: "copilot-account-quota" };
+	return placeholderProvider(runner, sources[runner]);
 }
 
 // ---------------------------------------------------------------------------
@@ -433,6 +464,7 @@ export const _quotaImpl = {
 	providers: {
 		claude: claudeQuotaProvider,
 		codex: codexQuotaProvider,
+		copilot: copilotQuotaProvider,
 	} as Record<QuotaRunner, QuotaProvider>,
 	log: defaultLog as (line: string, level: QuotaLogLevel) => void,
 	reset(): void {
@@ -445,12 +477,13 @@ export const _quotaImpl = {
 // Core: identity, cache, dedupe, timeout, stale
 
 type CallOutcome =
-	| { ok: true; windows: QuotaWindow[]; plan: string | null; fetchedAtMs: number }
+	| { ok: true; windows: QuotaWindow[]; plan: string | null; entitlement?: QuotaEntitlement; fetchedAtMs: number }
 	| { ok: false; reason: QuotaReason };
 
 interface GoodReading {
 	windows: QuotaWindow[];
 	plan: string | null;
+	entitlement?: QuotaEntitlement;
 	fetchedAtMs: number;
 	source: QuotaSource;
 }
@@ -492,7 +525,7 @@ export function quotaAccountKey(runner: QuotaRunner, accountId: string): string 
  * one account share one provider call (also with `refresh`). Never throws for
  * provider problems: it answers "unavailable" or "stale" with a reason.
  */
-export async function readQuota(runner: QuotaRunner, options: { refresh?: boolean } = {}): Promise<QuotaReading> {
+export async function readQuota(runner: QuotaRunner, options: ReadQuotaOptions = {}): Promise<QuotaReading> {
 	if (!isQuotaRunner(runner)) throw new TypeError("readQuota: unsupported runner");
 	const real = _quotaImpl.providers[runner];
 	try {
@@ -503,7 +536,7 @@ export async function readQuota(runner: QuotaRunner, options: { refresh?: boolea
 
 		// Identity first: the cache is per account, so a change of login never
 		// serves the previous account's entry.
-		const identity = await resolveIdentity(provider);
+		const identity = await resolveIdentity(provider, options);
 		if (identity.accountId === null) {
 			return unavailableReading(runner, provider.source, null, null, identity.reason ?? "not_logged_in");
 		}
@@ -540,7 +573,7 @@ export async function readQuota(runner: QuotaRunner, options: { refresh?: boolea
  * The same reading as of now: `ageSeconds` recomputed from `fetchedAt`, and a
  * "stale" reading that has meanwhile reached the stale limit turned into
  * "unavailable" (same reason, no windows). For a caller that held a reading
- * while waiting for something else (GET /api/quota waits for both runners).
+ * while waiting for something else (GET /api/quota waits for every runner).
  */
 export function ageQuotaReading(reading: QuotaReading): QuotaReading {
 	if (reading.fetchedAt === null) return reading;
@@ -554,14 +587,16 @@ export function ageQuotaReading(reading: QuotaReading): QuotaReading {
 		} catch {
 			// keep the default
 		}
-		if (age >= staleLimitMs) return { ...reading, status: "unavailable", fetchedAt: null, ageSeconds: null, windows: [] };
+		if (age >= staleLimitMs) {
+			return { ...reading, status: "unavailable", fetchedAt: null, ageSeconds: null, windows: [], ...entitlementField(reading.runner, "unknown") };
+		}
 	}
 	return { ...reading, ageSeconds: Math.max(0, Math.floor(age / 1000)) };
 }
 
-async function resolveIdentity(provider: QuotaProvider): Promise<QuotaIdentity> {
+async function resolveIdentity(provider: QuotaProvider, options: ReadQuotaOptions): Promise<QuotaIdentity> {
 	try {
-		const raw = await provider.identify();
+		const raw = await provider.identify(options);
 		const accountId = typeof raw?.accountId === "string" && raw.accountId !== "" ? raw.accountId : null;
 		const reason = raw?.reason === undefined ? undefined : isQuotaReason(raw.reason) ? raw.reason : "provider_error";
 		return { accountId, plan: sanitizePlan(raw?.plan), reason, credential: raw?.credential };
@@ -588,8 +623,8 @@ async function callProvider(
 	const work = (async (): Promise<CallOutcome> => {
 		const raw = await provider.fetchRaw(identity, controller.signal);
 		const fetchedAtMs = Date.now();
-		const parsed = validateParsed(provider.parse(raw));
-		return { ok: true, windows: parsed.windows, plan: parsed.plan, fetchedAtMs };
+		const parsed = validateParsed(runner, provider.parse(raw));
+		return { ok: true, ...parsed, fetchedAtMs };
 	})().catch((err): CallOutcome => ({ ok: false, reason: failureReason(err) }));
 	let outcome: CallOutcome;
 	try {
@@ -604,6 +639,7 @@ async function callProvider(
 		state.lastGood = {
 			windows: outcome.windows,
 			plan: outcome.plan ?? identity.plan ?? null,
+			entitlement: outcome.entitlement,
 			fetchedAtMs: outcome.fetchedAtMs,
 			source: provider.source,
 		};
@@ -653,6 +689,11 @@ function failureReading(
 	return unavailableReading(runner, source, accountKey, identity.plan ?? null, reason);
 }
 
+/** The `entitlement` field of a Copilot reading; nothing for the other runners, whose readings do not have it. */
+function entitlementField(runner: QuotaRunner, entitlement: QuotaEntitlement): { entitlement?: QuotaEntitlement } {
+	return runner === "copilot" ? { entitlement } : {};
+}
+
 function goodReading(runner: QuotaRunner, accountKey: string, status: "ok" | "stale", reason: QuotaReason | null, good: GoodReading): QuotaReading {
 	return {
 		runner,
@@ -664,6 +705,7 @@ function goodReading(runner: QuotaRunner, accountKey: string, status: "ok" | "st
 		fetchedAt: new Date(good.fetchedAtMs).toISOString(),
 		ageSeconds: Math.max(0, Math.floor((Date.now() - good.fetchedAtMs) / 1000)),
 		windows: good.windows.map((w) => ({ ...w })),
+		...entitlementField(runner, good.entitlement ?? "unknown"),
 	};
 }
 
@@ -674,7 +716,18 @@ function unavailableReading(
 	plan: string | null,
 	reason: QuotaReason,
 ): QuotaReading {
-	return { runner, accountKey, plan, status: "unavailable", reason, source, fetchedAt: null, ageSeconds: null, windows: [] };
+	return {
+		runner,
+		accountKey,
+		plan,
+		status: "unavailable",
+		reason,
+		source,
+		fetchedAt: null,
+		ageSeconds: null,
+		windows: [],
+		...entitlementField(runner, "unknown"),
+	};
 }
 
 // ---------------------------------------------------------------------------
@@ -693,20 +746,30 @@ function sanitizePlan(value: unknown): string | null {
  * does not validate makes the whole answer "malformed": a window is never
  * invented, rounded or clamped.
  */
-function validateParsed(parsed: unknown): { windows: QuotaWindow[]; plan: string | null } {
+function validateParsed(runner: QuotaRunner, parsed: unknown): { windows: QuotaWindow[]; plan: string | null; entitlement?: QuotaEntitlement } {
 	if (!isPlainObject(parsed) || !Array.isArray(parsed.windows)) throw new QuotaFailure("malformed");
+	let entitlement: QuotaEntitlement | undefined;
+	if (runner === "copilot") {
+		if (!isQuotaEntitlement(parsed.entitlement)) throw new QuotaFailure("malformed");
+		entitlement = parsed.entitlement;
+	}
+	if (entitlement === "unlimited" || entitlement === "unknown") {
+		// The provider answered, and there is no usage to show: the entitlement says why.
+		if (parsed.windows.length > 0) throw new QuotaFailure("malformed");
+		return { windows: [], plan: sanitizePlan(parsed.plan), entitlement };
+	}
 	// A usage answer with no usable window is not a reading: it must not replace
 	// the last good one (which may still be served stale).
 	if (parsed.windows.length === 0) throw new QuotaFailure("malformed");
 	const windows = parsed.windows.map(validateWindow);
 	windows.sort(compareWindows);
-	return { windows, plan: sanitizePlan(parsed.plan) };
+	return { windows, plan: sanitizePlan(parsed.plan), entitlement };
 }
 
 function validateWindow(value: unknown): QuotaWindow {
 	if (!isPlainObject(value)) throw new QuotaFailure("malformed");
 	const { kind, scope, usedPercent, resetsAt, windowMinutes } = value;
-	if (kind !== "five_hour" && kind !== "weekly") throw new QuotaFailure("malformed");
+	if (!isWindowKind(kind)) throw new QuotaFailure("malformed");
 	if (scope !== null && !isQuotaScope(scope)) throw new QuotaFailure("malformed");
 	if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent) || usedPercent < 0) throw new QuotaFailure("malformed");
 	let resets: string | null = null;
@@ -715,12 +778,16 @@ function validateWindow(value: unknown): QuotaWindow {
 		if (!Number.isFinite(ms)) throw new QuotaFailure("malformed");
 		resets = new Date(ms).toISOString();
 	}
-	if (windowMinutes !== null && windowMinutes !== KIND_MINUTES[kind]) throw new QuotaFailure("malformed");
+	if (windowMinutes !== null && (typeof windowMinutes !== "number" || windowMinutes !== KIND_MINUTES[kind])) throw new QuotaFailure("malformed");
 	return { kind, scope, usedPercent, resetsAt: resets, windowMinutes };
 }
 
+function isWindowKind(value: unknown): value is QuotaWindowKind {
+	return typeof value === "string" && KIND_ORDER.includes(value);
+}
+
 function compareWindows(a: QuotaWindow, b: QuotaWindow): number {
-	if (a.kind !== b.kind) return a.kind === "five_hour" ? -1 : 1;
+	if (a.kind !== b.kind) return KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind);
 	if (a.scope === b.scope) return 0;
 	if (a.scope === null) return -1;
 	if (b.scope === null) return 1;

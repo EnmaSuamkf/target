@@ -14,7 +14,7 @@
  */
 /**
  * `quota_wait` (usage protection): an agent launch was deferred because the
- * selected Claude/Codex account is over its quota threshold; the hub resumes it
+ * selected Claude/Codex/Copilot account is over its quota threshold; the hub resumes it
  * by itself once the quota allows it. Active, never finished or failed. Shown as
  * a neutral "Quota wait" badge, and the workflow's `quotaWait` (below) feeds the
  * detail's Quota wait panel (views/QuotaWaitPanel.tsx).
@@ -394,9 +394,11 @@ export interface Workflow {
 // --- Usage protection: the quota wait (hub/quota-wait.ts, docs/quota.md) ------
 
 /** The runners whose quota the hub reads (hub/quota.ts `QUOTA_RUNNERS`). */
-export type QuotaRunner = "claude" | "codex";
-/** A usage window: the account's 5-hour window or its weekly one. */
-export type QuotaWindowKind = "five_hour" | "weekly";
+export type QuotaRunner = "claude" | "codex" | "copilot";
+/** A usage window: the account's 5-hour window or its weekly one; for Copilot its monthly allowance, by unit. */
+export type QuotaWindowKind = "five_hour" | "weekly" | "premium_requests" | "ai_credits";
+/** What a Copilot account is entitled to; `unknown` is never zero usage. */
+export type QuotaEntitlement = "limited" | "unlimited" | "unknown";
 
 /** One window over the threshold when the wait was last checked. */
 export interface QuotaBlockingWindow {
@@ -486,10 +488,12 @@ export interface QuotaReading {
 	plan: string | null;
 	status: QuotaReadingStatus;
 	reason: QuotaReason | null;
-	source: "codex-app-server" | "claude-oauth-usage" | "simulated";
+	source: "codex-app-server" | "claude-oauth-usage" | "copilot-account-quota" | "simulated";
 	fetchedAt: string | null;
 	ageSeconds: number | null;
 	windows: QuotaReadingWindow[];
+	/** Copilot readings only. Without a `limited` entitlement there are no windows. */
+	entitlement?: QuotaEntitlement;
 }
 
 /** POST /api/workflows/:id/quota-wait/recheck (contract row G4). */

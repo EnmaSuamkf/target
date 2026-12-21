@@ -133,7 +133,7 @@ interface Usage {
 	unavailable?: QuotaReason;
 	fiveReset?: string;
 }
-const usage: Record<QuotaRunner, Usage> = { claude: { five: 10, weekly: 10 }, codex: { five: 10, weekly: 10 } };
+const usage: Record<QuotaRunner, Usage> = { claude: { five: 10, weekly: 10 }, codex: { five: 10, weekly: 10 }, copilot: { five: 10, weekly: 10 } };
 const reads: { runner: QuotaRunner; refresh: boolean }[] = [];
 
 function fakeReading(runner: QuotaRunner): QuotaReading {

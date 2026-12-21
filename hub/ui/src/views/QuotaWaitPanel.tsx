@@ -7,6 +7,7 @@ import {
 	quotaCountdownLabel,
 	quotaDateTime,
 	quotaOperationLabel,
+	quotaReasonNote,
 	quotaWindowName,
 	quotaWindowReset,
 	recheckOutcomeMessage,
@@ -117,6 +118,11 @@ export function QuotaWaitPanel({
 			<p className={`mono ${styles.reason}`} data-quota-wait-reason title="Why the launch waits">
 				{wait.reason}
 			</p>
+			{quotaReasonNote(wait.reason) && (
+				<p className={styles.muted} data-quota-wait-reason-note>
+					{quotaReasonNote(wait.reason)}
+				</p>
+			)}
 
 			<dl className={styles.facts}>
 				<div className={styles.fact}>

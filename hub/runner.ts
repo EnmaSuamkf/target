@@ -662,7 +662,7 @@ export async function dispatchStep(
 ): Promise<DispatchOutcome> {
 	const mode = options.mode ?? "exec";
 	// The quota gate, before ANY side effect of the launch. Synchronous unless a
-	// reading has to be made (claude/codex with the gate on).
+	// reading has to be made (claude/codex/copilot with the gate on).
 	if (!options.quotaCleared) {
 		// The engine's own launch of a step follows its selection; a ▶ run, a judge,
 		// a retry or a branch agent does not.
@@ -673,7 +673,7 @@ export async function dispatchStep(
 		let runtime = launchRuntime(step, workflow);
 		let check: Awaited<ReturnType<typeof gateLaunch>>;
 		for (let round = 1; ; round++) {
-			const pending = gateLaunch(runtime.runner, runtime.model);
+			const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
 			check = isPendingGate(pending) ? await pending : pending;
 			if (!isPendingGate(pending)) break;
 			// The reading took a while: act only on the step as it still is.
@@ -690,11 +690,11 @@ export async function dispatchStep(
 				return "cancelled";
 			}
 			step = fresh;
-			// Its runner or model changed meanwhile (an edited standalone step, a new
+			// Its runner, model or Copilot account changed meanwhile (an edited standalone step, a new
 			// workflow model): the decision was about another account or family, so
 			// the quota is read again for the one the launch would now use.
 			const now = launchRuntime(step, workflow);
-			if (now.runner === runtime.runner && now.model === runtime.model) break;
+			if (now.runner === runtime.runner && now.model === runtime.model && now.dockerToken === runtime.dockerToken) break;
 			if (round >= 3) {
 				log(`step ${step.id} (workflow ${workflow.id}) keeps changing its runner or model while its quota is read; not launching`, "warning");
 				return "cancelled";

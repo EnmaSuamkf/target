@@ -32,6 +32,7 @@ const {
 	quotaCountdownLabel,
 	quotaDateTime,
 	quotaOperationLabel,
+	quotaReasonNote,
 	quotaStepBadge,
 	quotaWaitBadgeLabel,
 	quotaWaitPausable,
@@ -159,6 +160,12 @@ test("what was deferred, in words", () => {
 });
 
 // --- panel visibility, step label, canvas ---------------------------------------
+
+test("invalid_reset is explained in words; a reason that is already a sentence is not", () => {
+	assert.match(quotaReasonNote("invalid_reset") ?? "", /no valid reset time.*every 15 minutes/);
+	assert.equal(quotaReasonNote("copilot premium_requests 95% > 90%"), null);
+	assert.match(read("views/QuotaWaitPanel.tsx"), /\{quotaReasonNote\(wait\.reason\) && \([\s\S]*?data-quota-wait-reason-note/);
+});
 
 test("the panel shows exactly while the hub reports a wait (also while paused by the operator)", () => {
 	assert.equal(showQuotaWaitPanel({ quotaWait: wait() }), true);

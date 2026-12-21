@@ -151,6 +151,16 @@ export function quotaWindowLabel(window: QuotaBlockingWindow): string {
 	return `${quotaWindowName(window)} ${formatUsedPercent(window.usedPercent)} · ${quotaWindowReset(window)}`;
 }
 
+/**
+ * The wait's `reason` in words when it is a code rather than a sentence, else
+ * null. `invalid_reset`: Copilot gave a reset time that is not after its own
+ * read, so the hub reads again at a fixed interval.
+ */
+export function quotaReasonNote(reason: string): string | null {
+	if (reason !== "invalid_reset") return null;
+	return "Copilot gave no valid reset time, so the hub reads the quota again every 15 minutes and resumes once a reading shows quota.";
+}
+
 /** What was deferred, in words: "its judge", "a retry after a timeout (▶ run)". */
 export function quotaOperationLabel(operation: QuotaWaitOperation): string {
 	const what: Record<QuotaWaitOperation["kind"], string> = {

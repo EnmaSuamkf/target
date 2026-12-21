@@ -4,6 +4,7 @@ import type { QuotaReading, QuotaSettings } from "../api/types.ts";
 import { requires, usePermissions } from "../hooks/usePermissions.ts";
 import {
 	aboveThresholdTitle,
+	noWindowsText,
 	parseThresholdInput,
 	quotaSettingsSaveError,
 	quotaUsageRow,
@@ -26,8 +27,8 @@ import { useToast } from "./Toast.tsx";
  *   hub's own 400 `invalid_quota_settings` is shown inline too.
  * - **The usage table** (GET /api/quota): each runner's reading — status, the
  *   reason code when it is not `ok`, every window with its used % and local
- *   reset time (above the saved threshold and not yet reset: highlighted, the
- *   gate's own rule), when it was fetched and
+ *   reset time (highlighted when it makes launches wait, by the gate's own
+ *   rules), Copilot's entitlement, when it was fetched and
  *   how old it is. "Refresh" reads again past the hub's 60 s cache
  *   (?refresh=1). Read once on opening, never polled: a read can reach the
  *   provider.
@@ -138,7 +139,7 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 				Quota
 			</h3>
 			<p className="hint" data-quota-help>
-				Before an agent launch on Claude or Codex, the hub reads the selected account&rsquo;s quota. When a usage
+				Before an agent launch on Claude, Codex or Copilot, the hub reads the selected account&rsquo;s quota. When a usage
 				window is above the threshold, the launch waits (Quota wait) and resumes by itself once the window is back
 				under it. An unavailable reading never blocks a launch: unknown is not a limit.
 			</p>
@@ -231,7 +232,7 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 						onClick={() => void readUsage(true)}
 						disabled={reading}
 						aria-busy={reading || undefined}
-						title="Read both accounts again now, past the hub's 60 s cache."
+						title="Read every account again now, past the hub's 60 s cache."
 						data-quota-refresh
 					>
 						{reading ? "Refreshing…" : "Refresh"}
@@ -274,6 +275,11 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 												{row.reasonText && <span> — {row.reasonText}</span>}
 											</p>
 										)}
+										{row.entitlement && (
+											<p className={quotaStyles.account} data-quota-entitlement={row.entitlement}>
+												entitlement {row.entitlement}
+											</p>
+										)}
 										{(row.plan || row.accountKey) && (
 											<p className={quotaStyles.account}>
 												{row.plan && <span>plan {row.plan}</span>}
@@ -288,7 +294,7 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 									<td data-label="Windows">
 										{row.windows.length === 0 ? (
 											<span className={quotaStyles.none}>
-												{row.status === "unavailable" ? "No reading — never blocks a launch." : "No windows reported."}
+												{noWindowsText(row)}
 											</span>
 										) : (
 											<ul className={quotaStyles.windows}>

@@ -1334,7 +1334,7 @@ export async function saveQuotaSettings(input: QuotaSettingsInput): Promise<Quot
 }
 
 /**
- * Both runners' quota readings (GET /api/quota: claude, then codex). `refresh`
+ * Every runner's quota reading (GET /api/quota: claude, codex, copilot). `refresh`
  * bypasses the hub's 60 s cache (?refresh=1). A provider problem is a reading
  * with status `unavailable` or `stale` and a reason code, never an error.
  */

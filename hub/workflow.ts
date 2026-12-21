@@ -47,6 +47,7 @@ import {
 	inheritedRuntime,
 	launchRuntime,
 	NOT_ON_THIS_MACHINE,
+	recoveryRuntime,
 	standaloneEscalation,
 	standaloneRuntime,
 	standaloneSettingsProblem,
@@ -678,6 +679,8 @@ setQuotaDeferralHandler(enterQuotaWait);
 // before a judge, no retry consumed, no kill or interval before a timeout
 // retry). An unavailable reading keeps waiting, 5 minutes at a time, until
 // every blocking window's own reset time has passed; then it lets it resume.
+// Not for Copilot, whose reset times can be wrong: there only a reading that
+// shows quota resumes a wait.
 
 /** While an unavailable reading keeps a wait (a blocking window has not reset yet), the next recheck is this much later. */
 export const QUOTA_UNAVAILABLE_BACKOFF_MS = 5 * 60_000;
@@ -776,11 +779,8 @@ export async function performQuotaRecheck(
 	}
 
 	// The effective runner and model, as the launch would use them now.
-	const runtime =
-		wait.operation.kind === "recovery"
-			? { runner: hookRuntime(workflow.hookUrl).harness, model: workflow.recoveryModel }
-			: launchRuntime(step, workflow);
-	const pending = gateLaunch(runtime.runner, runtime.model, { refresh: true });
+	const runtime = wait.operation.kind === "recovery" ? recoveryRuntime(workflow) : launchRuntime(step, workflow);
+	const pending = gateLaunch(runtime.runner, runtime.model, { refresh: true, dockerToken: runtime.dockerToken });
 	const check = isPendingGate(pending) ? await pending : pending;
 	const now = _quotaLaunchImpl.clock();
 	const at = new Date(now).toISOString();
@@ -789,9 +789,11 @@ export async function performQuotaRecheck(
 
 	if (decision === "unknown") {
 		// G6: an unavailable reading is not a confirmed renewal. It lets the launch
-		// go only once every blocking window's own reset time has passed.
+		// go only once every blocking window's own reset time has passed; a Copilot
+		// one never does (its reset times are not reliable, see quota-gate.ts).
+		const needsReading = check.gate.runner === "copilot";
 		const resets = wait.blockingWindows.map((w) => (w.resetsAt === null ? Number.NaN : Date.parse(w.resetsAt)));
-		const allReset = resets.length > 0 && resets.every((r) => Number.isFinite(r) && r <= now);
+		const allReset = !needsReading && resets.length > 0 && resets.every((r) => Number.isFinite(r) && r <= now);
 		log(
 			quotaUnknownLine(check, where, allReset ? "every blocking window has reset: resuming" : "still waiting (5-minute backoff)"),
 			"warning",
@@ -801,7 +803,7 @@ export async function performQuotaRecheck(
 				runner: wait.runner,
 				model: wait.model,
 				accountKey: check.reading?.accountKey ?? null,
-				reason: `${check.gate.reason}; still waiting until the limit resets`,
+				reason: `${check.gate.reason}; still waiting ${needsReading ? "for a reading that shows quota" : "until the limit resets"}`,
 				thresholdPercent: wait.thresholdPercent,
 				blockingWindows: wait.blockingWindows,
 				lastCheckAt: at,
@@ -6131,7 +6133,8 @@ async function beginRecovery(
 	// failed as it was, and the workflow goes `quota_wait` instead of
 	// `recovering`. Synchronous when no reading is needed.
 	if (!options.quotaCleared) {
-		const pending = gateLaunch(hookRuntime(workflow.hookUrl).harness, workflow.recoveryModel);
+		const runtime = recoveryRuntime(workflow);
+		const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
 		const check = isPendingGate(pending) ? await pending : pending;
 		if (isPendingGate(pending)) {
 			// The reading took a while: only a recovery still wanted starts.
