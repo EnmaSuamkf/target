@@ -251,8 +251,8 @@ test("no reading at all (or another runner's) is 'unknown'", () => {
 // ---------------------------------------------------------------------------
 // Runners and the switch
 
-test("cursor, copilot, free-code and unknown runners are always 'allow'", () => {
-	for (const runner of ["cursor", "copilot", "free-code", "something-else"]) {
+test("cursor, free-code and unknown runners are always 'allow'", () => {
+	for (const runner of ["cursor", "free-code", "something-else"]) {
 		const result = evaluateQuotaGate({ runner, model: "claude-opus-5-5", reading: null, settings: SETTINGS, now: NOW });
 		assert.equal(result.decision, "allow", runner);
 		assert.equal(result.runner, runner);
@@ -376,7 +376,7 @@ test("checkQuotaGate never reads for a non-quota runner or a disabled gate", asy
 		reads++;
 		return reading(runner, [win("five_hour", 99)]);
 	};
-	for (const runner of ["cursor", "copilot", "free-code"]) {
+	for (const runner of ["cursor", "free-code"]) {
 		const { gate: result, reading: used } = await checkQuotaGate({ runner, model: null, read, settings: SETTINGS, clock: () => NOW });
 		assert.equal(result.decision, "allow");
 		assert.equal(used, null);

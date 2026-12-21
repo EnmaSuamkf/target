@@ -115,6 +115,7 @@ const WEEKLY_RESET = new Date(BASE + 72 * HOUR).toISOString();
 const usage: Record<QuotaRunner, { five: number; weekly: number; fiveReset?: string }> = {
 	claude: { five: 10, weekly: 10 },
 	codex: { five: 10, weekly: 10 },
+	copilot: { five: 10, weekly: 10 },
 };
 const reads: { runner: QuotaRunner; refresh: boolean }[] = [];
 

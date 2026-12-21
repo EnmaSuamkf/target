@@ -34,7 +34,26 @@ export function isQuotaReason(value: unknown): value is QuotaReason {
 	return typeof value === "string" && (QUOTA_REASONS as readonly string[]).includes(value);
 }
 
-export type QuotaWindowKind = "five_hour" | "weekly";
+/**
+ * What a window meters. Claude and Codex report time windows (five_hour,
+ * weekly). Copilot reports one monthly allowance, named by its unit:
+ * premium_requests, or ai_credits on usage-based billing.
+ */
+export type QuotaWindowKind = "five_hour" | "weekly" | "premium_requests" | "ai_credits";
+
+/**
+ * What a Copilot account is entitled to:
+ *  - limited: an allowance with a usage percentage (the reading's windows).
+ *  - unlimited: the provider says there is no limit. No windows.
+ *  - unknown: the provider does not say, or there is no reading. No windows.
+ *    Never the same as zero usage.
+ */
+export const QUOTA_ENTITLEMENTS = ["limited", "unlimited", "unknown"] as const;
+export type QuotaEntitlement = (typeof QUOTA_ENTITLEMENTS)[number];
+
+export function isQuotaEntitlement(value: unknown): value is QuotaEntitlement {
+	return typeof value === "string" && (QUOTA_ENTITLEMENTS as readonly string[]).includes(value);
+}
 
 /** A provider failure with its reason code. Its message is the code itself, never provider output. */
 export class QuotaFailure extends Error {

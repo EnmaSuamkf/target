@@ -116,7 +116,7 @@ interface Usage {
 	/** When the five-hour window resets (default BASE + 2 h). */
 	fiveReset?: number;
 }
-const usage: Record<QuotaRunner, Usage> = { claude: { five: 10, weekly: 10 }, codex: { five: 10, weekly: 10 } };
+const usage: Record<QuotaRunner, Usage> = { claude: { five: 10, weekly: 10 }, codex: { five: 10, weekly: 10 }, copilot: { five: 10, weekly: 10 } };
 /** Every reading the gate asked for: which runner, and whether it bypassed the cache. */
 const reads: { runner: QuotaRunner; refresh: boolean }[] = [];
 

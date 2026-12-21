@@ -155,14 +155,17 @@ function fakeProvider(runner: QuotaRunner, source: QuotaProvider["source"]): Fak
 
 let codex: Fake;
 let claude: Fake;
+let copilot: Fake;
 let logs: string[];
 
 beforeEach(() => {
 	_quotaImpl.reset();
 	codex = fakeProvider("codex", "codex-app-server");
 	claude = fakeProvider("claude", "claude-oauth-usage");
+	copilot = fakeProvider("copilot", "copilot-account-quota");
 	_quotaImpl.providers.codex = codex.provider;
 	_quotaImpl.providers.claude = claude.provider;
+	_quotaImpl.providers.copilot = copilot.provider;
 	logs = [];
 	_quotaImpl.log = (line) => {
 		logs.push(line);
@@ -176,7 +179,7 @@ function writeSimulation(data: unknown): void {
 	fs.writeFileSync(quotaSimulationPath(), typeof data === "string" ? data : JSON.stringify(data));
 }
 
-const LOG_LINE = /^quota runner=(claude|codex) accountKey=[0-9a-f]{32} status=(ok|stale|unavailable) reason=([a-z_]+|-) durationMs=\d+$/;
+const LOG_LINE = /^quota runner=(claude|codex|copilot) accountKey=[0-9a-f]{32} status=(ok|stale|unavailable) reason=([a-z_]+|-) durationMs=\d+$/;
 
 function assertUnavailable(reading: QuotaReading, reason: QuotaReason): void {
 	assert.equal(reading.status, "unavailable");
@@ -189,10 +192,11 @@ function assertUnavailable(reading: QuotaReading, reason: QuotaReason): void {
 // ---------------------------------------------------------------------------
 
 test("contract: runners, reason codes and helpers", () => {
-	assert.deepEqual([...QUOTA_RUNNERS], ["claude", "codex"]);
+	assert.deepEqual([...QUOTA_RUNNERS], ["claude", "codex", "copilot"]);
 	assert.equal(isQuotaRunner("claude"), true);
 	assert.equal(isQuotaRunner("codex"), true);
-	for (const other of ["cursor", "copilot", "free-code", "nope", "", "Claude"]) assert.equal(isQuotaRunner(other), false, other);
+	assert.equal(isQuotaRunner("copilot"), true);
+	for (const other of ["cursor", "free-code", "nope", "", "Claude"]) assert.equal(isQuotaRunner(other), false, other);
 	assert.deepEqual(
 		[...QUOTA_REASONS],
 		["not_logged_in", "token_expired", "unsupported_auth", "cli_missing", "timeout", "malformed", "http_error", "rate_limited", "provider_error"],
@@ -808,7 +812,7 @@ test("a simulation file that cannot be checked (not just absent) never falls bac
 			assertUnavailable(reading, "provider_error");
 			assert.equal(reading.source, "simulated");
 		}
-		assert.equal(codex.calls + claude.calls, 0, "no real provider was asked");
+		assert.equal(codex.calls + claude.calls + copilot.calls, 0, "no real provider was asked");
 		assert.equal(logs.length, 1);
 		assert.match(logs[0], /^quota simulation file is invalid/);
 	} finally {
@@ -835,5 +839,5 @@ test("an invalid simulation file never falls back to the real accounts", async (
 	writeSimulation({ codex: { accountId: 42 }, claude: { accountId: "QA-account-A", answer: answer([{ minutes: 300, pct: 3, reset: null }]) } });
 	assertUnavailable(await readQuota("codex"), "provider_error");
 	assert.equal((await readQuota("claude")).status, "ok");
-	assert.equal(codex.calls + claude.calls, 0);
+	assert.equal(codex.calls + claude.calls + copilot.calls, 0);
 });

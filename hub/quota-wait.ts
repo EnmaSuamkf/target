@@ -8,7 +8,7 @@
  *    effective runner and model of the launch in, a decision out. It answers
  *    synchronously when no reading is needed (a runner without quota readings,
  *    the gate switched off), so those launches keep their exact timing; for
- *    claude/codex it reads through `readQuota` (or the reader a test injects
+ *    claude/codex/copilot it reads through `readQuota` (or the reader a test injects
  *    in `_quotaLaunchImpl`).
  *  - the `quota_waits` rows (table created in db.ts): at most one active row
  *    per workflow, its G3 fields plus the internal `replay` data (dispatch
@@ -33,7 +33,7 @@ import {
 	type QuotaGateCheck,
 	type QuotaReader,
 } from "./quota-gate.ts";
-import { isQuotaRunner, readQuota, type QuotaRunner } from "./quota.ts";
+import { isQuotaRunner, readQuota, type QuotaRunner, type ReadQuotaOptions } from "./quota.ts";
 import { emit as reportEmit } from "./reporter.ts";
 
 // ---------------------------------------------------------------------------
@@ -62,7 +62,7 @@ export const _quotaLaunchImpl: { read: QuotaReader | null; clock: () => number }
 export function gateLaunch(
 	runner: string | null,
 	model: string | null,
-	options: { refresh?: boolean } = {},
+	options: ReadQuotaOptions = {},
 ): QuotaGateCheck | Promise<QuotaGateCheck> {
 	const settings = getQuotaSettings();
 	const name = runner ?? "";
@@ -85,7 +85,7 @@ export function gateLaunch(
 			reading: null,
 		};
 	}
-	return checkQuotaGate({ runner: name, model, read, settings, clock: _quotaLaunchImpl.clock, refresh: options.refresh === true });
+	return checkQuotaGate({ runner: name, model, read, settings, clock: _quotaLaunchImpl.clock, refresh: options.refresh === true, dockerToken: options.dockerToken === true });
 }
 
 /** Whether `gateLaunch` answered with a promise (a reading is being made). */
@@ -99,7 +99,9 @@ export function isPendingGate(value: QuotaGateCheck | Promise<QuotaGateCheck>): 
  * email, account id or anything the provider said.
  */
 export function quotaUnknownLine(check: QuotaGateCheck, where: string, outcome = "launching anyway"): string {
-	const reason = check.reading?.reason ?? (check.reading ? check.reading.status : "no_reading");
+	const reading = check.reading;
+	const status = reading?.status === "ok" && reading.entitlement === "unknown" ? "entitlement_unknown" : reading?.status;
+	const reason = reading?.reason ?? status ?? "no_reading";
 	return `quota unknown: runner=${check.gate.runner} reason=${reason} (${where}) — ${outcome}`;
 }
 

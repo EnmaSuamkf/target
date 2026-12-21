@@ -19,10 +19,13 @@ process.env.TARGET_HOME = tmpHome;
 process.env.AWB_HOME = tmpHome;
 process.env.CLAUDE_CONFIG_DIR = path.join(tmpHome, "claude-config");
 process.env.CODEX_HOME = path.join(tmpHome, "codex-home");
+process.env.COPILOT_HOME = path.join(tmpHome, "copilot-home");
 
 const { loadConfig } = await import("./config.ts");
 const { createServer } = await import("./server.ts");
 const { QuotaFailure, _quotaImpl, quotaAccountKey } = await import("./quota.ts");
+const { copilotQuotaProvider } = await import("./quota-copilot.ts");
+const COPILOT_FIXTURE = JSON.parse(fs.readFileSync(new URL("./fixtures/quota/copilot-get-quota.json", import.meta.url), "utf8")) as Record<string, any>;
 type QuotaProvider = import("./quota.ts").QuotaProvider;
 type QuotaRunner = import("./quota.ts").QuotaRunner;
 
@@ -65,6 +68,7 @@ interface Fake {
 }
 
 const RESET = "2026-12-20T10:00:00.000Z";
+const SOURCES = { claude: "claude-oauth-usage", codex: "codex-app-server", copilot: "copilot-account-quota" } as const;
 
 function fakeProvider(runner: QuotaRunner): Fake {
 	const fake: Fake = {
@@ -77,7 +81,7 @@ function fakeProvider(runner: QuotaRunner): Fake {
 		calls: 0,
 		provider: {
 			runner,
-			source: runner === "claude" ? "claude-oauth-usage" : "codex-app-server",
+			source: SOURCES[runner],
 			identify() {
 				fake.identifies++;
 				if (fake.identifyThrows !== undefined) throw fake.identifyThrows;
@@ -109,6 +113,9 @@ function fakeProvider(runner: QuotaRunner): Fake {
 
 let claude: Fake;
 let codex: Fake;
+let copilot: Fake;
+/** Copilot's answer in the CLI's own shape: it goes through the real parse. */
+let copilotAnswer: Record<string, any>;
 const quotaLog: string[] = [];
 const bodies: string[] = [];
 
@@ -116,8 +123,17 @@ beforeEach(() => {
 	_quotaImpl.reset();
 	claude = fakeProvider("claude");
 	codex = fakeProvider("codex");
+	copilot = fakeProvider("copilot");
+	copilotAnswer = structuredClone(COPILOT_FIXTURE);
+	const fetchFake = copilot.provider.fetchRaw;
+	copilot.provider.fetchRaw = async (identity, signal) => {
+		await fetchFake(identity, signal);
+		return { ...copilotAnswer, email: FAKE_EMAIL, login: FAKE_ACCOUNT_ID, token: FAKE_TOKEN, raw: FAKE_RAW };
+	};
+	copilot.provider.parse = copilotQuotaProvider.parse;
 	_quotaImpl.providers.claude = claude.provider;
 	_quotaImpl.providers.codex = codex.provider;
+	_quotaImpl.providers.copilot = copilot.provider;
 	_quotaImpl.log = (line) => {
 		quotaLog.push(line);
 	};
@@ -142,13 +158,15 @@ const READING_KEYS = ["runner", "accountKey", "plan", "status", "reason", "sourc
 const WINDOW_KEYS = ["kind", "scope", "usedPercent", "resetsAt", "windowMinutes"];
 
 function assertReadingShape(reading: any, runner: QuotaRunner): void {
-	assert.deepEqual(Object.keys(reading), READING_KEYS);
+	// Only a Copilot reading has an entitlement: the other two keep exactly the Q1 fields.
+	assert.deepEqual(Object.keys(reading), runner === "copilot" ? [...READING_KEYS, "entitlement"] : READING_KEYS);
+	if (runner === "copilot") assert.ok(["limited", "unlimited", "unknown"].includes(reading.entitlement));
 	assert.equal(reading.runner, runner);
 	assert.ok(reading.accountKey === null || /^[0-9a-f]{16,}$/.test(reading.accountKey));
 	assert.ok(reading.plan === null || typeof reading.plan === "string");
 	assert.ok(["ok", "stale", "unavailable"].includes(reading.status));
 	assert.ok(reading.reason === null || typeof reading.reason === "string");
-	assert.ok(["codex-app-server", "claude-oauth-usage", "simulated"].includes(reading.source));
+	assert.ok([...Object.values(SOURCES), "simulated"].includes(reading.source));
 	assert.ok(reading.fetchedAt === null || !Number.isNaN(Date.parse(reading.fetchedAt)));
 	assert.ok(reading.ageSeconds === null || (typeof reading.ageSeconds === "number" && reading.ageSeconds >= 0));
 	assert.ok(Array.isArray(reading.windows));
@@ -168,29 +186,30 @@ async function until(predicate: () => boolean): Promise<void> {
 // ---------------------------------------------------------------------------
 
 test("401 without a valid admin token or session, before any provider is asked", async () => {
-	for (const route of ["/api/quota", "/api/quota/claude", "/api/quota/codex?refresh=1", "/api/quota/cursor"]) {
+	for (const route of ["/api/quota", "/api/quota/claude", "/api/quota/codex?refresh=1", "/api/quota/copilot", "/api/quota/cursor"]) {
 		for (const auth of [null, "not-the-admin-token"]) {
 			const res = await get(route, auth);
 			assert.equal(res.status, 401, `${route} with ${auth ?? "no token"}`);
 			assert.deepEqual(res.json, { error: "login_required" });
 		}
 	}
-	assert.equal(claude.identifies + codex.identifies + claude.calls + codex.calls, 0);
+	assert.equal([claude, codex, copilot].reduce((sum, fake) => sum + fake.identifies + fake.calls, 0), 0);
 });
 
-test("GET /api/quota: 200 {readings: [claude, codex]} with every Q1 field", async () => {
+test("GET /api/quota: 200 {readings: [claude, codex, copilot]} with every Q1 field", async () => {
 	const res = await get("/api/quota");
 	assert.equal(res.status, 200);
 	assert.equal(res.json !== null && typeof res.json === "object", true);
 	assert.deepEqual(Object.keys(res.json), ["readings"]);
-	assert.equal(res.json.readings.length, 2);
+	assert.equal(res.json.readings.length, 3);
 	assert.deepEqual(
 		res.json.readings.map((r: any) => r.runner),
-		["claude", "codex"],
+		["claude", "codex", "copilot"],
 	);
 	assertReadingShape(res.json.readings[0], "claude");
 	assertReadingShape(res.json.readings[1], "codex");
-	const [claudeReading, codexReading] = res.json.readings;
+	assertReadingShape(res.json.readings[2], "copilot");
+	const [claudeReading, codexReading, copilotReading] = res.json.readings;
 	assert.equal(claudeReading.status, "ok");
 	assert.equal(claudeReading.source, "claude-oauth-usage");
 	assert.equal(claudeReading.accountKey, quotaAccountKey("claude", FAKE_ACCOUNT_ID));
@@ -198,11 +217,43 @@ test("GET /api/quota: 200 {readings: [claude, codex]} with every Q1 field", asyn
 	assert.equal(codexReading.accountKey, quotaAccountKey("codex", FAKE_ACCOUNT_ID));
 	assert.equal(codexReading.windows[0].usedPercent, 42);
 	assert.deepEqual(codexReading.windows[0], { kind: "five_hour", scope: null, usedPercent: 42, resetsAt: RESET, windowMinutes: 300 });
+	assert.equal(copilotReading.accountKey, quotaAccountKey("copilot", FAKE_ACCOUNT_ID));
+	assert.equal(copilotReading.entitlement, "limited");
 	assertNoSecrets(res.text);
 });
 
-test("GET /api/quota/:runner: one reading for claude and for codex", async () => {
-	for (const runner of ["claude", "codex"] as const) {
+test("GET /api/quota/copilot: the K1 fields for a limited, an unlimited and an unknown entitlement", async () => {
+	copilotAnswer.quotaSnapshots.premium_interactions.remainingPercentage = 5;
+	const limited = await get("/api/quota/copilot");
+	assert.equal(limited.status, 200);
+	assertReadingShape(limited.json, "copilot");
+	assert.deepEqual(
+		[limited.json.runner, limited.json.status, limited.json.reason, limited.json.source, limited.json.entitlement],
+		["copilot", "ok", null, "copilot-account-quota", "limited"],
+	);
+	assert.match(limited.json.accountKey, /^[0-9a-f]{32}$/);
+	assert.ok(!Number.isNaN(Date.parse(limited.json.fetchedAt)));
+	assert.equal(typeof limited.json.ageSeconds, "number");
+	assert.deepEqual(limited.json.windows, [
+		{ kind: "premium_requests", scope: null, usedPercent: 95, resetsAt: "2027-01-01T00:00:00.000Z", windowMinutes: null },
+	]);
+	assertNoSecrets(limited.text);
+
+	copilotAnswer.quotaSnapshots.premium_interactions = { ...copilotAnswer.quotaSnapshots.premium_interactions, isUnlimitedEntitlement: true, entitlementRequests: -1 };
+	const unlimited = await get("/api/quota/copilot?refresh=1");
+	assertReadingShape(unlimited.json, "copilot");
+	assert.deepEqual([unlimited.json.status, unlimited.json.entitlement, unlimited.json.windows], ["ok", "unlimited", []]);
+
+	delete copilotAnswer.quotaSnapshots.premium_interactions;
+	const unknown = await get("/api/quota/copilot?refresh=1");
+	assertReadingShape(unknown.json, "copilot");
+	assert.deepEqual([unknown.json.status, unknown.json.entitlement, unknown.json.windows], ["ok", "unknown", []]);
+	for (const res of [unlimited, unknown]) assert.ok(!res.text.includes("usedPercent"), "no usage is shown, not even 0");
+	assert.equal(claude.calls + codex.calls, 0, "only Copilot was asked");
+});
+
+test("GET /api/quota/:runner: one reading for each runner", async () => {
+	for (const runner of ["claude", "codex", "copilot"] as const) {
 		const res = await get(`/api/quota/${runner}`);
 		assert.equal(res.status, 200);
 		assertReadingShape(res.json, runner);
@@ -211,10 +262,11 @@ test("GET /api/quota/:runner: one reading for claude and for codex", async () =>
 	}
 	assert.equal(claude.calls, 1);
 	assert.equal(codex.calls, 1);
+	assert.equal(copilot.calls, 1);
 });
 
-test("404 quota_unsupported_runner for cursor, copilot, free-code and unknown names", async () => {
-	for (const runner of ["cursor", "copilot", "free-code", "nope", "Claude", "codex%20"]) {
+test("404 quota_unsupported_runner for cursor, free-code and unknown names", async () => {
+	for (const runner of ["cursor", "free-code", "nope", "Claude", "codex%20"]) {
 		const res = await get(`/api/quota/${runner}`);
 		assert.equal(res.status, 404, runner);
 		assert.deepEqual(res.json, { error: "quota_unsupported_runner" });
@@ -224,7 +276,7 @@ test("404 quota_unsupported_runner for cursor, copilot, free-code and unknown na
 		assert.equal(res.status, 404);
 		assert.deepEqual(res.json, { error: "quota_unsupported_runner" });
 	}
-	assert.equal(claude.identifies + codex.identifies, 0, "no provider asked for an unsupported runner");
+	assert.equal(claude.identifies + codex.identifies + copilot.identifies, 0, "no provider asked for an unsupported runner");
 	// A deeper path is not a quota route at all.
 	assert.equal((await get("/api/quota/codex/extra")).status, 404);
 });
@@ -260,26 +312,34 @@ test("?refresh=1 bypasses the TTL but concurrent refreshes share one provider ca
 	});
 	claude.gate = both;
 	codex.gate = both;
+	copilot.gate = both;
 	const claudeBefore = claude.identifies;
 	const codexBefore = codex.identifies;
 	const lists = Array.from({ length: 5 }, () => get("/api/quota?refresh=1"));
 	try {
-		await until(() => claude.identifies === claudeBefore + 5 && codex.identifies === codexBefore + 5);
+		await until(() => claude.identifies === claudeBefore + 5 && codex.identifies === codexBefore + 5 && copilot.identifies === 5);
 	} finally {
 		releaseBoth();
 	}
 	const listed = await Promise.all(lists);
-	assert.ok(listed.every((r) => r.status === 200 && r.json.readings.length === 2));
+	assert.ok(listed.every((r) => r.status === 200 && r.json.readings.length === 3));
 	assert.equal(claude.calls, 1);
 	assert.equal(codex.calls, 3);
+	assert.equal(copilot.calls, 1);
 });
 
 test("provider failures are 200 readings (unavailable or stale), never 5xx, and carry no raw output", async () => {
 	codex.fail = new Error(`codex app-server crashed: ${FAKE_RAW} token=${FAKE_TOKEN} user=${FAKE_EMAIL}`);
 	claude.fail = new QuotaFailure("timeout");
+	copilot.fail = new Error(`copilot crashed: ${FAKE_RAW} token=${FAKE_TOKEN} user=${FAKE_EMAIL}`);
 	const list = await get("/api/quota?refresh=1");
 	assert.equal(list.status, 200);
-	const [claudeReading, codexReading] = list.json.readings;
+	const [claudeReading, codexReading, copilotReading] = list.json.readings;
+	assertReadingShape(copilotReading, "copilot");
+	assert.deepEqual(
+		[copilotReading.status, copilotReading.reason, copilotReading.windows, copilotReading.entitlement],
+		["unavailable", "provider_error", [], "unknown"],
+	);
 	assertReadingShape(claudeReading, "claude");
 	assertReadingShape(codexReading, "codex");
 	assert.deepEqual([claudeReading.status, claudeReading.reason, claudeReading.windows], ["unavailable", "timeout", []]);
@@ -322,7 +382,7 @@ test("provider failures are 200 readings (unavailable or stale), never 5xx, and 
 	assert.equal(stale.json.fetchedAt, good.json.fetchedAt);
 });
 
-test("GET /api/quota ages both readings when it answers, although one runner finished long before the other", async () => {
+test("GET /api/quota ages every reading when it answers, although one runner finished long before the other", async () => {
 	let release!: () => void;
 	codex.gate = new Promise<void>((resolve) => {
 		release = resolve;
@@ -349,6 +409,6 @@ test("no fake token, email, account id, credential path or raw output in any res
 	for (const line of [...quotaLog, ...hubLog]) assertNoSecrets(line);
 	assert.ok(quotaLog.length > 0);
 	for (const line of quotaLog) {
-		assert.match(line, /^quota runner=(claude|codex) accountKey=[0-9a-f]{32} status=(ok|stale|unavailable) reason=([a-z_]+|-) durationMs=\d+$/);
+		assert.match(line, /^quota runner=(claude|codex|copilot) accountKey=[0-9a-f]{32} status=(ok|stale|unavailable) reason=([a-z_]+|-) durationMs=\d+$/);
 	}
 });

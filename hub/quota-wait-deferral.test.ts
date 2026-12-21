@@ -123,7 +123,7 @@ interface Usage {
 	scoped?: { scope: string; used: number };
 	unavailable?: QuotaReason;
 }
-const usage: Record<QuotaRunner, Usage> = { claude: { five: 10, weekly: 10 }, codex: { five: 10, weekly: 10 } };
+const usage: Record<QuotaRunner, Usage> = { claude: { five: 10, weekly: 10 }, codex: { five: 10, weekly: 10 }, copilot: { five: 10, weekly: 10 } };
 const reads: QuotaRunner[] = [];
 
 function fakeReading(runner: QuotaRunner): QuotaReading {

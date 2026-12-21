@@ -18,6 +18,7 @@ import type { QuotaReading } from "./ui/src/api/types.ts";
 const {
 	aboveThresholdTitle,
 	formatAge,
+	noWindowsText,
 	parseThresholdInput,
 	quotaSettingsSaveError,
 	quotaUsageRow,
@@ -240,6 +241,61 @@ test("a row is built from the documented fields only: nothing else from the acco
 	);
 });
 
+// --- the Copilot row (milestone 5) ------------------------------------------------------
+
+/** A Copilot reading at `usedPercent`, fetched 30 s before NOW. */
+function copilot(usedPercent: number, over: Partial<QuotaReading> = {}): QuotaReading {
+	return reading({
+		runner: "copilot",
+		plan: null,
+		source: "copilot-account-quota",
+		entitlement: "limited",
+		windows: [{ kind: "premium_requests", scope: null, usedPercent, resetsAt: "2027-01-01T00:00:00.000Z", windowMinutes: null }],
+		...over,
+	});
+}
+
+test("the copilot row: status, entitlement, its window with usage and local reset time, fetched and age", () => {
+	const row = quotaUsageRow(copilot(95), 90, NOW, NOW + 12_000);
+	assert.deepEqual([row.runner, row.runnerLabel, row.status, row.entitlement], ["copilot", "Copilot", "ok", "limited"]);
+	assert.deepEqual(row.windows, [
+		{ name: "premium_requests", percent: "95%", resets: `resets ${quotaDateTime("2027-01-01T00:00:00.000Z")}`, above: true },
+	]);
+	assert.equal(row.fetched, quotaDateTime("2026-12-19T15:39:30.000Z", true));
+	assert.equal(row.age, "42 s ago");
+	assert.equal(quotaUsageRow(copilot(90), 90, NOW, NOW).windows[0]!.above, false);
+	assert.equal("entitlement" in quotaUsageRow(reading(), 90, NOW, NOW), false, "Claude and Codex rows have none");
+});
+
+test("copilot without a limited entitlement: said in words, never as 0%", () => {
+	for (const [entitlement, text] of [
+		["unlimited", /^Unlimited — never blocks a launch\.$/],
+		["unknown", /^Usage unknown: .* never blocks a launch\.$/],
+	] as const) {
+		const row = quotaUsageRow(copilot(0, { entitlement, windows: [] }), 90, NOW, NOW);
+		assert.deepEqual([row.status, row.entitlement, row.windows], ["ok", entitlement, []]);
+		assert.match(noWindowsText(row), text);
+		assert.ok(!noWindowsText(row).includes("%"));
+	}
+	const unavailable = quotaUsageRow(copilot(0, { status: "unavailable", reason: "cli_missing", entitlement: "unknown", windows: [], fetchedAt: null, ageSeconds: null }), 90, NOW, NOW);
+	assert.equal(noWindowsText(unavailable), "No reading — never blocks a launch.");
+	assert.equal(noWindowsText(quotaUsageRow(reading({ windows: [] }), 90, NOW, NOW)), "No windows reported.");
+});
+
+test("the copilot highlight follows its gate: an unusable or passed reset time still blocks, a stale reading never does", () => {
+	const window = { kind: "premium_requests", scope: null, usedPercent: 95, windowMinutes: null } as const;
+	const fetchedAt = "2026-12-19T15:39:30.000Z";
+	const invalid = quotaUsageRow(copilot(95, { windows: [{ ...window, resetsAt: fetchedAt }] }), 90, NOW, NOW).windows[0]!;
+	assert.deepEqual([invalid.resets, invalid.above], ["no valid reset time", true]);
+	const passed = quotaUsageRow(copilot(95, { windows: [{ ...window, resetsAt: "2026-12-19T15:39:32.000Z" }] }), 90, NOW, NOW).windows[0]!;
+	assert.match(passed.resets, /\(passed\)$/);
+	assert.equal(passed.above, true);
+	assert.equal(quotaUsageRow(copilot(95, { status: "stale", reason: "timeout" }), 90, NOW, NOW).windows[0]!.above, false);
+	// The reading's age is aged live (the default reading is 30 s old when it arrives): past the gate's 60 s it no longer blocks, as the gate says.
+	assert.equal(quotaUsageRow(copilot(95), 90, NOW, NOW + 30_000).windows[0]!.above, true, "60 s old: still fresh");
+	assert.equal(quotaUsageRow(copilot(95), 90, NOW, NOW + 31_000).windows[0]!.above, false, "61 s old: stale, not highlighted");
+});
+
 // --- the component, at source level -----------------------------------------------------
 
 test("Settings shows a Quota section: Enabled, Threshold %, Save through PUT, the help line, the usage table and Refresh", () => {
@@ -265,7 +321,7 @@ test("Settings shows a Quota section: Enabled, Threshold %, Save through PUT, th
 	assert.match(section, /onClick=\{\(\) => void readUsage\(true\)\}/);
 	assert.match(section, /\{reading \? "Refreshing…" : "Refresh"\}/);
 	assert.match(section, /quotaUsageRow\(r, savedThreshold, receivedAt, now\)/, "highlighted against the SAVED threshold");
-	for (const hook of ["data-quota-usage", "data-quota-status", "data-quota-reason", "data-quota-window", "data-quota-above", "data-quota-fetched", "data-quota-age"]) {
+	for (const hook of ["data-quota-usage", "data-quota-status", "data-quota-reason", "data-quota-window", "data-quota-above", "data-quota-fetched", "data-quota-age", "data-quota-entitlement"]) {
 		assert.ok(section.includes(hook), hook);
 	}
 	// Nothing of the reading is rendered except through the row.

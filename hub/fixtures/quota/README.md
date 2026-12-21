@@ -30,3 +30,15 @@ timestamps) and the model of the scoped weekly row, shown as `opus` / `Opus`
 or token.
 
 The same object is what `quota-simulation.json` takes as `claude.answer`.
+
+## copilot-get-quota.json
+
+What the Copilot provider reads: the result of the Copilot CLI's JSON-RPC
+method `account.getQuota` plus `tokenBasedBilling` (the account's
+`token_based_billing` flag from `account.getCurrentAuth`; `true` means AI
+credits instead of premium requests). **Written by hand** from the CLI's own
+`schemas/api.schema.json` (`@github/copilot` 1.0.89, definition
+`AccountQuotaSnapshot`), not captured: no Copilot account was read for it, so
+every number is made up. Only `premium_interactions` becomes a window.
+
+The same object is what `quota-simulation.json` takes as `copilot.answer`.

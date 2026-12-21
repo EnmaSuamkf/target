@@ -1,12 +1,14 @@
 # Subscription quota readings
 
 Before a launch, the hub needs to know how much of the **subscription** of the
-Claude or Codex account a runner uses is already spent. Milestone 1 of
+Claude, Codex or GitHub Copilot account a runner uses is already spent. Milestone 1 of
 "Target · Usage protection" reads that and serves it over the hub API (most of
 this page). Milestone 2 uses those readings to hold agent launches above the
 threshold and resume them by themselves: see [Dispatch gate and
 quota_wait](#dispatch-gate-and-quota_wait) at the end. The UI / target-server
-display of a wait (milestone 3) builds on both.
+display of a wait (milestone 3) builds on both. Milestone 5 adds GitHub
+Copilot: what is different for it is in one place, [Copilot](#copilot), and
+everything else on this page applies to it too.
 
 What a reading is, and what it is not:
 
@@ -25,9 +27,10 @@ What a reading is, and what it is not:
 Code: `hub/quota.ts` (types, core, simulation; the public entry),
 `hub/quota-shared.ts` (reason codes and helpers shared with the providers),
 `hub/quota-codex.ts` (the Codex provider), `hub/quota-claude.ts` (the Claude
-provider), the routes in `hub/server.ts`. Tests: `hub/quota.test.ts`,
+provider), `hub/quota-copilot.ts` (the Copilot provider), the routes in
+`hub/server.ts`. Tests: `hub/quota.test.ts`,
 `hub/quota-codex.test.ts`, `hub/quota-claude.test.ts`,
-`hub/quota-routes.test.ts`; fixtures in `hub/fixtures/quota/`.
+`hub/quota-copilot.test.ts`, `hub/quota-routes.test.ts`; fixtures in `hub/fixtures/quota/`.
 
 ## Sources and what was verified
 
@@ -35,9 +38,10 @@ provider), the routes in `hub/server.ts`. Tests: `hub/quota.test.ts`,
 | --- | --- | --- | --- |
 | `codex` | `codex-app-server` | JSON-RPC `account/rateLimits/read` of a short-lived `codex app-server` child (stdio), started with the runs' `CODEX_HOME` | `$CODEX_HOME/auth.json` (default `~/.codex`) |
 | `claude` | `claude-oauth-usage` | `GET https://api.anthropic.com/api/oauth/usage` with Claude Code's local OAuth access token: the endpoint Claude Code's own usage screen reads | `$CLAUDE_CONFIG_DIR/.credentials.json` (default `~/.claude`) and `~/.claude.json` |
-| either | `simulated` | `quota-simulation.json` (QA only, see below) | the simulated account id |
+| `copilot` | `copilot-account-quota` | JSON-RPC `account.getQuota` of a short-lived `copilot --headless --stdio` child | the login a Copilot launch uses (see [Copilot](#copilot)) |
+| any | `simulated` | `quota-simulation.json` (QA only, see below) | the simulated account id |
 
-Both were confirmed once, read-only, against the real local accounts on
+Codex and Claude were confirmed once, read-only, against the real local accounts on
 2026-12-19; only shapes, percentages, window lengths and reset times were
 recorded (sanitized fixtures in `hub/fixtures/quota/`):
 
@@ -63,25 +67,26 @@ recorded (sanitized fixtures in `hub/fixtures/quota/`):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `runner` | `"claude" \| "codex"` | The runner (`QUOTA_RUNNERS`; `isQuotaRunner()` tells whether a runner has quota readings). |
+| `runner` | `"claude" \| "codex" \| "copilot"` | The runner (`QUOTA_RUNNERS`; `isQuotaRunner()` tells whether a runner has quota readings). |
 | `accountKey` | `string \| null` | Opaque, stable per account: 32 hex chars of SHA-256 over the runner and the account id. `null` when nobody is logged in. Never an email, id, token or path. |
 | `plan` | `string \| null` | Non-secret plan name (`max`, `pro`, `plus`, …) from the provider's answer or the local login, else `null`. Only a name: a value shaped like an identifier or secret is dropped (`isQuotaPlan`). |
 | `status` | `"ok" \| "stale" \| "unavailable"` | See below. |
 | `reason` | reason code or `null` | `null` when `ok`; otherwise one of the reason codes. |
-| `source` | `"codex-app-server" \| "claude-oauth-usage" \| "simulated"` | Where the windows come from. |
+| `source` | `"codex-app-server" \| "claude-oauth-usage" \| "copilot-account-quota" \| "simulated"` | Where the windows come from. |
 | `fetchedAt` | ISO 8601 UTC or `null` | When the provider answered for the windows shown. `null` when no windows are shown. |
 | `ageSeconds` | number or `null` | Whole seconds since `fetchedAt` when the reading is returned. |
 | `windows` | array | The windows the provider reported. |
+| `entitlement` | `"limited" \| "unlimited" \| "unknown"` | Copilot readings only; the field is absent for Claude and Codex. |
 
 Each window:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `kind` | `"five_hour" \| "weekly"` | The window. |
+| `kind` | `"five_hour" \| "weekly"`; for Copilot `"premium_requests" \| "ai_credits"` | The window. |
 | `scope` | `string \| null` | `null` for the account-wide window; a model family (e.g. `"opus"`) for a model-scoped one. Only a name (`isQuotaScope`): never an identifier or secret. |
 | `usedPercent` | number | Exactly as the provider reports it: no rounding, no clamping (90 stays 90, 90.4 stays 90.4, above 100 is kept). |
 | `resetsAt` | ISO 8601 UTC or `null` | When the window resets; `null` only when the provider gives none. |
-| `windowMinutes` | number or `null` | 300 for five hours, 10080 for a week, when known. |
+| `windowMinutes` | number or `null` | 300 for five hours, 10080 for a week, when known; `null` for Copilot (a month has no fixed length). |
 
 Statuses:
 
@@ -98,7 +103,8 @@ Rules:
   shown as 0 %. Only window lengths of exactly 300 minutes (five hours) and
   10080 minutes (a week) map to a kind (`windowKindForMinutes`); any other
   length is left out.
-- An `ok` reading has at least one window. An answer with no usable window
+- An `ok` Claude or Codex reading has at least one window (a Copilot one only
+  when its entitlement is `limited`). An answer with no usable window
   (none reported, or only unsupported lengths) is `malformed`, so it never
   replaces the last good reading that can still be served `stale`.
 - `plan` and `scope` are names only: letters first, no UUID-like, long hex or
@@ -108,6 +114,8 @@ Rules:
 - Reset times given as strings must be ISO 8601 date-times with a time zone
   (`Z` or `±hh:mm`); anything else (`"0"`, `"tomorrow"`, a bare date) is
   `malformed`.
+- (Copilot's window lengths, reset times and empty readings follow their own
+  rules: see [Copilot](#copilot).)
 - Windows are sorted: five-hour first, then weekly; account-wide before
   model-scoped, model-scoped by name.
 
@@ -157,7 +165,7 @@ A reason code means **unknown, never limited**: it says why there is no
   Claude from the hub process's `CLAUDE_CONFIG_DIR` (default `~/.claude`, plus
   `~/.claude.json`), Codex from `CODEX_HOME` (default `~/.codex`). Docker runs
   mount the same directories, so host and docker runs of a runner share one
-  account and one reading.
+  account and one reading. Copilot's do not: see [Copilot](#copilot).
 - The account id is read from those local files on **every** read, before
   the cache lookup (cheap, never the network). A change of logged-in account
   therefore never serves the previous account's reading, stale or not.
@@ -178,12 +186,12 @@ admin bearer token (`Authorization: Bearer <adminToken>` from the hub's
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/quota` | `200 {"readings": [<claude reading>, <codex reading>]}`, always both, in that order |
-| `GET /api/quota/:runner` | `200 <reading>` for `claude` or `codex`; `404 {"error":"quota_unsupported_runner"}` for any other runner (`cursor`, `copilot`, `free-code`, unknown names) |
+| `GET /api/quota` | `200 {"readings": [<claude reading>, <codex reading>, <copilot reading>]}`, always all three, in that order |
+| `GET /api/quota/:runner` | `200 <reading>` for `claude`, `codex` or `copilot`; `404 {"error":"quota_unsupported_runner"}` for any other runner (`cursor`, `free-code`, unknown names) |
 
 - `?refresh=1` (or `?refresh=true`) bypasses the 60 s cache. Concurrent
   reads of one account still share one provider call.
-- `GET /api/quota` answers when both readings are there, and ages both as of
+- `GET /api/quota` answers when every reading is there, and ages them all as of
   that moment (`ageQuotaReading`): a reading that was ready early (while the
   other runner timed out) has the right `ageSeconds`, and a `stale` one that
   reached the stale limit meanwhile is sent as `unavailable`.
@@ -194,7 +202,8 @@ admin bearer token (`Authorization: Bearer <adminToken>` from the hub's
   the core's one line per provider call (below).
 - Both routes are listed in the route comment at the top of `hub/server.ts`.
 
-Example: both readings, Claude fresh and Codex not logged in.
+Example: Claude fresh and Codex not logged in (the copilot reading, third, is
+left out here; it is shown in [Copilot](#copilot)).
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8893/api/quota?refresh=1"
@@ -514,7 +523,7 @@ real answer, and the reading says `source: "simulated"`.
   changes, and its timing overrides apply only while it exists.
 - **Invalid file**: a file that cannot be checked or read (only "not found"
   means "no simulation"; a permission, I/O or symlink-loop error does not) or
-  that does not validate makes **both** runners answer `unavailable` /
+  that does not validate makes **every** runner answer `unavailable` /
   `provider_error` (source `simulated`): it never falls back to the real
   accounts. One warning is
   logged per file version, without its content. An invalid runner entry only
@@ -527,10 +536,10 @@ Fields (every field optional):
 | `ttlSeconds` | Shortens the 60 s TTL (≥ 0; a larger value keeps 60). |
 | `staleLimitSeconds` | Shortens the 10 min stale limit (≥ 0; a larger value keeps 600). |
 | `timeoutMs` | Shortens the 10 s timeout (≥ 1; a larger value keeps 10000). |
-| `claude`, `codex` | One entry per runner to simulate. A runner not named keeps its real provider. |
+| `claude`, `codex`, `copilot` | One entry per runner to simulate. A runner not named keeps its real provider, so a QA file names all three: `GET /api/quota` reads every runner. |
 | `<runner>.accountId` | The simulated account id (string, 1–200 chars), hashed into `accountKey`. Two values simulate two accounts. Absent: nobody logged in (`not_logged_in`). |
 | `<runner>.plan` | The plan the local login reports (the answer's plan wins when it has one). |
-| `<runner>.answer` | The provider-shaped answer, exactly what the real provider's `fetchRaw` returns; it goes through that provider's `parse`. For `codex`: the `result` of `account/rateLimits/read` (`hub/fixtures/quota/codex-rate-limits-read.json` is a valid one). For `claude`: the body of the usage endpoint (`hub/fixtures/quota/claude-oauth-usage.json` is a valid one). |
+| `<runner>.answer` | The provider-shaped answer, exactly what the real provider's `fetchRaw` returns; it goes through that provider's `parse`. For `codex`: the `result` of `account/rateLimits/read` (`hub/fixtures/quota/codex-rate-limits-read.json` is a valid one). For `claude`: the body of the usage endpoint (`hub/fixtures/quota/claude-oauth-usage.json` is a valid one). For `copilot`: `{ "quotaSnapshots": …, "tokenBasedBilling"?: boolean }` (`hub/fixtures/quota/copilot-get-quota.json` is a valid one). |
 | `<runner>.failure` | Answer with a failure instead: `not_logged_in` (at the identity, `accountKey` null), `timeout` (never answers; the core's timeout fires), `malformed` (answers a payload that is not provider-shaped, which still goes through `parse`), or any other reason code (`token_expired`, `unsupported_auth`, `cli_missing`, `http_error`, `rate_limited`, `provider_error`). |
 | `<runner>.httpStatus` | Fail as an HTTP error with this status (400–599), mapped like the real provider maps it: 429 → `rate_limited`, 401 → `token_expired` (and 403 for Claude), anything else → `http_error`. |
 | `<runner>.delayMs` | Wait this long (0–120000 ms) before answering or failing. Longer than the (shortened) timeout → `timeout`. |
@@ -603,8 +612,10 @@ target-server) are planned against these, and they are stable: changing any
 of them is a contract change.
 
 - **Q1**: the `QuotaReading` / window shape above, field names and types, in
-  TypeScript (`hub/quota.ts`) and in JSON.
-- **Q2**: `QUOTA_RUNNERS` (`["claude", "codex"]`), `isQuotaRunner(runner)`,
+  TypeScript (`hub/quota.ts`) and in JSON. Milestone 5 added the copilot
+  runner, its two window kinds and its `entitlement`; Claude and Codex
+  readings did not change.
+- **Q2**: `QUOTA_RUNNERS` (`["claude", "codex", "copilot"]`), `isQuotaRunner(runner)`,
   `readQuota(runner, { refresh? })`, which never throws for provider problems.
 - **Q3**: per-account cache (60 s TTL), one shared call per account (also with
   refresh), 10 s timeout, stale for up to 10 minutes after a failed refresh of
@@ -633,6 +644,119 @@ Notes for M2 and M3:
   next run (the hub never refreshes it). Likewise a Codex login that codex
   would renew (expired access token, or last refreshed 8+ days ago) reads as
   `token_expired` until a codex run renews it.
+
+## Copilot
+
+Milestone 5. Copilot has a monthly allowance instead of time windows, may have
+no limit at all, and can answer a reset time that is wrong. Everything on this
+page applies to it unless this section says otherwise; Claude and Codex are not
+affected by anything here. Code: `hub/quota-copilot.ts` (the provider),
+`hub/quota-gate.ts` (its gate rules), `hub/workflow.ts` (its recheck rule).
+Tests: `hub/quota-copilot.test.ts`, `hub/quota-copilot-gate.test.ts`,
+`hub/quota-copilot-wait.test.ts`. QA: `QA/usage-protection-m5/`.
+
+**Call.** The hub starts a short-lived `copilot --headless --no-auto-update
+--log-level none --stdio` child, the server Copilot's own SDK talks to
+(JSON-RPC 2.0 framed with `Content-Length`), and sends `connect`,
+`account.getCurrentAuth` and `account.getQuota`. It opens no session and calls
+no model, so a read spends nothing. The child is closed like the Codex one
+(stdin ended, SIGTERM to its group, SIGKILL two seconds later). The shapes come
+from the CLI's own schema (`@github/copilot` 1.0.89) and the handshake was
+checked with a logged-out CLI; no real account's answer has been recorded.
+
+**Account.** The one a Copilot launch uses, resolved from local data in the
+CLI's own order:
+
+1. `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` in the hub's environment;
+2. the login in `$COPILOT_HOME/config.json` (default `~/.copilot`). Its token
+   stays in the OS keyring; the hub never reads it;
+3. the GitHub CLI's github.com user.
+
+A launch in a **Docker** sandbox cannot use the host's login: it gets the token
+the hub resolves (environment, Settings, `gh auth token`), so the gate reads the
+quota of that token's account. Settings → Quota and `GET /api/quota` show the
+host's account, so a Docker launch can wait on an account that is not in the
+table (its wait has another `accountKey`).
+
+`accountKey` hashes the login, or the token when the login is not known. Before
+the quota is asked for, the child says which login it is really using: if it is
+not the one resolved here, the answer is dropped (`provider_error`). A custom
+model provider (`COPILOT_PROVIDER_BASE_URL`) or a classic `ghp_` token is
+`unsupported_auth`; a login the CLI cannot authenticate is `token_expired`.
+
+If the login (or a Docker token) changes while the quota is being asked, the
+read is made again once, for the account that is logged in when it ends: a
+reading never keeps the account that was logged in before the call. Claude and
+Codex are not re-read this way.
+
+**Entitlement.** Only `quotaSnapshots.premium_interactions` counts, the
+allowance a Copilot CLI run spends (`chat` and `completions` are left out):
+
+| `entitlement` | When | `windows` | A launch |
+| --- | --- | --- | --- |
+| `limited` | an allowance above 0, with its percentage | one: `premium_requests`, or `ai_credits` for an account on usage-based billing. `usedPercent` is 100 minus the remaining percentage | waits above the threshold |
+| `unlimited` | the provider says so (`isUnlimitedEntitlement`, or an entitlement of −1) | none | never waits |
+| `unknown` | no such snapshot, no amount in it, or an amount of 0; also every `unavailable` reading | none | never waits |
+
+Unlimited and unknown are `ok` readings with no window: they never show as 0 %
+used.
+
+```json
+{
+  "runner": "copilot",
+  "accountKey": "e07b02bcbeb2931098018d9e78a96b7f",
+  "plan": null,
+  "status": "ok",
+  "reason": null,
+  "source": "copilot-account-quota",
+  "fetchedAt": "2026-12-19T15:40:02.311Z",
+  "ageSeconds": 0,
+  "windows": [
+    { "kind": "premium_requests", "scope": null, "usedPercent": 95, "resetsAt": "2027-01-01T00:00:00.000Z", "windowMinutes": null }
+  ],
+  "entitlement": "limited"
+}
+```
+
+**Threshold.** The same setting and the same rule: strictly above blocks (90
+starts, 90.4 and 91 wait). Three things differ from Claude and Codex:
+
+- Only a fresh reading blocks. A `stale` one (a failed refresh, or older than
+  the 60 s cache) counts as unknown: the launch goes ahead.
+- Only a `limited` entitlement blocks.
+- A window over the threshold blocks whatever its reset time says. For Claude
+  and Codex a passed reset time ends the block; Copilot's cannot be trusted
+  with that, because a "now" from a clock slightly ahead of the hub's looks
+  like a renewal a moment away.
+
+**`invalid_reset`.** Copilot can answer a `resetDate` that is not after the time
+of the read. That is no renewal time. The reading keeps it as given; the wait:
+
+- has `reason: "invalid_reset"` (the used percentage and the threshold are in
+  `blockingWindows` and `thresholdPercent`, as always);
+- shows the window with `resetsAt: null`;
+- checks again after 15 minutes (`nextCheckAt`), and every 15 minutes while the
+  reset time stays invalid. It never resumes on that time.
+
+The API object and the report event keep their shape.
+
+**Recheck and resume.** `nextCheckAt` is 60 s after a valid reset time, else 15
+minutes away. A deferred Copilot launch resumes, once, only when a reading
+**shows** quota: every applicable window at or below the threshold, or an
+unlimited entitlement. A stale or unavailable reading, or an unknown
+entitlement, keeps it waiting with a 5-minute backoff, also after the reset time
+has passed. So an account that stays unreadable keeps its launch waiting; to
+let it go, switch usage protection off (Settings → Quota) and press Recheck now,
+or fix the login.
+
+**Settings → Quota row.** The usage table has a Copilot row with its status (and
+reason code), `entitlement limited`, `unlimited` or `unknown`, the window with
+its used % and local reset time ("no valid reset time" for an invalid one), when
+it was fetched and its age, and the shortened account key. Without windows it
+says "Unlimited" or "Usage unknown" in words. The highlight follows the rules
+above: a window over the threshold in a fresh reading is highlighted even when
+its reset time is invalid or has passed; a stale one is not. The row shows no
+token, email, login or account id.
 
 ## Dispatch gate and quota_wait
 
@@ -680,13 +804,14 @@ model and that runner's reading:
   another family gets the account-wide windows only.
 - A window whose own `resetsAt` has already passed no longer blocks: its usage
   was reset at that time.
-- **allow** — a runner without quota readings (`cursor`, `copilot`,
-  `free-code`, …), the gate switched off, or no applicable window over the
+- **allow** — a runner without quota readings (`cursor`, `free-code`, …), the gate switched off, or no applicable window over the
   threshold.
 - **wait** — an `ok` or `stale` reading with at least one applicable window
   over the threshold. `nextCheckAt` is the latest `resetsAt` among the
   blocking windows plus 60 s, or now + 15 minutes when a blocking window has
   none.
+- Copilot is stricter about what counts as a confirmed reading: see
+  [Copilot](#copilot).
 - **unknown** — an `unavailable` reading (any reason code) or none at all. An
   unknown quota is not a limit: the launch goes ahead, and the hub logs one
   line without secrets, e.g.
@@ -799,7 +924,8 @@ carries `quotaWait` (null when there is none), without the replay data:
   - Unavailable reading: the wait is kept, with a **5-minute backoff**, until
     every blocking window's own `resetsAt` has passed; after that an
     unavailable reading lets it resume (the confirmed limit has reset by its
-    own reset time).
+    own reset time). Not for Copilot, which always needs a reading that shows
+    quota: see [Copilot](#copilot).
   - Concurrent rechecks of a wait share one recheck, and the claim keeps the
     launch single even when they do not: the API, the tick and the boot pass at
     the same moment launch once.
@@ -929,7 +1055,7 @@ under the threshold"), then:
 
 | Field | Meaning |
 | --- | --- |
-| reason | The gate's one line, e.g. `claude five_hour 95% > 90%`. |
+| reason | The gate's one line, e.g. `claude five_hour 95% > 90%`, or `invalid_reset` with a short explanation (see [Copilot](#copilot)). |
 | Runner, Model | The launch's effective runner and model (a standalone step's own, the recovery model for a recovery); "CLI default" when none. |
 | Threshold | "above 90%": a window must be strictly above it to block. |
 | Checks | How many times the quota was read for this wait (1 when it started). |
@@ -979,7 +1105,8 @@ quota (paused)" while the operator has that wait paused.
   `client.workflows.execute` or `client.workflows.manage`).
 - A help line: launches wait while a usage window is above the threshold and
   resume by themselves; an unavailable reading never blocks a launch.
-- **Usage** table from `GET /api/quota`, one row per runner (Claude, Codex):
+- **Usage** table from `GET /api/quota`, one row per runner (Claude, Codex,
+  Copilot; what the Copilot row adds is in [Copilot](#copilot)):
   the status (`ok`, `stale` in amber, `unavailable` in neutral grey — unknown
   is not a limit), the reason code with a short explanation when not `ok`
   (e.g. `timeout`), the plan and the shortened account key only when the API
@@ -987,7 +1114,7 @@ quota (paused)" while the operator has that wait paused.
   above the saved threshold and not yet reset is highlighted "above
   threshold"), when the reading was fetched and its age ("42 s ago", counting
   on between reads), and "simulated" for a reading from
-  `quota-simulation.json`. **Refresh** reads both again past the 60 s cache
+  `quota-simulation.json`. **Refresh** reads them all again past the 60 s cache
   (`?refresh=1`) and shows "Refreshing…" meanwhile; the table is read once when
   the page opens, never polled.
 

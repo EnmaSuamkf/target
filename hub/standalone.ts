@@ -280,6 +280,25 @@ export function stepTarget(step: Step, workflow: Workflow): StepTarget {
 	return { hookUrl, secret: workflow.secret, hookName, runtime };
 }
 
+/** What the quota gate needs to know about an agent launch (quota-gate.ts). */
+export interface LaunchRuntime {
+	/** Null when the hook is not on this machine: no quota readings. */
+	runner: string | null;
+	model: string | null;
+	/** A Copilot launch in a Docker sandbox: it spends the quota of the token the hub gives it, not of the host's login. */
+	dockerToken: boolean;
+}
+
+function launchRuntimeOf(runner: string | null, model: string | null, docker: boolean): LaunchRuntime {
+	return { runner, model, dockerToken: runner === "copilot" && docker };
+}
+
+/** The runtime a workflow's Failure recovery agent launches with: the workflow's hook, on its recovery model. */
+export function recoveryRuntime(workflow: Workflow): LaunchRuntime {
+	const runtime = hookRuntime(workflow.hookUrl);
+	return launchRuntimeOf(runtime.harness, workflow.recoveryModel, runtime.sandbox !== null);
+}
+
 /**
  * The runner and model an agent launch of `step` runs with: the ones the quota
  * gate checks (quota-gate.ts). A standalone step's own settings (its runner,
@@ -288,15 +307,15 @@ export function stepTarget(step: Step, workflow: Workflow): StepTarget {
  * on the workflow's hook. A null runner (the hook is not on this machine) has
  * no quota readings.
  */
-export function launchRuntime(step: Step, workflow: Workflow): { runner: string | null; model: string | null } {
+export function launchRuntime(step: Step, workflow: Workflow): LaunchRuntime {
 	if (step.kind === "standalone") {
 		const planned = standaloneRuntime(step, workflow);
-		if (planned) return { runner: planned.runner, model: planned.model };
+		if (planned) return launchRuntimeOf(planned.runner, planned.model, planned.sandbox === "docker");
 		const runtime = stepTarget(step, workflow).runtime;
-		return { runner: runtime.harness, model: runtime.model };
+		return launchRuntimeOf(runtime.harness, runtime.model, runtime.sandbox !== null);
 	}
 	const runtime = hookRuntime(workflow.hookUrl);
-	return { runner: runtime.harness, model: runtime.model };
+	return launchRuntimeOf(runtime.harness, runtime.model, runtime.sandbox !== null);
 }
 
 /**
