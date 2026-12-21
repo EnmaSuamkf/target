@@ -57,6 +57,17 @@ export function quotaStepBadge(deferredStepId: string | null | undefined, stepId
 	return deferredStepId && deferredStepId === stepId ? { status: "quota_wait", label: QUOTA_WAIT_STEP_LABEL } : null;
 }
 
+/**
+ * The note under the deferred step in the list. While the operator has the wait
+ * paused nothing starts on its own (the tick skips it; Resume rechecks), so the
+ * note says that instead of promising an automatic launch.
+ */
+export function quotaStepNote(pausedByOperator: boolean): string {
+	return pausedByOperator
+		? "This step\u2019s launch waits for the account\u2019s quota, and the operator paused the wait: nothing starts until Resume — see Quota wait above."
+		: "This step\u2019s launch waits for the account\u2019s quota. The hub starts it once, by itself, when the quota allows — see Quota wait above.";
+}
+
 const pad = (n: number): string => String(n).padStart(2, "0");
 
 function parse(iso: string | null | undefined): Date | null {
@@ -114,7 +125,14 @@ export function quotaCountdownLabel(wait: Pick<QuotaWait, "nextCheckAt" | "pause
 export function formatUsedPercent(value: number): string {
 	if (!Number.isFinite(value)) return "?%";
 	if (Number.isInteger(value)) return `${value}%`;
-	return `${value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}%`;
+	// Two decimals are enough, unless they would round to a whole number (90.004
+	// → "90", 89.996 → "90"): then as many as it takes to stay off it, up to six,
+	// and past that the value exactly as given.
+	let digits = 2;
+	while (digits < 6 && Number.isInteger(Number(value.toFixed(digits)))) digits++;
+	const fixed = value.toFixed(digits);
+	if (Number.isInteger(Number(fixed))) return `${value}%`;
+	return `${fixed.replace(/0+$/, "").replace(/\.$/, "")}%`;
 }
 
 /** A window's name: its kind, with its model scope when it has one ("weekly · opus"). */
@@ -219,12 +237,40 @@ export function recheckOutcomeFromError(status: number, code: string): QuotaRech
 	return { kind: "error", message: `Recheck failed: ${code || `HTTP ${status}`}.` };
 }
 
+/**
+ * What a resume says. Not "the quota is available": the gate also lets a launch
+ * through on a reading it could not take (an unavailable reading never blocks)
+ * or with usage protection turned off, and the recheck's answer does not say
+ * which — so it says only what is known: nothing blocks it any more.
+ */
+export const QUOTA_RESUMED_MESSAGE = "Resumed: nothing blocks the launch any more, so the deferred launch has started.";
+
+/** The toast for a resume (the panel that would say it goes away with the wait). */
+export const QUOTA_RESUMED_TOAST = "Quota wait over: the deferred launch has started.";
+
+/**
+ * The recheck outcome still worth showing under the panel's facts, or null once
+ * the wait has moved on since it was asked: another check ran (the hub's tick,
+ * the operator's Resume, another recheck — `checks` changed or the next check
+ * moved), or the operator paused or resumed it. A stale "Still waiting (paused
+ * by operator)" beside a running countdown would contradict the facts above it.
+ */
+export function currentRecheckOutcome(
+	outcome: QuotaRecheckOutcome | null,
+	wait: Pick<QuotaWait, "nextCheckAt" | "checks" | "pausedByOperator">,
+): QuotaRecheckOutcome | null {
+	if (outcome?.kind !== "waiting") return outcome;
+	const moved =
+		outcome.nextCheckAt !== wait.nextCheckAt || outcome.checks !== wait.checks || outcome.paused !== wait.pausedByOperator;
+	return moved ? null : outcome;
+}
+
 /** The line the panel shows under its facts after a recheck, or null for nothing to say. */
 export function recheckOutcomeMessage(outcome: QuotaRecheckOutcome | null): { tone: "success" | "muted" | "error"; text: string } | null {
 	if (!outcome) return null;
 	switch (outcome.kind) {
 		case "resumed":
-			return { tone: "success", text: "Resumed: the quota allows it, so the deferred launch has started." };
+			return { tone: "success", text: QUOTA_RESUMED_MESSAGE };
 		case "waiting":
 			return outcome.paused
 				? { tone: "muted", text: "Still waiting (paused by operator): the reading was recorded. Resume rechecks and launches it once the quota allows." }

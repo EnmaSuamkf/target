@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { QuotaWait } from "../api/types.ts";
 import {
 	QUOTA_WAIT_PAUSED_LABEL,
+	currentRecheckOutcome,
 	formatUsedPercent,
 	quotaCountdownLabel,
 	quotaDateTime,
@@ -88,9 +89,10 @@ export function QuotaWaitPanel({
 		}
 	};
 
-	// "Still waiting: next check …" stops being true once the hub's own tick (or
-	// another recheck) has moved the wait on; the facts above then say it.
-	const current = outcome?.kind === "waiting" && outcome.nextCheckAt !== wait.nextCheckAt ? null : outcome;
+	// "Still waiting: next check …" stops being true once the hub's own tick,
+	// another recheck, or the operator's Pause/Resume has moved the wait on; the
+	// facts above then say it.
+	const current = currentRecheckOutcome(outcome, wait);
 	const message = recheckOutcomeMessage(current);
 	const paused = wait.pausedByOperator;
 	const control = paused ? resume : pause;

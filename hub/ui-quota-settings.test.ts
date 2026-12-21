@@ -16,6 +16,7 @@ import { test } from "node:test";
 import type { QuotaReading } from "./ui/src/api/types.ts";
 
 const {
+	aboveThresholdTitle,
 	formatAge,
 	parseThresholdInput,
 	quotaSettingsSaveError,
@@ -97,6 +98,16 @@ test("the highlight: a window strictly above the saved threshold, on the unround
 	assert.equal(windowAboveThreshold(86, 85), true, "follows the saved threshold");
 	assert.equal(windowAboveThreshold(95, null), false, "nothing is highlighted while the threshold is unknown");
 	assert.equal(windowAboveThreshold(Number.NaN, 90), false);
+});
+
+test("the highlight's tooltip follows the saved Enabled: launches wait only while usage protection is on", () => {
+	assert.equal(aboveThresholdTitle(90, true), "Above the 90% threshold: launches on this account wait.");
+	assert.equal(aboveThresholdTitle(85.5, true), "Above the 85.5% threshold: launches on this account wait.");
+	const off = aboveThresholdTitle(90, false);
+	assert.match(off, /usage protection is off: launches are not held/);
+	assert.doesNotMatch(off, /launches on this account wait/, "with protection off the gate lets them through");
+	const section = read("components/QuotaSection.tsx");
+	assert.match(section, /aboveThresholdTitle\(saved\.thresholdPercent, saved\.enabled\)/, "the saved settings, not the unsaved form");
 });
 
 test("the highlight follows the gate: a window whose own reset time has passed no longer blocks", () => {

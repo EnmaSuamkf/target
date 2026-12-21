@@ -18,12 +18,16 @@ import type { MilestoneWorkflow, QuotaWait, WorkflowStatus } from "./ui/src/api/
 
 const {
 	MILESTONE_QUOTA_HINT,
+	QUOTA_RESUMED_MESSAGE,
+	QUOTA_RESUMED_TOAST,
 	QUOTA_WAIT_PAUSED_LABEL,
 	QUOTA_WAIT_STEP_LABEL,
 	clockTime,
+	currentRecheckOutcome,
 	formatUsedPercent,
 	isQuotaWaitStep,
 	milestoneQuotaHint,
+	quotaStepNote,
 	quotaCountdown,
 	quotaCountdownLabel,
 	quotaDateTime,
@@ -118,6 +122,10 @@ test("window labels: kind, scope when set, the unrounded %, and when it resets",
 	assert.equal(formatUsedPercent(95), "95%");
 	assert.equal(formatUsedPercent(90.4), "90.4%", "never rounded down to the threshold");
 	assert.equal(formatUsedPercent(90.04), "90.04%");
+	assert.equal(formatUsedPercent(90.004), "90.004%", "never rounded to the whole number it is just above");
+	assert.equal(formatUsedPercent(89.996), "89.996%", "nor up to the threshold it is just under");
+	assert.equal(formatUsedPercent(90.0000001), "90.0000001%", "past six decimals, the value as given");
+	assert.equal(formatUsedPercent(91.257), "91.26%", "otherwise two decimals at most");
 	assert.equal(formatUsedPercent(89.6), "89.6%");
 	assert.equal(formatUsedPercent(100), "100%");
 	assert.equal(formatUsedPercent(Number.NaN), "?%");
@@ -178,6 +186,16 @@ test("the deferred step reads 'Waiting for quota' in the list, whatever its stor
 	assert.match(item, /const badgeStatus = recoveringThis \? "recovering" : quotaBadge \? quotaBadge\.status :/);
 	assert.match(item, /: quotaBadge\s*\? quotaBadge\.label/);
 	assert.match(item, /data-step-quota-wait/);
+	assert.match(item, /\{quotaStepNote\(quotaWaitPaused\)\}/, "the note follows the operator's pause");
+	assert.match(quotaStepNote(false), /The hub starts it once, by itself, when the quota allows/);
+	assert.match(quotaStepNote(true), /the operator paused the wait: nothing starts until Resume/);
+	assert.doesNotMatch(quotaStepNote(true), /by itself/, "a paused wait promises no automatic launch");
+	const detail = read("views/WorkflowDetail.tsx");
+	assert.equal(
+		detail.match(/quotaWaitPaused=\{quotaWait\?\.pausedByOperator \?\? false\}/g)?.length,
+		2,
+		"both step lists pass the pause flag",
+	);
 });
 
 test("the canvas draws the deferred step as 'quota_wait', never running or failed, and keeps the run in sight", () => {
@@ -273,14 +291,34 @@ test("Recheck now: still waiting shows the new next check, a resume says so, 409
 
 	const resumed = recheckOutcomeFromResult({ resumed: true, quotaWait: null });
 	assert.deepEqual(resumed, { kind: "resumed" });
-	assert.deepEqual(recheckOutcomeMessage(resumed), {
-		tone: "success",
-		text: "Resumed: the quota allows it, so the deferred launch has started.",
-	});
+	assert.deepEqual(recheckOutcomeMessage(resumed), { tone: "success", text: QUOTA_RESUMED_MESSAGE });
+	// A resume is not a confirmed reading: an unavailable reading (or protection
+	// turned off) lets the launch through too, and the answer does not say which.
+	for (const text of [QUOTA_RESUMED_MESSAGE, QUOTA_RESUMED_TOAST]) {
+		assert.match(text, /deferred launch has started/);
+		assert.doesNotMatch(text, /quota (is )?available|quota allows|Quota available/i, text);
+	}
 
 	assert.deepEqual(recheckOutcomeFromError(409, "no_quota_wait"), { kind: "gone" });
 	assert.equal(recheckOutcomeMessage({ kind: "gone" }), null, "nothing to show: the refresh says how it ended");
 	assert.equal(recheckOutcomeMessage(null), null);
+});
+
+test("Recheck now: its line goes once the wait has moved on — another check, the next check moved, or a Pause/Resume", () => {
+	const asked = wait({ checks: 3, nextCheckAt: "2026-12-19T17:41:00.000Z", pausedByOperator: true });
+	const outcome = recheckOutcomeFromResult({ resumed: false, quotaWait: asked });
+	assert.deepEqual(currentRecheckOutcome(outcome, asked), outcome, "still the wait it was asked about");
+	assert.equal(currentRecheckOutcome(outcome, { ...asked, checks: 4 }), null, "another check ran");
+	assert.equal(currentRecheckOutcome(outcome, { ...asked, nextCheckAt: "2026-12-19T17:46:00.000Z" }), null);
+	// R1 finding: a recheck while paused, then Resume while still blocked with the
+	// same next check — the "paused by operator" line must not stay beside a running countdown.
+	assert.equal(currentRecheckOutcome(outcome, { ...asked, pausedByOperator: false }), null, "the operator resumed it");
+	const running = recheckOutcomeFromResult({ resumed: false, quotaWait: { ...asked, pausedByOperator: false } });
+	assert.equal(currentRecheckOutcome(running, asked), null, "the operator paused it");
+	for (const other of [{ kind: "resumed" } as const, { kind: "gone" } as const, { kind: "error", message: "x" } as const, null]) {
+		assert.deepEqual(currentRecheckOutcome(other, asked), other, "only a waiting outcome can go stale");
+	}
+	assert.match(read("views/QuotaWaitPanel.tsx"), /const current = currentRecheckOutcome\(outcome, wait\);/);
 });
 
 test("Recheck now: failures are shown, in words", () => {
@@ -352,6 +390,7 @@ test("the detail: the panel while quotaWait is set, Pause on quota_wait, Resume 
 	const app = read("App.tsx");
 	assert.match(app, /recheckOutcomeFromResult\(await api\.recheckQuotaWait\(id\)\)/);
 	assert.match(app, /recheckOutcomeFromError\(err\.status, err\.message\)/);
+	assert.match(app, /if \(outcome\.kind === "resumed"\) toast\.success\(QUOTA_RESUMED_TOAST\);/);
 	assert.match(app, /await refreshCurrent\(\)\.catch\(\(\) => undefined\);\s*return outcome;/, "the view refreshes, also after a 409");
 	const client = read("api/client.ts");
 	assert.match(client, /`\/api\/workflows\/\$\{workflowId\}\/quota-wait\/recheck`, \{\s*method: "POST",\s*admin: true,/);

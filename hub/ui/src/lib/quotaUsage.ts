@@ -60,6 +60,17 @@ export function windowAboveThreshold(usedPercent: number, thresholdPercent: numb
 }
 
 /**
+ * The tooltip of a highlighted window, by the saved settings: with usage
+ * protection on, launches on that account wait; with it off, the gate lets them
+ * through, so the tooltip must not say they wait.
+ */
+export function aboveThresholdTitle(thresholdPercent: number, enabled: boolean): string {
+	return enabled
+		? `Above the ${formatUsedPercent(thresholdPercent)} threshold: launches on this account wait.`
+		: `Above the ${formatUsedPercent(thresholdPercent)} threshold, but usage protection is off: launches are not held.`;
+}
+
+/**
  * Whether a window's own reset time has passed (by the browser's clock): its
  * usage was reset then, so — like the gate — it no longer blocks, and the
  * table does not highlight it. False when the provider gave no reset time.

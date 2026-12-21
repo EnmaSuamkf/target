@@ -1,0 +1,1752 @@
+{
+  "generatedAt": "2026-12-20T18:09:29.525Z",
+  "hub": "http://127.0.0.1:8993",
+  "qaHome": "/tmp/target-qa-8993",
+  "hubDatabase": "/tmp/target-qa-8993/target/target.db (read only: report_events)",
+  "broker": "the throwaway awb broker; jobs read from $QA_HOME/awb/events.db (read only)",
+  "launchMeasure": "rows of the throwaway broker's events table whose body jobId is the step id (one per accepted agent launch)",
+  "workdir": "/tmp/target-qa-8993/work",
+  "simulationFile": "/tmp/target-qa-8993/target/quota-simulation.json",
+  "simulationTimings": {
+    "ttlSeconds": 1,
+    "staleLimitSeconds": 3,
+    "timeoutMs": 1500
+  },
+  "models": {
+    "claude": "haiku"
+  },
+  "targetDir": "/home/lenovo/Documentos/target",
+  "run": "f0cf5a",
+  "reporting": {
+    "before": {
+      "enabled": false,
+      "url": "",
+      "intervalMs": 30000,
+      "includeConversations": "digest",
+      "updatedAt": null,
+      "envConfigured": true,
+      "tokenConfigured": false
+    },
+    "effectiveBefore": false,
+    "changed": true,
+    "enabledForRun": true,
+    "error": null,
+    "restored": true,
+    "restoreError": null
+  },
+  "planned": 13,
+  "passed": 13,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Settings API behind C1: enabled true / 90; PUT 85 reads back 85; 0 and 101 are refused (400) and not saved; restored to 90",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 11,
+      "budgetSeconds": 25,
+      "requests": [
+        {
+          "at": "2026-12-20T18:06:36.515Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.518Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"thresholdPercent\":85}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":85}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.519Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":85}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.520Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"thresholdPercent\":0}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\"}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.521Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"thresholdPercent\":101}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\"}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.522Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":85}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.525Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"thresholdPercent\":90}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+        },
+        {
+          "at": "2026-12-20T18:06:36.525Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 0,
+          "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "initial": {
+          "enabled": true,
+          "thresholdPercent": 90
+        }
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Wait (claude five_hour 95): quota_wait with runner, model, reason, the five_hour 95% window and its reset, threshold 90, since, next check, checks 1; listed with its next check; the deferred step is pending; nothing launched",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 38,
+      "budgetSeconds": 30,
+      "requests": [
+        {
+          "at": "2026-12-20T18:06:36.539Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP3-c3-f0cf5a\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a-6… (1017 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:36.546Z",
+          "method": "POST",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"step\":{\"id\":\"a6889569-b258-4e1f-bc3d-8e64675fadd5\",\"workflowId\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:36.559Z",
+          "method": "POST",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"a6889569-b258-4e1f-bc3d-8e64675fadd5\"]}",
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0c… (1587 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:36.561Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0c… (2545 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:36.563Z",
+          "method": "GET",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflows\":[{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f… (1590 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-20T18:06:36.526Z",
+            "claude": {
+              "five": 95,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  95
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "secondsToQuotaWait": 0.015,
+        "workflowId": "65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+        "stepId": "a6889569-b258-4e1f-bc3d-8e64675fadd5",
+        "quotaWait": {
+          "id": "74f4bd99-694e-40a0-aa2b-795b334aae4c",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "a6889569-b258-4e1f-bc3d-8e64675fadd5",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude five_hour 95% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "five_hour",
+              "scope": null,
+              "usedPercent": 95,
+              "resetsAt": "2026-12-20T20:06:36.000Z"
+            }
+          ],
+          "since": "2026-12-20T18:06:36.553Z",
+          "lastCheckAt": "2026-12-20T18:06:36.553Z",
+          "nextCheckAt": "2026-12-20T20:07:36.000Z",
+          "checks": 1,
+          "pausedByOperator": false
+        }
+      }
+    },
+    {
+      "id": "C4",
+      "title": "Recheck now while still 95: resumed false, the same wait with checks +1 and a later last check, still quota_wait, nothing launched",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1124,
+      "budgetSeconds": 25,
+      "requests": [
+        {
+          "at": "2026-12-20T18:06:36.564Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0c… (2545 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:37.684Z",
+          "method": "POST",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"resumed\":false,\"quotaWait\":{\"id\":\"74f4bd99-694e-40a0-aa2b-795b334aae4c\",\"runner\":\"claude\",\"model\":\"haiku\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"stepId\":\"a6889569-b258-4e1f-bc3d-8e64675fadd5\",\"operation\":{\"kind\":\"exec\",\"phase\":\"… (599 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:37.687Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0c… (2545 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "before": {
+          "id": "74f4bd99-694e-40a0-aa2b-795b334aae4c",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "a6889569-b258-4e1f-bc3d-8e64675fadd5",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude five_hour 95% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "five_hour",
+              "scope": null,
+              "usedPercent": 95,
+              "resetsAt": "2026-12-20T20:06:36.000Z"
+            }
+          ],
+          "since": "2026-12-20T18:06:36.553Z",
+          "lastCheckAt": "2026-12-20T18:06:36.553Z",
+          "nextCheckAt": "2026-12-20T20:07:36.000Z",
+          "checks": 1,
+          "pausedByOperator": false
+        },
+        "after": {
+          "id": "74f4bd99-694e-40a0-aa2b-795b334aae4c",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "a6889569-b258-4e1f-bc3d-8e64675fadd5",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude five_hour 95% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "five_hour",
+              "scope": null,
+              "usedPercent": 95,
+              "resetsAt": "2026-12-20T20:06:36.000Z"
+            }
+          ],
+          "since": "2026-12-20T18:06:36.553Z",
+          "lastCheckAt": "2026-12-20T18:06:37.669Z",
+          "nextCheckAt": "2026-12-20T20:07:36.000Z",
+          "checks": 2,
+          "pausedByOperator": false
+        }
+      }
+    },
+    {
+      "id": "C5",
+      "title": "Renewal (50): Recheck now resumes; quotaWait is null at once; the step runs once and the workflow completes; still one launch after a hub tick",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 31004,
+      "budgetSeconds": 200,
+      "requests": [
+        {
+          "at": "2026-12-20T18:06:37.733Z",
+          "method": "POST",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 43,
+          "excerpt": "{\"resumed\":true,\"quotaWait\":null}"
+        },
+        {
+          "at": "2026-12-20T18:06:37.736Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2032 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:37.740Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2032 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:38.746Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:39.750Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:40.755Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:41.759Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:42.763Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:43.776Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2184 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:44.780Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2184 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:45.787Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2184 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:46.793Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c3-f0cf5a… (2184 chars)"
+        },
+        {
+          "at": "2026-12-20T18:06:47.797Z",
+          "method": "GET",
+          "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"65d9f84e-c1a5-4d27-98e2-6d5619748d8e\",\"name\":\"QA-UP3-c3-f0cf5a\",\"agentName\":\"qa-up3-c3-f0cf5a-65d9f84e\",\"status\":\"completed\",\"lastSessionId\":\"876b3df7-9dbe-4c5f-913a-c88f769bf895\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (2146 chars)"
+        }
+      ],
+      "excerpts": [
+        {
+          "label": "result",
+          "value": "QA-OK"
+        }
+      ],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-20T18:06:37.688Z",
+            "claude": {
+              "five": 50,
+              "weekly": 50
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  50
+                ],
+                [
+                  "weekly",
+                  50
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "statusesSeen": [
+          "running",
+          "completed"
+        ],
+        "brokerJobs": [
+          {
+            "id": 1,
+            "hook": "qa-up3-c3-f0cf5a-65d9f84e",
+            "consumer": "spawn:claude",
+            "receivedAt": "2026-12-20T18:06:37.713Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C6",
+      "title": "Manual pause: paused with pausedByOperator; after renewal and two ticks nothing launched or rechecked; Resume runs it once",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 137424,
+      "budgetSeconds": 300,
+      "requests": [
+        {
+          "at": "2026-12-20T18:07:08.712Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP3-c6-f0cf5a\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 16,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a-d… (1017 chars)"
+        },
+        {
+          "at": "2026-12-20T18:07:08.723Z",
+          "method": "POST",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"step\":{\"id\":\"a3a9f00e-a2e2-4c7c-a86d-d024c6c78fba\",\"workflowId\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-20T18:07:08.737Z",
+          "method": "POST",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"a3a9f00e-a2e2-4c7c-a86d-d024c6c78fba\"]}",
+          "status": 200,
+          "ms": 14,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0c… (1587 chars)"
+        },
+        {
+          "at": "2026-12-20T18:07:08.740Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0c… (2545 chars)"
+        },
+        {
+          "at": "2026-12-20T18:07:08.747Z",
+          "method": "POST",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547/pause",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a-… (1582 chars)"
+        },
+        {
+          "at": "2026-12-20T18:07:08.750Z",
+          "method": "GET",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflows\":[{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5… (2630 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:19.011Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a-… (2540 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:19.065Z",
+          "method": "POST",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547/resume",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"a3a9f00e-a2e2-4c7c-a86d-d024c6c78fba\"]}",
+          "status": 200,
+          "ms": 53,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (1019 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:19.070Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:20.073Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:21.076Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:22.081Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:23.089Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2168 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:24.107Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2184 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:25.110Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c6-f0cf5a… (2184 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:26.114Z",
+          "method": "GET",
+          "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"dbe9b8e5-3def-4840-9baa-647d5fde5547\",\"name\":\"QA-UP3-c6-f0cf5a\",\"agentName\":\"qa-up3-c6-f0cf5a-dbe9b8e5\",\"status\":\"completed\",\"lastSessionId\":\"ca1b2be9-b2d5-45d0-9341-a0f213d56432\",\"adoptedSessionId\":null,\"mdPath\":\"/tmp/ta… (2146 chars)"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-20T18:07:08.692Z",
+            "claude": {
+              "five": 95,
+              "weekly": 10,
+              "fiveResetIn": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          },
+          {
+            "at": "2026-12-20T18:07:08.750Z",
+            "claude": {
+              "five": 20,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  95
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  20
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "workflowId": "dbe9b8e5-3def-4840-9baa-647d5fde5547",
+        "stepId": "a3a9f00e-a2e2-4c7c-a86d-d024c6c78fba",
+        "waitedForTicksSeconds": 130,
+        "statusesSeen": [
+          "running",
+          "completed"
+        ],
+        "pausedWait": {
+          "id": "e14c7d56-dab6-495a-b658-42b5525a28e6",
+          "runner": "claude",
+          "model": "haiku",
+          "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+          "stepId": "a3a9f00e-a2e2-4c7c-a86d-d024c6c78fba",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude five_hour 95% > 90%",
+          "thresholdPercent": 90,
+          "blockingWindows": [
+            {
+              "kind": "five_hour",
+              "scope": null,
+              "usedPercent": 95,
+              "resetsAt": "2026-12-20T18:07:18.000Z"
+            }
+          ],
+          "since": "2026-12-20T18:07:08.729Z",
+          "lastCheckAt": "2026-12-20T18:07:08.729Z",
+          "nextCheckAt": "2026-12-20T18:08:18.000Z",
+          "checks": 1,
+          "pausedByOperator": true
+        },
+        "brokerJobs": [
+          {
+            "id": 2,
+            "hook": "qa-up3-c6-f0cf5a-dbe9b8e5",
+            "consumer": "spawn:claude",
+            "receivedAt": "2026-12-20T18:09:19.052Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C8a",
+      "title": "Queued workflow.quota_wait for C5's workflow: waiting → updated (checks 2) → cleared (resumed), one per change, the G5 shape and values",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1,
+      "budgetSeconds": 20,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "events": [
+          {
+            "seq": 8,
+            "state": "waiting",
+            "outcome": null,
+            "paused": false,
+            "checks": 1
+          },
+          {
+            "seq": 10,
+            "state": "waiting",
+            "outcome": null,
+            "paused": false,
+            "checks": 2
+          },
+          {
+            "seq": 16,
+            "state": "cleared",
+            "outcome": "resumed",
+            "paused": false,
+            "checks": 3
+          }
+        ],
+        "startEvent": {
+          "state": "waiting",
+          "outcome": null,
+          "runner": "claude",
+          "model": "haiku",
+          "step_id": "a6889569-b258-4e1f-bc3d-8e64675fadd5",
+          "operation": {
+            "kind": "exec",
+            "phase": "exec",
+            "manual": false,
+            "branch": null
+          },
+          "reason": "claude five_hour 95% > 90%",
+          "threshold_percent": 90,
+          "blocking_windows": [
+            {
+              "kind": "five_hour",
+              "scope": null,
+              "used_percent": 95,
+              "resets_at": "2026-12-20T20:06:36.000Z"
+            }
+          ],
+          "since": "2026-12-20T18:06:36.553Z",
+          "next_check_at": "2026-12-20T20:07:36.000Z",
+          "last_check_at": "2026-12-20T18:06:36.553Z",
+          "checks": 1,
+          "paused_by_operator": false
+        }
+      }
+    },
+    {
+      "id": "C8b",
+      "title": "Queued workflow.quota_wait for C6's workflow: waiting → paused update → resume update → cleared (resumed)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1,
+      "budgetSeconds": 20,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "events": [
+          {
+            "seq": 32,
+            "state": "waiting",
+            "outcome": null,
+            "paused": false,
+            "checks": 1
+          },
+          {
+            "seq": 35,
+            "state": "waiting",
+            "outcome": null,
+            "paused": true,
+            "checks": 1
+          },
+          {
+            "seq": 42,
+            "state": "waiting",
+            "outcome": null,
+            "paused": false,
+            "checks": 1
+          },
+          {
+            "seq": 48,
+            "state": "cleared",
+            "outcome": "resumed",
+            "paused": false,
+            "checks": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "C8c",
+      "title": "Queued workflow.plan: quota_wait is the waiting G5 object at the start, the recheck and the pause, and null after each wait",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2,
+      "budgetSeconds": 20,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "plansC5": [
+          {
+            "seq": 1,
+            "status": "draft",
+            "quota_wait": null
+          },
+          {
+            "seq": 4,
+            "status": "draft",
+            "quota_wait": null
+          },
+          {
+            "seq": 6,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 9,
+            "status": "quota_wait",
+            "quota_wait": {
+              "state": "waiting",
+              "checks": 1,
+              "paused": false
+            }
+          },
+          {
+            "seq": 11,
+            "status": "quota_wait",
+            "quota_wait": {
+              "state": "waiting",
+              "checks": 2,
+              "paused": false
+            }
+          },
+          {
+            "seq": 13,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 15,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 17,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 22,
+            "status": "completed",
+            "quota_wait": null
+          }
+        ],
+        "plansC6": [
+          {
+            "seq": 25,
+            "status": "draft",
+            "quota_wait": null
+          },
+          {
+            "seq": 28,
+            "status": "draft",
+            "quota_wait": null
+          },
+          {
+            "seq": 30,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 33,
+            "status": "quota_wait",
+            "quota_wait": {
+              "state": "waiting",
+              "checks": 1,
+              "paused": false
+            }
+          },
+          {
+            "seq": 36,
+            "status": "paused",
+            "quota_wait": {
+              "state": "waiting",
+              "checks": 1,
+              "paused": true
+            }
+          },
+          {
+            "seq": 43,
+            "status": "quota_wait",
+            "quota_wait": {
+              "state": "waiting",
+              "checks": 1,
+              "paused": false
+            }
+          },
+          {
+            "seq": 45,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 47,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 49,
+            "status": "running",
+            "quota_wait": null
+          },
+          {
+            "seq": 54,
+            "status": "completed",
+            "quota_wait": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "C8d",
+      "title": "No queued payload of the QA workflows, and no queued quota_wait or plan payload of the run, carries a token, email, account id or credential path",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2,
+      "budgetSeconds": 20,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "scanned": {
+          "rowsOfQaWorkflows": 49,
+          "kinds": [
+            "conversation.snapshot",
+            "step.added",
+            "step.done",
+            "step.started",
+            "usage.snapshot",
+            "workflow.created",
+            "workflow.plan",
+            "workflow.quota_wait",
+            "workflow.status_changed",
+            "workflow.updated"
+          ],
+          "quotaWaitAndPlanRowsOfRun": 26
+        }
+      }
+    },
+    {
+      "id": "C9a",
+      "title": "Advertised capabilities list workflow.quota_recheck: syncClientCapabilities() and the register and heartbeat bodies sent to a stand-in server",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 247,
+      "budgetSeconds": 60,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "probe": {
+          "module": "hub/sync.ts",
+          "requests": [
+            "POST /api/sync/register",
+            "POST /api/sync/heartbeat",
+            "GET /api/sync/commands"
+          ],
+          "builderCount": 27,
+          "scratchTargetHome": "/tmp/target-qa-8993/qa-up3-c9-scratch-f0cf5a/target"
+        },
+        "commands": [
+          "workflow.create",
+          "workflow.create_with_steps",
+          "workflow.apply_template",
+          "workflow.delete",
+          "workflow.rename",
+          "workflow.set_context",
+          "workflow.start",
+          "workflow.pause",
+          "workflow.resume",
+          "workflow.quota_recheck",
+          "workflow.restart",
+          "workflow.set_selection",
+          "workflow.set_status",
+          "step.add",
+          "step.edit",
+          "step.remove",
+          "step.move",
+          "step.run",
+          "step.abort",
+          "step.continue",
+          "step.set_status",
+          "workflow.set_schedule",
+          "workflow.cancel_schedule",
+          "tcp-tool.upsert",
+          "tcp-tool.delete",
+          "resource-set.upsert",
+          "resource-set.delete"
+        ]
+      }
+    },
+    {
+      "id": "C9b",
+      "title": "The sync-executor unit tests for workflow.quota_recheck pass (hub/quota-wait-sync.test.ts, cited by name)",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 682,
+      "budgetSeconds": 120,
+      "requests": [],
+      "excerpts": [],
+      "details": {
+        "command": "cd hub && node --test --test-reporter=tap --import ./test-setup.ts --test-name-pattern=^sync executor: workflow\\.quota_recheck quota-wait-sync.test.ts",
+        "summary": {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "testNames": [
+          "sync executor: workflow.quota_recheck is a sync command type and advertised in capabilities.commands",
+          "sync executor: workflow.quota_recheck while still over → rechecks with refresh, updates the wait and acks { resumed: false, quota_wait: <G5 waiting data> }",
+          "sync executor: workflow.quota_recheck after renewal → launches the deferred step once and acks { resumed: true, quota_wait: null }",
+          "sync executor: workflow.quota_recheck re-delivered after a lost ack → not run again, acked with the first run's { resumed, quota_wait }",
+          "sync executor: workflow.quota_recheck without a wait fails with no_quota_wait; an unmapped remote_id fails like workflow.resume",
+          "sync executor: workflow.quota_recheck takes workflow.resume's payload ({ step_keys? }): with or without step_keys; a step_keys that is not an array is refused",
+          "sync executor: workflow.quota_recheck needs the permission workflow.resume needs — none on the hub beyond the device's sync:write; the local route's client.workflows.execute does not apply",
+          "sync executor: workflow.quota_recheck racing the hub's tick, the recheck route and an uncoalesced recheck launches the deferred step once",
+          "sync executor: workflow.quota_recheck on the wire — advertised on register and heartbeat; the ack carries result { resumed, quota_wait } or error { code: no_quota_wait }"
+        ],
+        "failedTests": []
+      }
+    },
+    {
+      "id": "C10a",
+      "title": "MCP recheck_quota_wait on a waiting QA- workflow returns the same JSON as POST …/quota-wait/recheck",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2365,
+      "budgetSeconds": 60,
+      "requests": [
+        {
+          "at": "2026-12-20T18:09:27.065Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP3-c10-f0cf5a\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"workflow\":{\"id\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\",\"name\":\"QA-UP3-c10-f0cf5a\",\"agentName\":\"qa-up3-c10-f0cf5a-cb97b231\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c10-f0cf5… (1020 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:27.072Z",
+          "method": "POST",
+          "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"e8f996c6-8217-4c2d-9ff0-9651afc43109\",\"workflowId\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:27.082Z",
+          "method": "POST",
+          "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"e8f996c6-8217-4c2d-9ff0-9651afc43109\"]}",
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"workflow\":{\"id\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\",\"name\":\"QA-UP3-c10-f0cf5a\",\"agentName\":\"qa-up3-c10-f0cf5a-cb97b231\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c10-… (1590 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:27.086Z",
+          "method": "GET",
+          "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\",\"name\":\"QA-UP3-c10-f0cf5a\",\"agentName\":\"qa-up3-c10-f0cf5a-cb97b231\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c10-… (2548 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:28.240Z",
+          "method": "POST",
+          "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 22,
+          "excerpt": "{\"resumed\":false,\"quotaWait\":{\"id\":\"21ca34f3-6d12-43f0-9c77-64f3993eb5ea\",\"runner\":\"claude\",\"model\":\"haiku\",\"accountKey\":\"d9f3405d7545a794d437cc93c8554d14\",\"stepId\":\"e8f996c6-8217-4c2d-9ff0-9651afc43109\",\"operation\":{\"kind\":\"exec\",\"phase\":\"… (599 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:29.399Z",
+          "method": "MCP",
+          "path": "tools/call recheck_quota_wait",
+          "body": "{\"workflowId\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\"}",
+          "status": "ok",
+          "excerpt": "{\n  \"resumed\": false,\n  \"quotaWait\": {\n    \"id\": \"21ca34f3-6d12-43f0-9c77-64f3993eb5ea\",\n    \"runner\": \"claude\",\n    \"model\": \"haiku\",\n    \"accountKey\": \"d9f3405d7545a794d437cc93c8554d14\",\n    \"stepId\": \"e8f996c6-8217-4c2d-9ff0-9651afc43109… (791 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:29.402Z",
+          "method": "GET",
+          "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\",\"name\":\"QA-UP3-c10-f0cf5a\",\"agentName\":\"qa-up3-c10-f0cf5a-cb97b231\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3-c10-… (2548 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:29.406Z",
+          "method": "MCP",
+          "path": "tools/call get_workflow",
+          "body": "{\"workflowId\":\"cb97b231-3c68-417d-8136-4776d55ff3cf\"}",
+          "status": "ok",
+          "excerpt": "{\n  \"workflow\": {\n    \"id\": \"cb97b231-3c68-417d-8136-4776d55ff3cf\",\n    \"name\": \"QA-UP3-c10-f0cf5a\",\n    \"agentName\": \"qa-up3-c10-f0cf5a-cb97b231\",\n    \"status\": \"quota_wait\",\n    \"lastSessionId\": null,\n    \"adoptedSessionId\": null,\n    \"md… (3445 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:29.415Z",
+          "method": "DELETE",
+          "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "simulations": [
+          {
+            "at": "2026-12-20T18:09:27.051Z",
+            "claude": {
+              "five": 95,
+              "weekly": 10
+            },
+            "codex": {
+              "five": 10,
+              "weekly": 10
+            }
+          }
+        ],
+        "readings": [
+          [
+            [
+              "claude",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  95
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ],
+            [
+              "codex",
+              "ok",
+              null,
+              [
+                [
+                  "five_hour",
+                  10
+                ],
+                [
+                  "weekly",
+                  10
+                ]
+              ]
+            ]
+          ]
+        ],
+        "mcpServer": {
+          "name": "target-mcp",
+          "version": "0.3.0"
+        },
+        "http": {
+          "resumed": false,
+          "quotaWait": {
+            "id": "21ca34f3-6d12-43f0-9c77-64f3993eb5ea",
+            "runner": "claude",
+            "model": "haiku",
+            "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+            "stepId": "e8f996c6-8217-4c2d-9ff0-9651afc43109",
+            "operation": {
+              "kind": "exec",
+              "phase": "exec",
+              "manual": false,
+              "branch": null
+            },
+            "reason": "claude five_hour 95% > 90%",
+            "thresholdPercent": 90,
+            "blockingWindows": [
+              {
+                "kind": "five_hour",
+                "scope": null,
+                "usedPercent": 95,
+                "resetsAt": "2026-12-20T20:09:27.000Z"
+              }
+            ],
+            "since": "2026-12-20T18:09:27.077Z",
+            "lastCheckAt": "2026-12-20T18:09:28.223Z",
+            "nextCheckAt": "2026-12-20T20:10:27.000Z",
+            "checks": 2,
+            "pausedByOperator": false
+          }
+        },
+        "mcp": {
+          "resumed": false,
+          "quotaWait": {
+            "id": "21ca34f3-6d12-43f0-9c77-64f3993eb5ea",
+            "runner": "claude",
+            "model": "haiku",
+            "accountKey": "d9f3405d7545a794d437cc93c8554d14",
+            "stepId": "e8f996c6-8217-4c2d-9ff0-9651afc43109",
+            "operation": {
+              "kind": "exec",
+              "phase": "exec",
+              "manual": false,
+              "branch": null
+            },
+            "reason": "claude five_hour 95% > 90%",
+            "thresholdPercent": 90,
+            "blockingWindows": [
+              {
+                "kind": "five_hour",
+                "scope": null,
+                "usedPercent": 95,
+                "resetsAt": "2026-12-20T20:09:27.000Z"
+              }
+            ],
+            "since": "2026-12-20T18:09:27.077Z",
+            "lastCheckAt": "2026-12-20T18:09:29.379Z",
+            "nextCheckAt": "2026-12-20T20:10:27.000Z",
+            "checks": 3,
+            "pausedByOperator": false
+          }
+        }
+      }
+    },
+    {
+      "id": "C10b",
+      "title": "MCP recheck_quota_wait on a workflow without a wait reports the route's 409 no_quota_wait as a tool error",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 86,
+      "budgetSeconds": 40,
+      "requests": [
+        {
+          "at": "2026-12-20T18:09:29.431Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP3-c10-idle-f0cf5a\",\"workdir\":\"/tmp/target-qa-8993/work\",\"runner\":\"claude\",\"model\":\"haiku\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 16,
+          "excerpt": "{\"workflow\":{\"id\":\"66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06\",\"name\":\"QA-UP3-c10-idle-f0cf5a\",\"agentName\":\"qa-up3-c10-idle-f0cf5a-66ed7f25\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-up3… (1035 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:29.435Z",
+          "method": "POST",
+          "path": "/api/workflows/66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"step\":{\"id\":\"9bcfe6c9-42d2-4cda-b78c-4738b20aac73\",\"workflowId\":\"66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-20T18:09:29.437Z",
+          "method": "POST",
+          "path": "/api/workflows/66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06/quota-wait/recheck",
+          "auth": "admin",
+          "body": "{}",
+          "status": 409,
+          "ms": 2,
+          "excerpt": "{\"error\":\"no_quota_wait\"}"
+        },
+        {
+          "at": "2026-12-20T18:09:29.495Z",
+          "method": "MCP",
+          "path": "tools/call recheck_quota_wait",
+          "body": "{\"workflowId\":\"66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06\"}",
+          "status": "tool error",
+          "excerpt": "{\"error\":\"hub_error\",\"message\":\"{\\n  \\\"error\\\": \\\"no_quota_wait\\\"\\n}\"}"
+        },
+        {
+          "at": "2026-12-20T18:09:29.501Z",
+          "method": "DELETE",
+          "path": "/api/workflows/66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"ok\":true}"
+        }
+      ],
+      "excerpts": [],
+      "details": {
+        "mcpServer": {
+          "name": "target-mcp",
+          "version": "0.3.0"
+        },
+        "http": {
+          "status": 409,
+          "body": {
+            "error": "no_quota_wait"
+          }
+        },
+        "mcp": {
+          "error": "hub_error",
+          "message": "{\n  \"error\": \"no_quota_wait\"\n}"
+        }
+      }
+    }
+  ],
+  "durationMs": 173099,
+  "health": 200,
+  "git": {
+    "branch": "feat/target-usage-protection-m3",
+    "sha": "267526d"
+  },
+  "setupError": null,
+  "preclean": {
+    "simulationFileRemoved": true,
+    "scratchRemoved": true,
+    "records": {
+      "workflows": 0,
+      "targets": 0,
+      "failed": []
+    },
+    "quotaSettingsRestored": true
+  },
+  "cleanup": {
+    "qaRecordsDeleted": {
+      "workflows": 0,
+      "targets": 0,
+      "failed": []
+    },
+    "qaRecordsLeft": {
+      "workflows": 0,
+      "targets": 0
+    },
+    "quotaSettingsRestored": true,
+    "reportingChanged": true,
+    "reportingRestored": true,
+    "simulationFileRemoved": true,
+    "simulationFileLeft": false,
+    "scratchRemoved": true
+  },
+  "setup": {
+    "requests": [
+      {
+        "at": "2026-12-20T18:06:36.478Z",
+        "method": "GET",
+        "path": "/api/workflows?archived=include",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 4,
+        "excerpt": "{\"workflows\":[]}"
+      },
+      {
+        "at": "2026-12-20T18:06:36.480Z",
+        "method": "GET",
+        "path": "/api/targets?archived=include",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 2,
+        "excerpt": "{\"targets\":[]}"
+      },
+      {
+        "at": "2026-12-20T18:06:36.494Z",
+        "method": "PUT",
+        "path": "/api/settings/quota",
+        "auth": "admin",
+        "body": "{\"enabled\":true,\"thresholdPercent\":90}",
+        "status": 200,
+        "ms": 14,
+        "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+      },
+      {
+        "at": "2026-12-20T18:06:36.504Z",
+        "method": "GET",
+        "path": "/api/runners?models=1",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 10,
+        "excerpt": "{\"runners\":[{\"id\":\"claude\",\"installed\":true,\"models\":[{\"id\":\"opus\",\"label\":\"opus\",\"source\":\"seed\"},{\"id\":\"sonnet\",\"label\":\"sonnet\",\"source\":\"seed\"},{\"id\":\"haiku\",\"label\":\"haiku\",\"source\":\"seed\"},{\"id\":\"fable\",\"label\":\"fable\",\"source\":\"seed\"… (6937 chars)"
+      },
+      {
+        "at": "2026-12-20T18:06:36.511Z",
+        "method": "GET",
+        "path": "/api/settings/report",
+        "auth": "admin",
+        "body": null,
+        "status": 200,
+        "ms": 1,
+        "excerpt": "{\"settings\":{\"enabled\":false,\"url\":\"\",\"tokenConfigured\":false,\"intervalMs\":30000,\"includeConversations\":\"digest\",\"updatedAt\":null,\"envConfigured\":true}}"
+      },
+      {
+        "at": "2026-12-20T18:06:36.514Z",
+        "method": "PUT",
+        "path": "/api/settings/report",
+        "auth": "admin",
+        "body": "{\"enabled\":true,\"url\":\"http://127.0.0.1:9/qa-up3-dummy-ingest\",\"intervalMs\":30000,\"includeConversations\":\"digest\"}",
+        "status": 200,
+        "ms": 3,
+        "excerpt": "{\"settings\":{\"enabled\":true,\"url\":\"http://127.0.0.1:9/qa-up3-dummy-ingest\",\"tokenConfigured\":false,\"intervalMs\":30000,\"includeConversations\":\"digest\",\"updatedAt\":\"2026-12-20T18:06:36.512Z\",\"envConfigured\":false}}"
+      }
+    ],
+    "details": {
+      "models": {
+        "claude": "haiku",
+        "claudeListed": [
+          "opus",
+          "sonnet",
+          "haiku",
+          "fable",
+          "claude-opus-5",
+          "claude-sonnet-5",
+          "claude-fable-5",
+          "claude-opus-4-8",
+          "claude-haiku-5"
+        ]
+      }
+    }
+  },
+  "cleanupRequests": [
+    {
+      "at": "2026-12-20T18:09:29.506Z",
+      "method": "DELETE",
+      "path": "/api/workflows/65d9f84e-c1a5-4d27-98e2-6d5619748d8e",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 5,
+      "excerpt": "{\"ok\":true}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.510Z",
+      "method": "DELETE",
+      "path": "/api/workflows/dbe9b8e5-3def-4840-9baa-647d5fde5547",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 4,
+      "excerpt": "{\"ok\":true}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.512Z",
+      "method": "DELETE",
+      "path": "/api/workflows/cb97b231-3c68-417d-8136-4776d55ff3cf",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.514Z",
+      "method": "DELETE",
+      "path": "/api/workflows/66ed7f25-c6ea-4f26-b399-dc6ae0eb6a06",
+      "auth": "admin",
+      "body": null,
+      "status": 400,
+      "ms": 2,
+      "excerpt": "{\"error\":\"unknown workflow\"}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.515Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.517Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.518Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.519Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.521Z",
+      "method": "PUT",
+      "path": "/api/settings/quota",
+      "auth": "admin",
+      "body": "{\"enabled\":true,\"thresholdPercent\":90}",
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"enabled\":true,\"thresholdPercent\":90}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.523Z",
+      "method": "PUT",
+      "path": "/api/settings/report",
+      "auth": "admin",
+      "body": "{\"enabled\":false,\"url\":\"\",\"intervalMs\":30000,\"includeConversations\":\"digest\"}",
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"settings\":{\"enabled\":false,\"url\":\"\",\"tokenConfigured\":false,\"intervalMs\":30000,\"includeConversations\":\"digest\",\"updatedAt\":\"2026-12-20T18:09:29.522Z\",\"envConfigured\":false}}"
+    },
+    {
+      "at": "2026-12-20T18:09:29.524Z",
+      "method": "GET",
+      "path": "/api/settings/report",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"settings\":{\"enabled\":false,\"url\":\"\",\"tokenConfigured\":false,\"intervalMs\":30000,\"includeConversations\":\"digest\",\"updatedAt\":\"2026-12-20T18:09:29.522Z\",\"envConfigured\":false}}"
+    }
+  ]
+}

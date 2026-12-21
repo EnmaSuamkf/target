@@ -829,8 +829,9 @@ X-Target-Version: 0.2.0
         the operator paused is only re-read (<code>resumed: false</code>); the
         operator's Resume (<code>workflow.resume</code>) launches it. The
         <code>command.ack</code> event carries the error's <code>code</code> but no
-        result data; a re-delivered command id is acknowledged as applied without
-        running again and without <code>result</code>.
+        result data; a re-delivered command id (its first ack was lost) is
+        acknowledged as applied without running again, with the
+        <code>result</code> of its first run.
       </p>
 
       <!-- 8 -->

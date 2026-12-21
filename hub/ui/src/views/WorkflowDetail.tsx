@@ -1145,6 +1145,7 @@ export function WorkflowDetail({
 									scheduledArmed={scheduledArmed}
 									workflowRecovering={stepRecoveryLock}
 									quotaWaitStepId={quotaStepId}
+									quotaWaitPaused={quotaWait?.pausedByOperator ?? false}
 									busy={busy}
 								/>
 							</ul>
@@ -1189,6 +1190,7 @@ export function WorkflowDetail({
 										scheduledArmed={scheduledArmed}
 										workflowRecovering={stepRecoveryLock}
 										quotaWaitStepId={quotaStepId}
+										quotaWaitPaused={quotaWait?.pausedByOperator ?? false}
 										busy={busy}
 									/>
 								))}

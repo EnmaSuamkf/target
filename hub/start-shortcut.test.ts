@@ -316,11 +316,16 @@ test("the real Start button in WorkflowDetail carries the attribute the shortcut
 	assert.match(source, /if \(startAction === "resume"\) return "Resume";/);
 	// And its disabled state is what makes the shortcut inert when starting is
 	// impossible: no action for this status, a mutation in flight, nothing
-	// picked, or the complete step list has not loaded yet.
+	// picked, or the complete step list has not loaded yet. The one exception to
+	// "nothing picked" is resuming a paused quota wait (docs/quota.md, "The
+	// operator"): Resume rechecks the wait itself, whatever is ticked.
 	assert.match(
 		start?.attributes ?? "",
-		/disabled=\{!startAction \|\| busy \|\| selectedCount === 0 \|\| !stepsFullyLoaded\}/,
+		/disabled=\{!startAction \|\| busy \|\| \(selectedCount === 0 && !resumesQuotaWait\) \|\| !stepsFullyLoaded\}/,
 	);
+	// That exception stays narrow: only a Resume of a workflow that holds a quota
+	// wait, never a Start or a Start over with nothing ticked.
+	assert.match(source, /const resumesQuotaWait = startAction === "resume" && quotaWait !== null;/);
 });
 
 test("the shortcuts hook presses that button rather than calling the API itself", () => {
