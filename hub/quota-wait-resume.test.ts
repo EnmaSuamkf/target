@@ -652,7 +652,10 @@ test("the periodic tick itself rechecks a due wait on its own (unref'd interval)
 	clockNow = Date.parse(wait.nextCheckAt) + 1;
 	const stop = startQuotaWaitTicker(cfg, log, 20);
 	try {
-		await until(() => posts(workflow.agentName).length === 1, "the tick resumed it");
+		// The launch is posted before the wait is marked resumed (resumeClaimedQuotaWait's
+		// finish runs after the launch), so wait for both: on a slow runner the POST can be
+		// seen a moment before the outcome is written.
+		await until(() => posts(workflow.agentName).length === 1 && getQuotaWait(wait.id)?.outcome === "resumed", "the tick resumed it");
 	} finally {
 		stop();
 		setQuotaWaitRuntime({ cfg, log });
