@@ -84,6 +84,12 @@ The current version is reported by every instance to the central server (see
 
 ### Fixed
 
+- **Claude Opus 5.6 and Sonnet 5.6 in Settings > Agent models.** `claude-opus-5-6`
+  and `claude-sonnet-5-6` are now in the Claude catalog (and in
+  `MODEL_CONTEXT_WINDOWS`, at their published 1M window), so the model pickers
+  offer them without adding a custom id. A custom id also stays enabled when the
+  catalog later lists the same id: before, a saved allowlist that never named it
+  turned it off as soon as the hub's table caught up.
 - **Judges that cannot read the results folder.** A judge whose session runs
   without bypassPermissions (acceptEdits, Read-only, plan…) or in a container
   cannot read TARGET_HOME/steps, outside the workdir, yet the verdict prompt

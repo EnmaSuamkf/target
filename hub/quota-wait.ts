@@ -5,17 +5,22 @@
  *
  * What lives here:
  *  - `gateLaunch(runner, model)` — the gate as the launch paths call it: the
- *    effective runner and model of the launch in, a decision out. It answers
+ *    effective runner and model of the launch in, a decision out. The launch
+ *    is checked with its HARNESS's effective settings (quota-settings.ts
+ *    `resolveLaunchQuotaSettings`, contract row K3): the runner's own enabled
+ *    flag and threshold, or the global ones it inherits. It answers
  *    synchronously when no reading is needed (a runner without quota readings,
- *    the gate switched off), so those launches keep their exact timing; for
- *    claude/codex/copilot it reads through `readQuota` (or the reader a test injects
- *    in `_quotaLaunchImpl`).
+ *    protection off globally or for that harness), so those launches keep
+ *    their exact timing; for claude/codex/copilot it reads through `readQuota`
+ *    (or the reader a test injects in `_quotaLaunchImpl`).
  *  - the `quota_waits` rows (table created in db.ts): at most one active row
  *    per workflow, its G3 fields plus the internal `replay` data (dispatch
  *    options, the branch task, the recovery's kind and reason) that never
  *    leave the hub;
  *  - `publicQuotaWait` — the G3 `quotaWait` object of the workflow API;
  *  - `reportQuotaWait` — the G5 `workflow.quota_wait` report event.
+ *  Both carry the wait's `harness` and `effectiveThreshold` (K3): the harness
+ *  whose settings deferred the launch and the threshold it was checked against.
  *
  * What does NOT live here: the step and workflow state changes of entering a
  * wait. dispatchStep (runner.ts) and beginRecovery (workflow.ts) evaluate the
@@ -28,11 +33,11 @@ import { open, type Step, type StepStatus, type Workflow, type WorkflowStatus } 
 import {
 	checkQuotaGate,
 	evaluateQuotaGate,
-	getQuotaSettings,
 	type QuotaBlockingWindow,
 	type QuotaGateCheck,
 	type QuotaReader,
 } from "./quota-gate.ts";
+import { resolveLaunchQuotaSettings, type QuotaSettings } from "./quota-settings.ts";
 import { isQuotaRunner, readQuota, type QuotaRunner, type ReadQuotaOptions } from "./quota.ts";
 import { emit as reportEmit } from "./reporter.ts";
 
@@ -54,21 +59,28 @@ export const _quotaLaunchImpl: { read: QuotaReader | null; clock: () => number }
 
 /**
  * The quota gate for one launch on `runner` with `model` (the EFFECTIVE ones:
- * a standalone step's own runner and model, the recovery agent's recovery
- * model). Returns the check right away when no reading is needed, else a
- * promise of it. Never throws or rejects for a reading problem: an unreadable
- * quota is "unknown", which lets the launch start.
+ * a standalone step's own runner and model, a ▶ run's, the recovery agent's
+ * recovery model), checked against that runner's harness settings: no check
+ * at all while protection is off for it (globally or for the harness alone),
+ * else a window above its effective threshold defers the launch. Returns the
+ * check right away when no reading is needed, else a promise of it. Never
+ * throws or rejects for a reading problem: an unreadable quota is "unknown",
+ * which lets the launch start.
  */
 export function gateLaunch(
 	runner: string | null,
 	model: string | null,
 	options: ReadQuotaOptions = {},
 ): QuotaGateCheck | Promise<QuotaGateCheck> {
-	const settings = getQuotaSettings();
-	const name = runner ?? "";
+	const launch = resolveLaunchQuotaSettings({ runner, model });
+	const settings: QuotaSettings = { enabled: launch.effectiveEnabled, thresholdPercent: launch.effectiveThreshold };
+	const name = launch.runner;
 	const now = _quotaLaunchImpl.clock();
 	if (!isQuotaRunner(name) || !settings.enabled) {
-		return { gate: evaluateQuotaGate({ runner: name, model, reading: null, settings, now }), reading: null };
+		const gate = evaluateQuotaGate({ runner: name, model, reading: null, settings, now });
+		// Off for this harness only: say so (the global "usage protection is off" otherwise).
+		if (isQuotaRunner(name) && !launch.globalOff) gate.reason = `usage protection is off for ${name}`;
+		return { gate, reading: null };
 	}
 	const read = _quotaLaunchImpl.read;
 	if (read === null) {
@@ -85,7 +97,27 @@ export function gateLaunch(
 			reading: null,
 		};
 	}
-	return checkQuotaGate({ runner: name, model, read, settings, clock: _quotaLaunchImpl.clock, refresh: options.refresh === true, dockerToken: options.dockerToken === true });
+	return checkQuotaGate({ runner: name, model, read, settings, clock: _quotaLaunchImpl.clock, refresh: options.refresh === true, dockerToken: options.dockerToken === true }).then(
+		(check) => decideWithCurrentSettings(check, name, model, settings),
+	);
+}
+
+/**
+ * A reading takes time, and the operator may change the usage-protection
+ * settings meanwhile (PUT /api/settings/quota). The decision is made with the
+ * settings in force when the reading ARRIVES, not when it was asked for: an
+ * initial launch then never enters a wait on a threshold the operator already
+ * raised, and a recheck never resumes (or keeps) a wait on one the operator
+ * already changed. The caller acts on the answer in the same turn of the event
+ * loop, so no further change can land in between.
+ */
+function decideWithCurrentSettings(check: QuotaGateCheck, runner: string, model: string | null, asked: QuotaSettings): QuotaGateCheck {
+	const launch = resolveLaunchQuotaSettings({ runner, model });
+	if (launch.effectiveEnabled === asked.enabled && launch.effectiveThreshold === asked.thresholdPercent) return check;
+	const current: QuotaSettings = { enabled: launch.effectiveEnabled, thresholdPercent: launch.effectiveThreshold };
+	const gate = evaluateQuotaGate({ runner, model, reading: check.reading, settings: current, now: _quotaLaunchImpl.clock() });
+	if (!current.enabled && !launch.globalOff) gate.reason = `usage protection is off for ${runner}`;
+	return { gate, reading: check.reading };
 }
 
 /** Whether `gateLaunch` answered with a promise (a reading is being made). */
@@ -167,11 +199,13 @@ export interface QuotaWait {
 	id: string;
 	workflowId: string;
 	stepId: string;
+	/** The launch's effective runner: also its harness (K3), whose settings deferred it. */
 	runner: QuotaRunner;
 	model: string | null;
 	accountKey: string | null;
 	operation: QuotaWaitOperation;
 	reason: string;
+	/** The threshold the last check used: the harness's effective threshold then (K3 `effectiveThreshold`). */
 	thresholdPercent: number;
 	blockingWindows: QuotaBlockingWindow[];
 	since: string;
@@ -187,16 +221,20 @@ export interface QuotaWait {
 	updatedAt: string;
 }
 
-/** The `quotaWait` object of GET /api/workflows and /api/workflows/:id (contract row G3). */
+/** The `quotaWait` object of GET /api/workflows and /api/workflows/:id (contract rows G3 and K3). */
 export interface PublicQuotaWait {
 	id: string;
 	runner: QuotaRunner;
+	/** K3: the harness whose settings deferred the launch (its effective runner). */
+	harness: QuotaRunner;
 	model: string | null;
 	accountKey: string | null;
 	stepId: string;
 	operation: QuotaWaitOperation;
 	reason: string;
 	thresholdPercent: number;
+	/** K3: the harness's effective threshold the wait was last checked against (= thresholdPercent). */
+	effectiveThreshold: number;
 	blockingWindows: QuotaBlockingWindow[];
 	since: string;
 	lastCheckAt: string;
@@ -498,6 +536,22 @@ export function recordQuotaRecheck(id: string, update: QuotaRecheckUpdate): Quot
  * launch is done (`finishClaimedQuotaWait`), so a hub that stops in between
  * still finds it at boot and re-arms it (`unclaimQuotaWait`).
  */
+/**
+ * Makes an active, unclaimed wait due at `at` (its next check brought forward),
+ * nothing else. A settings change does this to the waits it affects, in the
+ * same transaction as the save, so a hub that stops before the recheck runs
+ * finds them due at boot and rechecks them then (milestone 6, D3).
+ */
+export function markQuotaWaitDue(id: string, at: string): QuotaWait | null {
+	const changed = open()
+		.prepare(
+			`UPDATE quota_waits SET next_check_at = ?, updated_at = ?
+			 WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NULL`,
+		)
+		.run(at, at, id).changes;
+	return changed > 0 ? getQuotaWait(id) : null;
+}
+
 export function claimQuotaWait(id: string, at: string): QuotaWait | null {
 	const changed = open()
 		.prepare(
@@ -556,12 +610,14 @@ export function publicQuotaWait(wait: QuotaWait | null): PublicQuotaWait | null 
 	return {
 		id: wait.id,
 		runner: wait.runner,
+		harness: wait.runner,
 		model: wait.model,
 		accountKey: wait.accountKey,
 		stepId: wait.stepId,
 		operation: { ...wait.operation },
 		reason: wait.reason,
 		thresholdPercent: wait.thresholdPercent,
+		effectiveThreshold: wait.thresholdPercent,
 		blockingWindows: wait.blockingWindows.map((w) => ({ kind: w.kind, scope: w.scope, usedPercent: w.usedPercent, resetsAt: w.resetsAt })),
 		since: wait.since,
 		lastCheckAt: wait.lastCheckAt,
@@ -571,7 +627,13 @@ export function publicQuotaWait(wait: QuotaWait | null): PublicQuotaWait | null 
 	};
 }
 
-/** The data of a `workflow.quota_wait` report event (contract row G5, snake_case). */
+/**
+ * The data of a `workflow.quota_wait` report event (contract row G5,
+ * snake_case), also a plan's `quota_wait` and the recheck command's result.
+ * K3 adds `harness` and the effective threshold: `effective_threshold` in the
+ * payload's snake_case, and `effectiveThreshold`, K3's own name, with the same
+ * value (both equal `threshold_percent`).
+ */
 export function quotaWaitEventData(
 	wait: QuotaWait,
 	state: "waiting" | "cleared",
@@ -581,11 +643,14 @@ export function quotaWaitEventData(
 		state,
 		outcome,
 		runner: wait.runner,
+		harness: wait.runner,
 		model: wait.model,
 		step_id: wait.stepId,
 		operation: { ...wait.operation },
 		reason: wait.reason,
 		threshold_percent: wait.thresholdPercent,
+		effective_threshold: wait.thresholdPercent,
+		effectiveThreshold: wait.thresholdPercent,
 		blocking_windows: wait.blockingWindows.map((w) => ({
 			kind: w.kind,
 			scope: w.scope,

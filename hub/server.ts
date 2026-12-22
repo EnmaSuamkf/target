@@ -116,8 +116,8 @@
  *   PUT    /api/settings/ui                               → replace UI catalog visibility (admin token)
  *   GET    /api/settings/archive                          → auto-archive preference ({archive_after_days}; default 30, 0 = off)
  *   PUT    /api/settings/archive                          → replace auto-archive preference (admin token; 400 unless a non-negative integer)
- *   GET    /api/settings/quota                            → usage-protection gate settings {enabled, thresholdPercent} (defaults true / 90; quota-gate.ts)
- *   PUT    /api/settings/quota                            → save either or both {enabled: boolean, thresholdPercent: 1–100} → the saved settings (execute or manage, like pause; 400 {error:"invalid_quota_settings"})
+ *   GET    /api/settings/quota                            → usage-protection settings (K3, quota-settings.ts): {enabled, threshold, thresholdPercent (= threshold, for old clients), harnesses: {claude, codex, copilot}}, each harness {enabled, threshold (null = inherit), effectiveEnabled, effectiveThreshold, source: "override"|"inherit"} (defaults true / 90, all inherit)
+ *   PUT    /api/settings/quota                            → save a partial {enabled?, threshold? (or the old thresholdPercent?): integer 1–100, harnesses?: {<harness>: {enabled?: boolean|null, threshold?: 1–100|null}}} → the saved settings as GET (execute or manage, like pause; 400 {error:"invalid_quota_settings", message})
  *   GET    /api/quota                                     → subscription quota readings {readings:[claude, codex, copilot]} (docs/quota.md); ?refresh=1 bypasses the 60 s cache (one shared provider call per account); provider problems are readings with status "unavailable"/"stale", never 5xx
  *   GET    /api/quota/:runner                             → one QuotaReading for claude, codex or copilot; 404 {error:"quota_unsupported_runner"} for any other runner; ?refresh=1 as above
  *   GET    /                                           → ui/index.html
@@ -329,7 +329,7 @@ import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pip
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
 import { QUOTA_RUNNERS, ageQuotaReading, isQuotaRunner, readQuota } from "./quota.ts";
-import { QuotaSettingsError, getQuotaSettings, parseQuotaSettingsUpdate, saveQuotaSettings } from "./quota-gate.ts";
+import { QuotaSettingsError, describeQuotaSettings, getQuotaSettingsView, parseQuotaSettingsUpdate } from "./quota-settings.ts";
 import { getActiveQuotaWait, publicQuotaWait } from "./quota-wait.ts";
 import {
 	applyTemplateResourcesToWorkflow,
@@ -413,6 +413,7 @@ import {
 	WorkflowRecoveringError,
 	WorkflowQuotaWaitError,
 	recheckQuotaWait,
+	applyQuotaSettingsUpdate,
 	WorkflowArchivedError,
 	WorkflowScheduledArmedError,
 	cancelSchedule,
@@ -4435,17 +4436,22 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 
 	// --- /api/settings/quota ---
 	//
-	// Usage protection (quota-gate.ts): whether an agent launch is checked
-	// against the selected account's subscription quota, and the percentage a
-	// window must exceed (strictly) to defer it. Behind the access gate like
-	// every settings route (401 login_required without the operator). The write
-	// changes what the hub may launch, so it takes the same permission check as
-	// pausing a workflow. Either field may be left out (it keeps its stored
-	// value); a bad value saves nothing and answers 400 invalid_quota_settings.
+	// Usage protection (quota-gate.ts, quota-settings.ts, contract row K3):
+	// whether an agent launch is checked against the selected account's
+	// subscription quota, and the percentage a window must exceed (strictly) to
+	// defer it — globally and per harness (claude, codex, copilot; null =
+	// inherit the global value). Behind the access gate like every settings
+	// route (401 login_required without the operator). The write changes what
+	// the hub may launch, so it takes the same permission check as pausing a
+	// workflow. Any field may be left out (it keeps its stored value); the old
+	// {enabled, thresholdPercent} body still works. A bad value saves nothing
+	// and answers 400 {error: "invalid_quota_settings", message}. A save that
+	// changes a harness's effective values re-evaluates that harness's pending
+	// quota waits once, after the answer (workflow.ts `applyQuotaSettingsUpdate`).
 
 	if (parts[1] === "settings" && parts[2] === "quota" && !parts[3]) {
 		if (req.method === "GET") {
-			sendJson(res, 200, getQuotaSettings());
+			sendJson(res, 200, getQuotaSettingsView());
 			return;
 		}
 		if (req.method === "PUT" || req.method === "PATCH") {
@@ -4453,18 +4459,20 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				return;
 			}
 			readJsonBody(req, res, cfg.maxInputBytes, (body) => {
-				let settings: ReturnType<typeof getQuotaSettings>;
+				let settings: ReturnType<typeof getQuotaSettingsView>;
+				let recheck: ReturnType<typeof applyQuotaSettingsUpdate>["recheck"];
 				try {
-					settings = saveQuotaSettings(parseQuotaSettingsUpdate(body));
+					({ settings, recheck } = applyQuotaSettingsUpdate(parseQuotaSettingsUpdate(body), cfg, log));
 				} catch (err) {
 					if (err instanceof QuotaSettingsError || err instanceof RangeError) {
-						sendJson(res, 400, { error: "invalid_quota_settings" });
+						sendJson(res, 400, { error: "invalid_quota_settings", message: err.message });
 						return;
 					}
 					throw err;
 				}
-				log(`quota settings updated (usage protection ${settings.enabled ? "on" : "off"}, threshold ${settings.thresholdPercent}%)`);
+				log(`quota settings updated (${describeQuotaSettings(settings)})`);
 				sendJson(res, 200, settings);
+				void recheck.catch((err: unknown) => log(`quota waits recheck after the settings change failed: ${String(err)}`, "error"));
 			});
 			return;
 		}

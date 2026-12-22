@@ -1,0 +1,2517 @@
+{
+  "generatedAt": "2026-12-22T08:59:45.033Z",
+  "hub": "http://127.0.0.1:8993",
+  "qaHome": "/tmp/target-qa-8993",
+  "launchMeasure": "rows of the throwaway broker's events table whose body jobId is the step id (one per accepted agent launch)",
+  "noAgentRuns": "every workflow's working directory is a regular file: a launched step fails with the broker's spawn ENOTDIR and no CLI starts",
+  "simulationFile": "/tmp/target-qa-8993/target/quota-simulation.json",
+  "settingsRestoredTo": {
+    "enabled": true,
+    "threshold": 90,
+    "harnesses": {
+      "claude": {
+        "enabled": null,
+        "threshold": null
+      },
+      "codex": {
+        "enabled": null,
+        "threshold": null
+      },
+      "copilot": {
+        "enabled": null,
+        "threshold": null
+      }
+    }
+  },
+  "run": "f9b665",
+  "planned": 9,
+  "passed": 9,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Global protection on and off (API): global off keeps every per-harness preference and creates no quota_wait for any harness at 99%; global on restores the exact preferences and the checks",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1522,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:11.870Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85},\"codex\":{\"enabled\":null,\"threshold\":95},\"copilot\":{\"enabled\":false,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85,\"effectiveEnabled\":true,\"effectiveThreshold\":85,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":95,\"effectiveEnabled\":true,\"e… (398 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:11.876Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":false}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":false,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85,\"effectiveEnabled\":false,\"effectiveThreshold\":85,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":95,\"effectiveEnabled\":false… (401 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:11.883Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:11.881Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:11.891Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c1-off-claude-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-1\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"workflow\":{\"id\":\"0eaf1b3d-7c74-4bfb-85a2-b946505dbd03\",\"name\":\"QA-UP6-c1-off-claude-f9b665\",\"agentName\":\"qa-up6-c1-off-claude-f9b665-0eaf1b3d\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (1079 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:11.899Z",
+          "method": "POST",
+          "path": "/api/workflows/0eaf1b3d-7c74-4bfb-85a2-b946505dbd03/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"cd1d8488-618b-45d1-b259-7702e326994f\",\"workflowId\":\"0eaf1b3d-7c74-4bfb-85a2-b946505dbd03\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:11.953Z",
+          "method": "POST",
+          "path": "/api/workflows/0eaf1b3d-7c74-4bfb-85a2-b946505dbd03/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"cd1d8488-618b-45d1-b259-7702e326994f\"]}",
+          "status": 200,
+          "ms": 54,
+          "excerpt": "{\"workflow\":{\"id\":\"0eaf1b3d-7c74-4bfb-85a2-b946505dbd03\",\"name\":\"QA-UP6-c1-off-claude-f9b665\",\"agentName\":\"qa-up6-c1-off-claude-f9b665-0eaf1b3d\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1081 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:11.960Z",
+          "method": "GET",
+          "path": "/api/workflows/0eaf1b3d-7c74-4bfb-85a2-b946505dbd03",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"0eaf1b3d-7c74-4bfb-85a2-b946505dbd03\",\"name\":\"QA-UP6-c1-off-claude-f9b665\",\"agentName\":\"qa-up6-c1-off-claude-f9b665-0eaf1b3d\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (2094 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.364Z",
+          "method": "GET",
+          "path": "/api/workflows/0eaf1b3d-7c74-4bfb-85a2-b946505dbd03",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"0eaf1b3d-7c74-4bfb-85a2-b946505dbd03\",\"name\":\"QA-UP6-c1-off-claude-f9b665\",\"agentName\":\"qa-up6-c1-off-claude-f9b665-0eaf1b3d\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/ta… (2099 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.382Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c1-off-codex-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-2\",\"runner\":\"codex\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 17,
+          "excerpt": "{\"workflow\":{\"id\":\"a37db0d2-6078-4077-8373-ab10479b6341\",\"name\":\"QA-UP6-c1-off-codex-f9b665\",\"agentName\":\"qa-up6-c1-off-codex-f9b665-a37db0d2\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (1075 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.393Z",
+          "method": "POST",
+          "path": "/api/workflows/a37db0d2-6078-4077-8373-ab10479b6341/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"step\":{\"id\":\"035241b5-ef9f-4db5-b0a7-55c5d0f5388c\",\"workflowId\":\"a37db0d2-6078-4077-8373-ab10479b6341\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.422Z",
+          "method": "POST",
+          "path": "/api/workflows/a37db0d2-6078-4077-8373-ab10479b6341/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"035241b5-ef9f-4db5-b0a7-55c5d0f5388c\"]}",
+          "status": 200,
+          "ms": 29,
+          "excerpt": "{\"workflow\":{\"id\":\"a37db0d2-6078-4077-8373-ab10479b6341\",\"name\":\"QA-UP6-c1-off-codex-f9b665\",\"agentName\":\"qa-up6-c1-off-codex-f9b665-a37db0d2\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (1077 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.425Z",
+          "method": "GET",
+          "path": "/api/workflows/a37db0d2-6078-4077-8373-ab10479b6341",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"a37db0d2-6078-4077-8373-ab10479b6341\",\"name\":\"QA-UP6-c1-off-codex-f9b665\",\"agentName\":\"qa-up6-c1-off-codex-f9b665-a37db0d2\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (2090 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.829Z",
+          "method": "GET",
+          "path": "/api/workflows/a37db0d2-6078-4077-8373-ab10479b6341",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"a37db0d2-6078-4077-8373-ab10479b6341\",\"name\":\"QA-UP6-c1-off-codex-f9b665\",\"agentName\":\"qa-up6-c1-off-codex-f9b665-a37db0d2\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (2095 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.843Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c1-off-copilot-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-3\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"workflow\":{\"id\":\"092b3398-c533-4c9f-ab36-8bad54259e41\",\"name\":\"QA-UP6-c1-off-copilot-f9b665\",\"agentName\":\"qa-up6-c1-off-copilot-f9b665-092b3398\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1083 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.850Z",
+          "method": "POST",
+          "path": "/api/workflows/092b3398-c533-4c9f-ab36-8bad54259e41/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"step\":{\"id\":\"64bdfbcb-80fe-4166-b700-fbfc80d6f789\",\"workflowId\":\"092b3398-c533-4c9f-ab36-8bad54259e41\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.876Z",
+          "method": "POST",
+          "path": "/api/workflows/092b3398-c533-4c9f-ab36-8bad54259e41/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"64bdfbcb-80fe-4166-b700-fbfc80d6f789\"]}",
+          "status": 200,
+          "ms": 26,
+          "excerpt": "{\"workflow\":{\"id\":\"092b3398-c533-4c9f-ab36-8bad54259e41\",\"name\":\"QA-UP6-c1-off-copilot-f9b665\",\"agentName\":\"qa-up6-c1-off-copilot-f9b665-092b3398\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993… (1085 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:12.880Z",
+          "method": "GET",
+          "path": "/api/workflows/092b3398-c533-4c9f-ab36-8bad54259e41",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"092b3398-c533-4c9f-ab36-8bad54259e41\",\"name\":\"QA-UP6-c1-off-copilot-f9b665\",\"agentName\":\"qa-up6-c1-off-copilot-f9b665-092b3398\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993… (2098 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.283Z",
+          "method": "GET",
+          "path": "/api/workflows/092b3398-c533-4c9f-ab36-8bad54259e41",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"092b3398-c533-4c9f-ab36-8bad54259e41\",\"name\":\"QA-UP6-c1-off-copilot-f9b665\",\"agentName\":\"qa-up6-c1-off-copilot-f9b665-092b3398\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/… (2103 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.293Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85,\"effectiveEnabled\":true,\"effectiveThreshold\":85,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":95,\"effectiveEnabled\":true,\"e… (398 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.295Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85,\"effectiveEnabled\":true,\"effectiveThreshold\":85,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":95,\"effectiveEnabled\":true,\"e… (398 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.304Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c1-on-claude-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-4\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"dd647a84-f946-4f61-92be-92e3037f4640\",\"name\":\"QA-UP6-c1-on-claude-f9b665\",\"agentName\":\"qa-up6-c1-on-claude-f9b665-dd647a84\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (1076 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.312Z",
+          "method": "POST",
+          "path": "/api/workflows/dd647a84-f946-4f61-92be-92e3037f4640/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"step\":{\"id\":\"ce179452-9424-4342-8f38-0f1c109f4814\",\"workflowId\":\"dd647a84-f946-4f61-92be-92e3037f4640\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.327Z",
+          "method": "POST",
+          "path": "/api/workflows/dd647a84-f946-4f61-92be-92e3037f4640/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"ce179452-9424-4342-8f38-0f1c109f4814\"]}",
+          "status": 200,
+          "ms": 15,
+          "excerpt": "{\"workflow\":{\"id\":\"dd647a84-f946-4f61-92be-92e3037f4640\",\"name\":\"QA-UP6-c1-on-claude-f9b665\",\"agentName\":\"qa-up6-c1-on-claude-f9b665-dd647a84\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/… (1686 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.330Z",
+          "method": "GET",
+          "path": "/api/workflows/dd647a84-f946-4f61-92be-92e3037f4640",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"dd647a84-f946-4f61-92be-92e3037f4640\",\"name\":\"QA-UP6-c1-on-claude-f9b665\",\"agentName\":\"qa-up6-c1-on-claude-f9b665-dd647a84\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/… (2644 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.341Z",
+          "method": "DELETE",
+          "path": "/api/workflows/0eaf1b3d-7c74-4bfb-85a2-b946505dbd03",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:13.353Z",
+          "method": "DELETE",
+          "path": "/api/workflows/a37db0d2-6078-4077-8373-ab10479b6341",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:13.364Z",
+          "method": "DELETE",
+          "path": "/api/workflows/092b3398-c533-4c9f-ab36-8bad54259e41",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:13.378Z",
+          "method": "DELETE",
+          "path": "/api/workflows/dd647a84-f946-4f61-92be-92e3037f4640",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 14,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:13.383Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.384Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "launches": [
+          {
+            "stepId": "cd1d8488-618b-45d1-b259-7702e326994f",
+            "runner": "claude",
+            "jobs": [
+              {
+                "id": 1,
+                "consumer": "spawn:claude",
+                "receivedAt": "2026-12-22T08:56:11.919Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          },
+          {
+            "stepId": "035241b5-ef9f-4db5-b0a7-55c5d0f5388c",
+            "runner": "codex",
+            "jobs": [
+              {
+                "id": 2,
+                "consumer": "spawn:codex",
+                "receivedAt": "2026-12-22T08:56:12.408Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          },
+          {
+            "stepId": "64bdfbcb-80fe-4166-b700-fbfc80d6f789",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 3,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:12.861Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          }
+        ],
+        "waits": [
+          {
+            "workflowId": "dd647a84-f946-4f61-92be-92e3037f4640",
+            "stepId": "ce179452-9424-4342-8f38-0f1c109f4814",
+            "harness": "claude",
+            "effectiveThreshold": 85,
+            "reason": "claude five_hour 99% > 85%"
+          }
+        ],
+        "settings": {
+          "before": {
+            "enabled": true,
+            "threshold": 90,
+            "thresholdPercent": 90,
+            "harnesses": {
+              "claude": {
+                "enabled": null,
+                "threshold": 85,
+                "effectiveEnabled": true,
+                "effectiveThreshold": 85,
+                "source": "override"
+              },
+              "codex": {
+                "enabled": null,
+                "threshold": 95,
+                "effectiveEnabled": true,
+                "effectiveThreshold": 95,
+                "source": "override"
+              },
+              "copilot": {
+                "enabled": false,
+                "threshold": null,
+                "effectiveEnabled": false,
+                "effectiveThreshold": 90,
+                "source": "override"
+              }
+            }
+          },
+          "off": {
+            "enabled": false,
+            "threshold": 90,
+            "thresholdPercent": 90,
+            "harnesses": {
+              "claude": {
+                "enabled": null,
+                "threshold": 85,
+                "effectiveEnabled": false,
+                "effectiveThreshold": 85,
+                "source": "override"
+              },
+              "codex": {
+                "enabled": null,
+                "threshold": 95,
+                "effectiveEnabled": false,
+                "effectiveThreshold": 95,
+                "source": "override"
+              },
+              "copilot": {
+                "enabled": false,
+                "threshold": null,
+                "effectiveEnabled": false,
+                "effectiveThreshold": 90,
+                "source": "override"
+              }
+            }
+          },
+          "on": {
+            "enabled": true,
+            "threshold": 90,
+            "thresholdPercent": 90,
+            "harnesses": {
+              "claude": {
+                "enabled": null,
+                "threshold": 85,
+                "effectiveEnabled": true,
+                "effectiveThreshold": 85,
+                "source": "override"
+              },
+              "codex": {
+                "enabled": null,
+                "threshold": 95,
+                "effectiveEnabled": true,
+                "effectiveThreshold": 95,
+                "source": "override"
+              },
+              "copilot": {
+                "enabled": false,
+                "threshold": null,
+                "effectiveEnabled": false,
+                "effectiveThreshold": 90,
+                "source": "override"
+              }
+            }
+          }
+        }
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C2",
+      "title": "Per-harness override (API): Claude at 85 blocks an 86% reading and allows 85%; Codex inherits 90 and allows 90%; GitHub Copilot disabled on its own allows 99%",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1424,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:13.389Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":false,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85,\"effectiveEnabled\":true,\"effectiveThreshold\":85,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,… (399 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.392Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:13.391Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.399Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c2-claude-86-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-5\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"ffb827a6-e8cb-4987-bc38-86784588261d\",\"name\":\"QA-UP6-c2-claude-86-f9b665\",\"agentName\":\"qa-up6-c2-claude-86-f9b665-ffb827a6\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (1076 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.407Z",
+          "method": "POST",
+          "path": "/api/workflows/ffb827a6-e8cb-4987-bc38-86784588261d/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"143279dc-72bf-4862-bf94-c9cb8fda2d7f\",\"workflowId\":\"ffb827a6-e8cb-4987-bc38-86784588261d\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.420Z",
+          "method": "POST",
+          "path": "/api/workflows/ffb827a6-e8cb-4987-bc38-86784588261d/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"143279dc-72bf-4862-bf94-c9cb8fda2d7f\"]}",
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"workflow\":{\"id\":\"ffb827a6-e8cb-4987-bc38-86784588261d\",\"name\":\"QA-UP6-c2-claude-86-f9b665\",\"agentName\":\"qa-up6-c2-claude-86-f9b665-ffb827a6\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/… (1686 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.422Z",
+          "method": "GET",
+          "path": "/api/workflows/ffb827a6-e8cb-4987-bc38-86784588261d",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"ffb827a6-e8cb-4987-bc38-86784588261d\",\"name\":\"QA-UP6-c2-claude-86-f9b665\",\"agentName\":\"qa-up6-c2-claude-86-f9b665-ffb827a6\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/… (2644 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.430Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c2-codex-90-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-6\",\"runner\":\"codex\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"31f91fd8-d04e-41cc-98b5-86c558b86103\",\"name\":\"QA-UP6-c2-codex-90-f9b665\",\"agentName\":\"qa-up6-c2-codex-90-f9b665-31f91fd8\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/… (1072 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.437Z",
+          "method": "POST",
+          "path": "/api/workflows/31f91fd8-d04e-41cc-98b5-86c558b86103/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"f3464dd7-4c41-4c9b-b204-49f09bd5bcab\",\"workflowId\":\"31f91fd8-d04e-41cc-98b5-86c558b86103\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.460Z",
+          "method": "POST",
+          "path": "/api/workflows/31f91fd8-d04e-41cc-98b5-86c558b86103/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"f3464dd7-4c41-4c9b-b204-49f09bd5bcab\"]}",
+          "status": 200,
+          "ms": 23,
+          "excerpt": "{\"workflow\":{\"id\":\"31f91fd8-d04e-41cc-98b5-86c558b86103\",\"name\":\"QA-UP6-c2-codex-90-f9b665\",\"agentName\":\"qa-up6-c2-codex-90-f9b665-31f91fd8\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (1074 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.463Z",
+          "method": "GET",
+          "path": "/api/workflows/31f91fd8-d04e-41cc-98b5-86c558b86103",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"31f91fd8-d04e-41cc-98b5-86c558b86103\",\"name\":\"QA-UP6-c2-codex-90-f9b665\",\"agentName\":\"qa-up6-c2-codex-90-f9b665-31f91fd8\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (2087 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.866Z",
+          "method": "GET",
+          "path": "/api/workflows/31f91fd8-d04e-41cc-98b5-86c558b86103",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"31f91fd8-d04e-41cc-98b5-86c558b86103\",\"name\":\"QA-UP6-c2-codex-90-f9b665\",\"agentName\":\"qa-up6-c2-codex-90-f9b665-31f91fd8\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target… (2092 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.880Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c2-copilot-99-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-7\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 14,
+          "excerpt": "{\"workflow\":{\"id\":\"a1946e9b-25c2-4931-ada4-9da05af0c6c7\",\"name\":\"QA-UP6-c2-copilot-99-f9b665\",\"agentName\":\"qa-up6-c2-copilot-99-f9b665-a1946e9b\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (1080 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.886Z",
+          "method": "POST",
+          "path": "/api/workflows/a1946e9b-25c2-4931-ada4-9da05af0c6c7/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"step\":{\"id\":\"ac7d2083-18a7-4736-a019-52508b01e77a\",\"workflowId\":\"a1946e9b-25c2-4931-ada4-9da05af0c6c7\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.910Z",
+          "method": "POST",
+          "path": "/api/workflows/a1946e9b-25c2-4931-ada4-9da05af0c6c7/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"ac7d2083-18a7-4736-a019-52508b01e77a\"]}",
+          "status": 200,
+          "ms": 24,
+          "excerpt": "{\"workflow\":{\"id\":\"a1946e9b-25c2-4931-ada4-9da05af0c6c7\",\"name\":\"QA-UP6-c2-copilot-99-f9b665\",\"agentName\":\"qa-up6-c2-copilot-99-f9b665-a1946e9b\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1082 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:13.913Z",
+          "method": "GET",
+          "path": "/api/workflows/a1946e9b-25c2-4931-ada4-9da05af0c6c7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"a1946e9b-25c2-4931-ada4-9da05af0c6c7\",\"name\":\"QA-UP6-c2-copilot-99-f9b665\",\"agentName\":\"qa-up6-c2-copilot-99-f9b665-a1946e9b\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (2095 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.316Z",
+          "method": "GET",
+          "path": "/api/workflows/a1946e9b-25c2-4931-ada4-9da05af0c6c7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"a1946e9b-25c2-4931-ada4-9da05af0c6c7\",\"name\":\"QA-UP6-c2-copilot-99-f9b665\",\"agentName\":\"qa-up6-c2-copilot-99-f9b665-a1946e9b\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/ta… (2100 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.318Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:14.317Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.325Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c2-claude-85-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-8\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"9e87e80a-793f-4a77-af84-68ca06836c28\",\"name\":\"QA-UP6-c2-claude-85-f9b665\",\"agentName\":\"qa-up6-c2-claude-85-f9b665-9e87e80a\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targe… (1076 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.332Z",
+          "method": "POST",
+          "path": "/api/workflows/9e87e80a-793f-4a77-af84-68ca06836c28/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"12dea81a-dae4-4e30-bde4-0c26fcfa2550\",\"workflowId\":\"9e87e80a-793f-4a77-af84-68ca06836c28\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.359Z",
+          "method": "POST",
+          "path": "/api/workflows/9e87e80a-793f-4a77-af84-68ca06836c28/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"12dea81a-dae4-4e30-bde4-0c26fcfa2550\"]}",
+          "status": 200,
+          "ms": 27,
+          "excerpt": "{\"workflow\":{\"id\":\"9e87e80a-793f-4a77-af84-68ca06836c28\",\"name\":\"QA-UP6-c2-claude-85-f9b665\",\"agentName\":\"qa-up6-c2-claude-85-f9b665-9e87e80a\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (1078 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.363Z",
+          "method": "GET",
+          "path": "/api/workflows/9e87e80a-793f-4a77-af84-68ca06836c28",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"9e87e80a-793f-4a77-af84-68ca06836c28\",\"name\":\"QA-UP6-c2-claude-85-f9b665\",\"agentName\":\"qa-up6-c2-claude-85-f9b665-9e87e80a\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (2091 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.767Z",
+          "method": "GET",
+          "path": "/api/workflows/9e87e80a-793f-4a77-af84-68ca06836c28",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"9e87e80a-793f-4a77-af84-68ca06836c28\",\"name\":\"QA-UP6-c2-claude-85-f9b665\",\"agentName\":\"qa-up6-c2-claude-85-f9b665-9e87e80a\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (2096 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.783Z",
+          "method": "DELETE",
+          "path": "/api/workflows/ffb827a6-e8cb-4987-bc38-86784588261d",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 15,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.790Z",
+          "method": "DELETE",
+          "path": "/api/workflows/31f91fd8-d04e-41cc-98b5-86c558b86103",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.796Z",
+          "method": "DELETE",
+          "path": "/api/workflows/a1946e9b-25c2-4931-ada4-9da05af0c6c7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.802Z",
+          "method": "DELETE",
+          "path": "/api/workflows/9e87e80a-793f-4a77-af84-68ca06836c28",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.807Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.808Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "waits": [
+          {
+            "workflowId": "ffb827a6-e8cb-4987-bc38-86784588261d",
+            "stepId": "143279dc-72bf-4862-bf94-c9cb8fda2d7f",
+            "harness": "claude",
+            "effectiveThreshold": 85,
+            "reason": "claude five_hour 86% > 85%"
+          }
+        ],
+        "launches": [
+          {
+            "stepId": "f3464dd7-4c41-4c9b-b204-49f09bd5bcab",
+            "runner": "codex",
+            "jobs": [
+              {
+                "id": 4,
+                "consumer": "spawn:codex",
+                "receivedAt": "2026-12-22T08:56:13.448Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          },
+          {
+            "stepId": "ac7d2083-18a7-4736-a019-52508b01e77a",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 5,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:13.897Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          },
+          {
+            "stepId": "12dea81a-dae4-4e30-bde4-0c26fcfa2550",
+            "runner": "claude",
+            "jobs": [
+              {
+                "id": 6,
+                "consumer": "spawn:claude",
+                "receivedAt": "2026-12-22T08:56:14.346Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          }
+        ]
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C3",
+      "title": "Threshold boundaries and validation (API): 1 and 100 accepted (global and per harness); 0, 101, 90.5 and an unknown harness refused with 400 invalid_quota_settings and a message, nothing stored",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 53,
+      "budgetSeconds": 45,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:14.813Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"threshold\":1}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":1,\"thresholdPercent\":1,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":1,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"e… (392 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.816Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"threshold\":1}}}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"threshold\":1,\"thresholdPercent\":1,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":1,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"e… (390 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.821Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.824Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"threshold\":100}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"threshold\":100,\"thresholdPercent\":100,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":100,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":t… (402 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.829Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"threshold\":100}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":100,\"thresholdPercent\":100,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":100,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":t… (402 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.832Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.837Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":70},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.838Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"threshold\":0}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"threshold must be an integer from 1 to 100 (got 0)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.839Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.841Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"threshold\":101}",
+          "status": 400,
+          "ms": 2,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"threshold must be an integer from 1 to 100 (got 101)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.841Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 0,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.843Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"threshold\":90.5}",
+          "status": 400,
+          "ms": 2,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"threshold must be an integer from 1 to 100 (got 90.5)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.843Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 0,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.844Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"thresholdPercent\":90.5}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"thresholdPercent must be an integer from 1 to 100 (got 90.5)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.845Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.846Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"claude\":{\"threshold\":0}}}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 0)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.847Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.848Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"claude\":{\"threshold\":101}}}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 101)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.849Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.850Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"codex\":{\"threshold\":90.5}}}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"harnesses.codex.threshold must be an integer from 1 to 100, or null to inherit (got 90.5)\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.851Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.852Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"cursor\":{\"threshold\":80}}}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"unknown harness \\\"cursor\\\": usage protection has settings for claude, codex or copilot\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.852Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 0,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.854Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":false,\"harnesses\":{\"claude\":{\"threshold\":85},\"gemini\":{\"enabled\":false}}}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"unknown harness \\\"gemini\\\": usage protection has settings for claude, codex or copilot\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.855Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.856Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"enabled\":\"off\"}}}",
+          "status": 400,
+          "ms": 1,
+          "excerpt": "{\"error\":\"invalid_quota_settings\",\"message\":\"harnesses.copilot.enabled must be true, false or null to inherit (got \\\"off\\\")\"}"
+        },
+        {
+          "at": "2026-12-22T08:56:14.857Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.860Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.861Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "refused": [
+          {
+            "body": {
+              "threshold": 0
+            },
+            "status": 400,
+            "message": "threshold must be an integer from 1 to 100 (got 0)"
+          },
+          {
+            "body": {
+              "threshold": 101
+            },
+            "status": 400,
+            "message": "threshold must be an integer from 1 to 100 (got 101)"
+          },
+          {
+            "body": {
+              "threshold": 90.5
+            },
+            "status": 400,
+            "message": "threshold must be an integer from 1 to 100 (got 90.5)"
+          },
+          {
+            "body": {
+              "thresholdPercent": 90.5
+            },
+            "status": 400,
+            "message": "thresholdPercent must be an integer from 1 to 100 (got 90.5)"
+          },
+          {
+            "body": {
+              "harnesses": {
+                "claude": {
+                  "threshold": 0
+                }
+              }
+            },
+            "status": 400,
+            "message": "harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 0)"
+          },
+          {
+            "body": {
+              "harnesses": {
+                "claude": {
+                  "threshold": 101
+                }
+              }
+            },
+            "status": 400,
+            "message": "harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 101)"
+          },
+          {
+            "body": {
+              "harnesses": {
+                "codex": {
+                  "threshold": 90.5
+                }
+              }
+            },
+            "status": 400,
+            "message": "harnesses.codex.threshold must be an integer from 1 to 100, or null to inherit (got 90.5)"
+          },
+          {
+            "body": {
+              "harnesses": {
+                "cursor": {
+                  "threshold": 80
+                }
+              }
+            },
+            "status": 400,
+            "message": "unknown harness \"cursor\": usage protection has settings for claude, codex or copilot"
+          },
+          {
+            "body": {
+              "enabled": false,
+              "harnesses": {
+                "claude": {
+                  "threshold": 85
+                },
+                "gemini": {
+                  "enabled": false
+                }
+              }
+            },
+            "status": 400,
+            "message": "unknown harness \"gemini\": usage protection has settings for claude, codex or copilot"
+          },
+          {
+            "body": {
+              "harnesses": {
+                "copilot": {
+                  "enabled": "off"
+                }
+              }
+            },
+            "status": 400,
+            "message": "harnesses.copilot.enabled must be true, false or null to inherit (got \"off\")"
+          }
+        ]
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C4",
+      "title": "Isolation (API): changing one harness never changes the effective values of the others; the readings of the three harnesses stay separate; a Claude wait is untouched by a Copilot change",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 3099,
+      "budgetSeconds": 90,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:14.865Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.866Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.871Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"claude\":{\"threshold\":70}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"effectiveThreshold\":70,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.871Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 0,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"effectiveThreshold\":70,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.875Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"codex\":{\"enabled\":false}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"effectiveThreshold\":70,\"source\":\"override\"},\"codex\":{\"enabled\":false,\"threshold\":null,\"effectiveEnabled\":fals… (399 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.876Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"effectiveThreshold\":70,\"source\":\"override\"},\"codex\":{\"enabled\":false,\"threshold\":null,\"effectiveEnabled\":fals… (399 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.880Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"threshold\":99}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":70,\"effectiveEnabled\":true,\"effectiveThreshold\":70,\"source\":\"override\"},\"codex\":{\"enabled\":false,\"threshold\":null,\"effectiveEnabled\":fals… (398 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.884Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.886Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:14.885Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.889Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"threshold\":50}}}",
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.890Z",
+          "method": "GET",
+          "path": "/api/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:14.885Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.894Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.897Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:14.896Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.902Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c4-claude-wait-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-9\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"8489917a-ba78-4379-b981-8cb9e2da0084\",\"name\":\"QA-UP6-c4-claude-wait-f9b665\",\"agentName\":\"qa-up6-c4-claude-wait-f9b665-8489917a\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1082 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.908Z",
+          "method": "POST",
+          "path": "/api/workflows/8489917a-ba78-4379-b981-8cb9e2da0084/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"step\":{\"id\":\"ad30eb46-94ce-4721-bfb1-cc72bf1b6a17\",\"workflowId\":\"8489917a-ba78-4379-b981-8cb9e2da0084\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.919Z",
+          "method": "POST",
+          "path": "/api/workflows/8489917a-ba78-4379-b981-8cb9e2da0084/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"ad30eb46-94ce-4721-bfb1-cc72bf1b6a17\"]}",
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"workflow\":{\"id\":\"8489917a-ba78-4379-b981-8cb9e2da0084\",\"name\":\"QA-UP6-c4-claude-wait-f9b665\",\"agentName\":\"qa-up6-c4-claude-wait-f9b665-8489917a\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8… (1692 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.921Z",
+          "method": "GET",
+          "path": "/api/workflows/8489917a-ba78-4379-b981-8cb9e2da0084",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"workflow\":{\"id\":\"8489917a-ba78-4379-b981-8cb9e2da0084\",\"name\":\"QA-UP6-c4-claude-wait-f9b665\",\"agentName\":\"qa-up6-c4-claude-wait-f9b665-8489917a\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8… (2650 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:14.927Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"threshold\":96}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:17.932Z",
+          "method": "GET",
+          "path": "/api/workflows/8489917a-ba78-4379-b981-8cb9e2da0084",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"8489917a-ba78-4379-b981-8cb9e2da0084\",\"name\":\"QA-UP6-c4-claude-wait-f9b665\",\"agentName\":\"qa-up6-c4-claude-wait-f9b665-8489917a\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8… (2650 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:17.953Z",
+          "method": "DELETE",
+          "path": "/api/workflows/8489917a-ba78-4379-b981-8cb9e2da0084",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 20,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:17.958Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:17.960Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "waits": [
+          {
+            "workflowId": "8489917a-ba78-4379-b981-8cb9e2da0084",
+            "stepId": "ad30eb46-94ce-4721-bfb1-cc72bf1b6a17",
+            "harness": "claude",
+            "effectiveThreshold": 90,
+            "reason": "claude five_hour 95% > 90%"
+          }
+        ]
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C5",
+      "title": "Standalone override (API): a standalone Copilot step in a Claude workflow is checked against Copilot's effective threshold, not Claude's",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 235,
+      "budgetSeconds": 90,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:17.966Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":85,\"effectiveEnabled\":true,\"effectiveThreshold\":85,\"source\":\"override\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:17.969Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:17.967Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:17.976Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c5-copilot-runs-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-10\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"ed8f84f0-1898-4770-997e-5170a69e5820\",\"name\":\"QA-UP6-c5-copilot-runs-f9b665\",\"agentName\":\"qa-up6-c5-copilot-runs-f9b665-ed8f84f0\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993… (1087 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:17.984Z",
+          "method": "POST",
+          "path": "/api/workflows/ed8f84f0-1898-4770-997e-5170a69e5820/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false,\"kind\":\"standalone\",\"standaloneRunner\":\"copilot\"}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"step\":{\"id\":\"18cee950-87f4-446b-9b9f-ba4ed7b4052d\",\"workflowId\":\"ed8f84f0-1898-4770-997e-5170a69e5820\",\"kind\":\"standalone\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner… (1037 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.016Z",
+          "method": "POST",
+          "path": "/api/workflows/ed8f84f0-1898-4770-997e-5170a69e5820/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"18cee950-87f4-446b-9b9f-ba4ed7b4052d\"]}",
+          "status": 200,
+          "ms": 32,
+          "excerpt": "{\"workflow\":{\"id\":\"ed8f84f0-1898-4770-997e-5170a69e5820\",\"name\":\"QA-UP6-c5-copilot-runs-f9b665\",\"agentName\":\"qa-up6-c5-copilot-runs-f9b665-ed8f84f0\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-89… (1089 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.122Z",
+          "method": "GET",
+          "path": "/api/workflows/ed8f84f0-1898-4770-997e-5170a69e5820",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"ed8f84f0-1898-4770-997e-5170a69e5820\",\"name\":\"QA-UP6-c5-copilot-runs-f9b665\",\"agentName\":\"qa-up6-c5-copilot-runs-f9b665-ed8f84f0\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-899… (2188 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.129Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":80}}}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.136Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:18.135Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.142Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c5-copilot-waits-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-11\",\"runner\":\"claude\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"a8b80cc6-8e13-4767-ad85-9580f13f77a7\",\"name\":\"QA-UP6-c5-copilot-waits-f9b665\",\"agentName\":\"qa-up6-c5-copilot-waits-f9b665-a8b80cc6\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-89… (1090 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.148Z",
+          "method": "POST",
+          "path": "/api/workflows/a8b80cc6-8e13-4767-ad85-9580f13f77a7/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false,\"kind\":\"standalone\",\"standaloneRunner\":\"copilot\"}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"step\":{\"id\":\"4f1b5700-eb14-4188-a141-89582c02549c\",\"workflowId\":\"a8b80cc6-8e13-4767-ad85-9580f13f77a7\",\"kind\":\"standalone\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner… (1037 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.161Z",
+          "method": "POST",
+          "path": "/api/workflows/a8b80cc6-8e13-4767-ad85-9580f13f77a7/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"4f1b5700-eb14-4188-a141-89582c02549c\"]}",
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"workflow\":{\"id\":\"a8b80cc6-8e13-4767-ad85-9580f13f77a7\",\"name\":\"QA-UP6-c5-copilot-waits-f9b665\",\"agentName\":\"qa-up6-c5-copilot-waits-f9b665-a8b80cc6\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-… (1717 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.164Z",
+          "method": "GET",
+          "path": "/api/workflows/a8b80cc6-8e13-4767-ad85-9580f13f77a7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"a8b80cc6-8e13-4767-ad85-9580f13f77a7\",\"name\":\"QA-UP6-c5-copilot-waits-f9b665\",\"agentName\":\"qa-up6-c5-copilot-waits-f9b665-a8b80cc6\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-… (2756 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.173Z",
+          "method": "DELETE",
+          "path": "/api/workflows/ed8f84f0-1898-4770-997e-5170a69e5820",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:18.187Z",
+          "method": "DELETE",
+          "path": "/api/workflows/a8b80cc6-8e13-4767-ad85-9580f13f77a7",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 14,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:18.193Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.194Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "launches": [
+          {
+            "stepId": "18cee950-87f4-446b-9b9f-ba4ed7b4052d",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 7,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:17.999Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          }
+        ],
+        "waits": [
+          {
+            "workflowId": "a8b80cc6-8e13-4767-ad85-9580f13f77a7",
+            "stepId": "4f1b5700-eb14-4188-a141-89582c02549c",
+            "harness": "copilot",
+            "effectiveThreshold": 80,
+            "reason": "copilot premium_requests 85% > 80%"
+          }
+        ]
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C6",
+      "title": "Recheck (API): a pending Copilot wait resumes exactly once after its threshold is raised above the reading; a manual pause stays paused; no duplicate launch after a tick",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 35751,
+      "budgetSeconds": 150,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:18.199Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.202Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:18.201Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.209Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c6-resumes-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-12\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"5bbd788d-9375-4f85-b4ec-548a11f12c01\",\"name\":\"QA-UP6-c6-resumes-f9b665\",\"agentName\":\"qa-up6-c6-resumes-f9b665-5bbd788d\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa… (1073 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.216Z",
+          "method": "POST",
+          "path": "/api/workflows/5bbd788d-9375-4f85-b4ec-548a11f12c01/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"831d6beb-3de9-4298-b588-51fcd2328f3b\",\"workflowId\":\"5bbd788d-9375-4f85-b4ec-548a11f12c01\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.228Z",
+          "method": "POST",
+          "path": "/api/workflows/5bbd788d-9375-4f85-b4ec-548a11f12c01/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"831d6beb-3de9-4298-b588-51fcd2328f3b\"]}",
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"workflow\":{\"id\":\"5bbd788d-9375-4f85-b4ec-548a11f12c01\",\"name\":\"QA-UP6-c6-resumes-f9b665\",\"agentName\":\"qa-up6-c6-resumes-f9b665-5bbd788d\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (1700 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.230Z",
+          "method": "GET",
+          "path": "/api/workflows/5bbd788d-9375-4f85-b4ec-548a11f12c01",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"5bbd788d-9375-4f85-b4ec-548a11f12c01\",\"name\":\"QA-UP6-c6-resumes-f9b665\",\"agentName\":\"qa-up6-c6-resumes-f9b665-5bbd788d\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (2658 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.236Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c6-paused-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-13\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-u… (1070 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.240Z",
+          "method": "POST",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"step\":{\"id\":\"e9b965f0-dc3c-4365-8574-b4a224fb5b28\",\"workflowId\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.249Z",
+          "method": "POST",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"e9b965f0-dc3c-4365-8574-b4a224fb5b28\"]}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target… (1697 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.251Z",
+          "method": "GET",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target… (2655 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.261Z",
+          "method": "POST",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb/pause",
+          "auth": "admin",
+          "body": "{}",
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-… (1692 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.268Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"harnesses\":{\"copilot\":{\"threshold\":96}}}",
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (396 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.671Z",
+          "method": "GET",
+          "path": "/api/workflows/5bbd788d-9375-4f85-b4ec-548a11f12c01",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 2,
+          "excerpt": "{\"workflow\":{\"id\":\"5bbd788d-9375-4f85-b4ec-548a11f12c01\",\"name\":\"QA-UP6-c6-resumes-f9b665\",\"agentName\":\"qa-up6-c6-resumes-f9b665-5bbd788d\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/q… (2093 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:18.680Z",
+          "method": "GET",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-… (2702 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.702Z",
+          "method": "GET",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"paused\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-… (2702 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.780Z",
+          "method": "POST",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb/resume",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"e9b965f0-dc3c-4365-8574-b4a224fb5b28\"]}",
+          "status": 200,
+          "ms": 76,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa… (1072 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.894Z",
+          "method": "GET",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"workflow\":{\"id\":\"655f80c2-0a42-48d1-ba00-c8b524d71dcb\",\"name\":\"QA-UP6-c6-paused-f9b665\",\"agentName\":\"qa-up6-c6-paused-f9b665-655f80c2\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-… (2090 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.914Z",
+          "method": "DELETE",
+          "path": "/api/workflows/5bbd788d-9375-4f85-b4ec-548a11f12c01",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 18,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:53.934Z",
+          "method": "DELETE",
+          "path": "/api/workflows/655f80c2-0a42-48d1-ba00-c8b524d71dcb",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 20,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:53.942Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.946Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "waits": [
+          {
+            "workflowId": "5bbd788d-9375-4f85-b4ec-548a11f12c01",
+            "stepId": "831d6beb-3de9-4298-b588-51fcd2328f3b",
+            "harness": "copilot",
+            "effectiveThreshold": 90,
+            "reason": "copilot premium_requests 95% > 90%"
+          },
+          {
+            "workflowId": "655f80c2-0a42-48d1-ba00-c8b524d71dcb",
+            "stepId": "e9b965f0-dc3c-4365-8574-b4a224fb5b28",
+            "harness": "copilot",
+            "effectiveThreshold": 90,
+            "reason": "copilot premium_requests 95% > 90%"
+          }
+        ],
+        "launches": [
+          {
+            "stepId": "831d6beb-3de9-4298-b588-51fcd2328f3b",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 8,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:18.287Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          },
+          {
+            "stepId": "e9b965f0-dc3c-4365-8574-b4a224fb5b28",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 9,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:53.749Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          }
+        ]
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C7",
+      "title": "Upgrade (API): a settings row in the old shape loads as every harness inheriting with the same effective threshold; clients sending the old PUT shapes still work",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 580,
+      "budgetSeconds": 90,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:53.957Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":85,\"thresholdPercent\":85,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":85,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.964Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:53.962Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.985Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c7-old-85-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-14\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 20,
+          "excerpt": "{\"workflow\":{\"id\":\"a87c2174-51bb-4580-93b5-95f66a3eae0e\",\"name\":\"QA-UP6-c7-old-85-f9b665\",\"agentName\":\"qa-up6-c7-old-85-f9b665-a87c2174\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-u… (1070 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:53.996Z",
+          "method": "POST",
+          "path": "/api/workflows/a87c2174-51bb-4580-93b5-95f66a3eae0e/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"step\":{\"id\":\"1f3879d7-9257-46f9-a38c-07be22d2dfd9\",\"workflowId\":\"a87c2174-51bb-4580-93b5-95f66a3eae0e\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.026Z",
+          "method": "POST",
+          "path": "/api/workflows/a87c2174-51bb-4580-93b5-95f66a3eae0e/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"1f3879d7-9257-46f9-a38c-07be22d2dfd9\"]}",
+          "status": 200,
+          "ms": 30,
+          "excerpt": "{\"workflow\":{\"id\":\"a87c2174-51bb-4580-93b5-95f66a3eae0e\",\"name\":\"QA-UP6-c7-old-85-f9b665\",\"agentName\":\"qa-up6-c7-old-85-f9b665-a87c2174\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target… (1697 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.033Z",
+          "method": "GET",
+          "path": "/api/workflows/a87c2174-51bb-4580-93b5-95f66a3eae0e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"a87c2174-51bb-4580-93b5-95f66a3eae0e\",\"name\":\"QA-UP6-c7-old-85-f9b665\",\"agentName\":\"qa-up6-c7-old-85-f9b665-a87c2174\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target… (2655 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.047Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"thresholdPercent\":90}",
+          "status": 200,
+          "ms": 11,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.460Z",
+          "method": "GET",
+          "path": "/api/workflows/a87c2174-51bb-4580-93b5-95f66a3eae0e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"a87c2174-51bb-4580-93b5-95f66a3eae0e\",\"name\":\"QA-UP6-c7-old-85-f9b665\",\"agentName\":\"qa-up6-c7-old-85-f9b665-a87c2174\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa-… (2090 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.483Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":false,\"threshold\":80}",
+          "status": 200,
+          "ms": 21,
+          "excerpt": "{\"enabled\":false,\"threshold\":80,\"thresholdPercent\":80,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":false,\"effectiveThreshold\":80,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":fa… (401 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.493Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.513Z",
+          "method": "DELETE",
+          "path": "/api/workflows/a87c2174-51bb-4580-93b5-95f66a3eae0e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 19,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:56:54.523Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.527Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "waits": [
+          {
+            "workflowId": "a87c2174-51bb-4580-93b5-95f66a3eae0e",
+            "stepId": "1f3879d7-9257-46f9-a38c-07be22d2dfd9",
+            "harness": "copilot",
+            "effectiveThreshold": 85,
+            "reason": "copilot premium_requests 86% > 85%"
+          }
+        ],
+        "launches": [
+          {
+            "stepId": "1f3879d7-9257-46f9-a38c-07be22d2dfd9",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 10,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:54.075Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          }
+        ]
+      },
+      "quotaSettingsRestored": true
+    },
+    {
+      "id": "C8",
+      "title": "Global disable and restore (API): with global off a pending wait does not resume by itself, even due and under the threshold, and no new wait is created; restoring global protection re-evaluates it once",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 170493,
+      "budgetSeconds": 240,
+      "requests": [
+        {
+          "at": "2026-12-22T08:56:54.536Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.543Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:54.540Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.562Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c8-pending-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-15\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 19,
+          "excerpt": "{\"workflow\":{\"id\":\"64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193\",\"name\":\"QA-UP6-c8-pending-f9b665\",\"agentName\":\"qa-up6-c8-pending-f9b665-64f0ed9b\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/qa… (1073 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.575Z",
+          "method": "POST",
+          "path": "/api/workflows/64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 13,
+          "excerpt": "{\"step\":{\"id\":\"c25326dd-0f27-4e2d-941b-9ec1e7dd15cf\",\"workflowId\":\"64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.603Z",
+          "method": "POST",
+          "path": "/api/workflows/64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"c25326dd-0f27-4e2d-941b-9ec1e7dd15cf\"]}",
+          "status": 200,
+          "ms": 28,
+          "excerpt": "{\"workflow\":{\"id\":\"64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193\",\"name\":\"QA-UP6-c8-pending-f9b665\",\"agentName\":\"qa-up6-c8-pending-f9b665-64f0ed9b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (1700 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.611Z",
+          "method": "GET",
+          "path": "/api/workflows/64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"workflow\":{\"id\":\"64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193\",\"name\":\"QA-UP6-c8-pending-f9b665\",\"agentName\":\"qa-up6-c8-pending-f9b665-64f0ed9b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (2658 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.621Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":false}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"enabled\":false,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":false,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":fa… (401 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.625Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 3,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:54.624Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.635Z",
+          "method": "POST",
+          "path": "/api/workflows",
+          "auth": "admin",
+          "body": "{\"name\":\"QA-UP6-c8-off-launch-f9b665\",\"workdir\":\"/tmp/target-qa-8993/work/qa-up6-f9b665-16\",\"runner\":\"copilot\",\"permissionMode\":\"auto\"}",
+          "status": 200,
+          "ms": 10,
+          "excerpt": "{\"workflow\":{\"id\":\"47ab6987-e411-48de-9930-b05bb3e0d39e\",\"name\":\"QA-UP6-c8-off-launch-f9b665\",\"agentName\":\"qa-up6-c8-off-launch-f9b665-47ab6987\",\"status\":\"draft\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/tar… (1082 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.643Z",
+          "method": "POST",
+          "path": "/api/workflows/47ab6987-e411-48de-9930-b05bb3e0d39e/steps",
+          "auth": "admin",
+          "body": "{\"description\":\"Reply exactly QA-OK\",\"useSubagent\":false,\"maxRetries\":0,\"recoverOnFailure\":false}",
+          "status": 200,
+          "ms": 7,
+          "excerpt": "{\"step\":{\"id\":\"8d243ae3-b969-4bb1-b62d-6d7f34900db8\",\"workflowId\":\"47ab6987-e411-48de-9930-b05bb3e0d39e\",\"kind\":\"task\",\"pipelineId\":null,\"pipelineInputs\":null,\"onSuccessTask\":null,\"onFailureTask\":null,\"pipeline\":null,\"standaloneRunner\":null… (956 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.681Z",
+          "method": "POST",
+          "path": "/api/workflows/47ab6987-e411-48de-9930-b05bb3e0d39e/start",
+          "auth": "admin",
+          "body": "{\"stepIds\":[\"8d243ae3-b969-4bb1-b62d-6d7f34900db8\"]}",
+          "status": 200,
+          "ms": 38,
+          "excerpt": "{\"workflow\":{\"id\":\"47ab6987-e411-48de-9930-b05bb3e0d39e\",\"name\":\"QA-UP6-c8-off-launch-f9b665\",\"agentName\":\"qa-up6-c8-off-launch-f9b665-47ab6987\",\"status\":\"running\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/t… (1084 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.794Z",
+          "method": "GET",
+          "path": "/api/workflows/47ab6987-e411-48de-9930-b05bb3e0d39e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 9,
+          "excerpt": "{\"workflow\":{\"id\":\"47ab6987-e411-48de-9930-b05bb3e0d39e\",\"name\":\"QA-UP6-c8-off-launch-f9b665\",\"agentName\":\"qa-up6-c8-off-launch-f9b665-47ab6987\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/ta… (2102 chars)"
+        },
+        {
+          "at": "2026-12-22T08:56:54.802Z",
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"readings\":[{\"runner\":\"claude\",\"accountKey\":\"988cfdf8b8fd20faeb647a66880482aa\",\"plan\":\"max\",\"status\":\"ok\",\"reason\":null,\"source\":\"simulated\",\"fetchedAt\":\"2026-12-22T08:56:54.799Z\",\"ageSeconds\":0,\"windows\":[{\"kind\":\"five_hour\",\"scope\":null,… (1177 chars)"
+        },
+        {
+          "at": "2026-12-22T08:59:09.548Z",
+          "method": "GET",
+          "path": "/api/workflows/64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 6,
+          "excerpt": "{\"workflow\":{\"id\":\"64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193\",\"name\":\"QA-UP6-c8-pending-f9b665\",\"agentName\":\"qa-up6-c8-pending-f9b665-64f0ed9b\",\"status\":\"quota_wait\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/targ… (2658 chars)"
+        },
+        {
+          "at": "2026-12-22T08:59:09.564Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true}",
+          "status": 200,
+          "ms": 8,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:59:09.970Z",
+          "method": "GET",
+          "path": "/api/workflows/64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 4,
+          "excerpt": "{\"workflow\":{\"id\":\"64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193\",\"name\":\"QA-UP6-c8-pending-f9b665\",\"agentName\":\"qa-up6-c8-pending-f9b665-64f0ed9b\",\"status\":\"failed\",\"lastSessionId\":null,\"adoptedSessionId\":null,\"mdPath\":\"/tmp/target-qa-8993/target/q… (2093 chars)"
+        },
+        {
+          "at": "2026-12-22T08:59:45.002Z",
+          "method": "DELETE",
+          "path": "/api/workflows/64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 17,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:59:45.014Z",
+          "method": "DELETE",
+          "path": "/api/workflows/47ab6987-e411-48de-9930-b05bb3e0d39e",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 12,
+          "excerpt": "{\"ok\":true}"
+        },
+        {
+          "at": "2026-12-22T08:59:45.019Z",
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+          "status": 200,
+          "ms": 5,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        },
+        {
+          "at": "2026-12-22T08:59:45.020Z",
+          "method": "GET",
+          "path": "/api/settings/quota",
+          "auth": "admin",
+          "body": null,
+          "status": 200,
+          "ms": 1,
+          "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+        }
+      ],
+      "details": {
+        "waits": [
+          {
+            "workflowId": "64f0ed9b-c3a5-45d4-bc2f-c3c4ff10a193",
+            "stepId": "c25326dd-0f27-4e2d-941b-9ec1e7dd15cf",
+            "harness": "copilot",
+            "effectiveThreshold": 90,
+            "reason": "copilot premium_requests 95% > 90%"
+          }
+        ],
+        "launches": [
+          {
+            "stepId": "8d243ae3-b969-4bb1-b62d-6d7f34900db8",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 11,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:56:54.662Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          },
+          {
+            "stepId": "c25326dd-0f27-4e2d-941b-9ec1e7dd15cf",
+            "runner": "copilot",
+            "jobs": [
+              {
+                "id": 12,
+                "consumer": "spawn:copilot",
+                "receivedAt": "2026-12-22T08:59:09.580Z"
+              }
+            ],
+            "error": "Error: spawn ENOTDIR"
+          }
+        ],
+        "frozenFor": "100 s past its next check"
+      },
+      "quotaSettingsRestored": true
+    }
+  ],
+  "durationMs": 213228,
+  "setupError": null,
+  "cleanupBefore": {
+    "records": {
+      "workflows": 0,
+      "targets": 0,
+      "failed": [],
+      "left": 0
+    },
+    "quotaSettingsRestored": true,
+    "simulationFileRemoved": true,
+    "workdirsRemoved": true,
+    "brokerCopyRemoved": true,
+    "clean": true
+  },
+  "cleanupAfter": {
+    "records": {
+      "workflows": 0,
+      "targets": 0,
+      "failed": [],
+      "left": 0
+    },
+    "quotaSettingsRestored": true,
+    "simulationFileRemoved": true,
+    "workdirsRemoved": true,
+    "brokerCopyRemoved": true,
+    "clean": true
+  },
+  "cleanupCheck": {
+    "id": "cleanup",
+    "title": "Cleanup before and after: no QA- workflow or Target left, the simulation file and the work files deleted, quota settings back to the K3 defaults (global on / 90, every harness inheriting)",
+    "result": "pass",
+    "reason": null
+  },
+  "setupRequests": [
+    {
+      "at": "2026-12-22T08:56:11.830Z",
+      "method": "GET",
+      "path": "/health",
+      "auth": "none",
+      "body": null,
+      "status": 200,
+      "ms": 26,
+      "excerpt": "{\"ok\":true,\"workflows\":0}"
+    },
+    {
+      "at": "2026-12-22T08:56:11.834Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 3,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:56:11.836Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:56:11.837Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:56:11.839Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:56:11.855Z",
+      "method": "PUT",
+      "path": "/api/settings/quota",
+      "auth": "admin",
+      "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+      "status": 200,
+      "ms": 16,
+      "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+    },
+    {
+      "at": "2026-12-22T08:56:11.857Z",
+      "method": "GET",
+      "path": "/api/settings/quota",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+    },
+    {
+      "at": "2026-12-22T08:56:11.862Z",
+      "method": "GET",
+      "path": "/api/runners",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 3,
+      "excerpt": "{\"runners\":[{\"id\":\"claude\",\"installed\":true},{\"id\":\"free-code\",\"installed\":false},{\"id\":\"cursor\",\"installed\":true},{\"id\":\"copilot\",\"installed\":true},{\"id\":\"codex\",\"installed\":true}],\"sandboxes\":[{\"id\":\"host\",\"available\":true},{\"id\":\"docker\"… (260 chars)"
+    }
+  ],
+  "cleanupRequests": [
+    {
+      "at": "2026-12-22T08:59:45.022Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 2,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:59:45.023Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:59:45.024Z",
+      "method": "GET",
+      "path": "/api/workflows?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"workflows\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:59:45.025Z",
+      "method": "GET",
+      "path": "/api/targets?archived=include",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"targets\":[]}"
+    },
+    {
+      "at": "2026-12-22T08:59:45.031Z",
+      "method": "PUT",
+      "path": "/api/settings/quota",
+      "auth": "admin",
+      "body": "{\"enabled\":true,\"threshold\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null},\"codex\":{\"enabled\":null,\"threshold\":null},\"copilot\":{\"enabled\":null,\"threshold\":null}}}",
+      "status": 200,
+      "ms": 6,
+      "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+    },
+    {
+      "at": "2026-12-22T08:59:45.032Z",
+      "method": "GET",
+      "path": "/api/settings/quota",
+      "auth": "admin",
+      "body": null,
+      "status": 200,
+      "ms": 1,
+      "excerpt": "{\"enabled\":true,\"threshold\":90,\"thresholdPercent\":90,\"harnesses\":{\"claude\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true,\"effectiveThreshold\":90,\"source\":\"inherit\"},\"codex\":{\"enabled\":null,\"threshold\":null,\"effectiveEnabled\":true… (397 chars)"
+    }
+  ]
+}

@@ -4954,10 +4954,31 @@ export function saveArchiveSettings(input: { archiveAfterDays: unknown }): Archi
 //
 // Whether the hub checks the selected Claude/Codex/Copilot account's subscription
 // quota before an agent launch, and the percentage above which a window
-// blocks it (see quota-gate.ts, docs/quota.md). Stored like every other
-// setting: one JSON blob under its own `settings` key. Defaults: on, 90 %.
+// blocks it (see quota-gate.ts, quota-settings.ts, docs/quota.md). Stored like
+// every other setting: one JSON blob under its own `settings` key:
+//
+//   { enabled, thresholdPercent,
+//     harnesses: { claude: { enabled, threshold }, codex: {…}, copilot: {…} } }
+//
+// `enabled` / `thresholdPercent` are the global switch and default threshold
+// (defaults: on, 90 %). Each harness may override either one; null means
+// "inherit the global value". A blob saved before per-harness settings existed
+// (`{ enabled, thresholdPercent }` only) reads as every harness inheriting,
+// which is exactly how it behaved; its next save adds the `harnesses` object.
 
 const QUOTA_SETTINGS_KEY = "quota";
+
+/**
+ * The harnesses with their own usage-protection settings: the runners that
+ * have quota readings (quota.ts QUOTA_RUNNERS; a test keeps the two equal).
+ */
+export const QUOTA_HARNESSES = Object.freeze(["claude", "codex", "copilot"] as const);
+export type QuotaHarness = (typeof QUOTA_HARNESSES)[number];
+
+/** Whether `value` names a harness with its own usage-protection settings. */
+export function isQuotaHarness(value: unknown): value is QuotaHarness {
+	return typeof value === "string" && (QUOTA_HARNESSES as readonly string[]).includes(value);
+}
 
 /** Default quota-gate settings when the operator never saved any. */
 export const DEFAULT_QUOTA_SETTINGS: Readonly<{ enabled: boolean; thresholdPercent: number }> = Object.freeze({
@@ -4965,68 +4986,157 @@ export const DEFAULT_QUOTA_SETTINGS: Readonly<{ enabled: boolean; thresholdPerce
 	thresholdPercent: 90,
 });
 
+/** One harness's overrides. null = inherit the global value. */
+export interface StoredQuotaHarnessOverride {
+	enabled: boolean | null;
+	/** An integer from 1 to 100, or null. */
+	threshold: number | null;
+}
+
+export type StoredQuotaHarnessOverrides = Record<QuotaHarness, StoredQuotaHarnessOverride>;
+
 export interface StoredQuotaSettings {
+	/** The global switch. Off disables every check, whatever a harness says. */
 	enabled: boolean;
-	/** A window blocks a launch only when its usedPercent is strictly greater than this (1–100). */
+	/** The global default threshold: a window blocks a launch only when its usedPercent is strictly greater than this (1–100). */
 	thresholdPercent: number;
+	/** Every harness, always present; all-null (inherit) unless the operator overrode it. */
+	harnesses: StoredQuotaHarnessOverrides;
 	/** Null until saved at least once. Not part of the API object. */
 	updatedAt: string | null;
 }
 
-/** A valid threshold: a finite number from 1 to 100 (fractions allowed). Anything else is null. */
+/** The partial update `saveStoredQuotaSettings` takes: a field left out keeps its stored value. */
+export interface StoredQuotaSettingsUpdate {
+	enabled?: unknown;
+	thresholdPercent?: unknown;
+	harnesses?: Partial<Record<string, { enabled?: unknown; threshold?: unknown }>>;
+}
+
+/**
+ * A stored global threshold as it is read back: a finite number from 1 to 100.
+ * Fractions are still read (a value saved before thresholds became integers
+ * keeps blocking exactly where it did); anything else is null. New values must
+ * pass `normalizeQuotaThreshold`.
+ */
 export function normalizeQuotaThresholdPercent(raw: unknown): number | null {
 	if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 1 || raw > 100) return null;
 	return raw;
 }
 
+/** A threshold that may be saved (global or per harness): an integer from 1 to 100. Anything else is null. */
+export function normalizeQuotaThreshold(raw: unknown): number | null {
+	if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 100) return null;
+	return raw;
+}
+
+/** Every harness inheriting both values. */
+export function inheritAllQuotaHarnesses(): StoredQuotaHarnessOverrides {
+	return Object.fromEntries(
+		QUOTA_HARNESSES.map((harness) => [harness, { enabled: null, threshold: null }]),
+	) as unknown as StoredQuotaHarnessOverrides;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
- * The stored quota-gate settings, or the defaults (on, 90) when none were
- * saved. A malformed stored field reads as its default: an unreadable setting
- * must never silently switch usage protection off.
+ * The stored per-harness overrides. A missing `harnesses` object (a settings
+ * blob from before per-harness settings), a missing harness, or a malformed
+ * field reads as inherit: never as "off", and never as a threshold nobody set.
+ */
+function readQuotaHarnessOverrides(raw: unknown): StoredQuotaHarnessOverrides {
+	const harnesses = inheritAllQuotaHarnesses();
+	if (!isPlainObject(raw)) return harnesses;
+	for (const harness of QUOTA_HARNESSES) {
+		const entry = Object.prototype.hasOwnProperty.call(raw, harness) ? raw[harness] : undefined;
+		if (!isPlainObject(entry)) continue;
+		harnesses[harness] = {
+			enabled: typeof entry.enabled === "boolean" ? entry.enabled : null,
+			threshold: normalizeQuotaThreshold(entry.threshold),
+		};
+	}
+	return harnesses;
+}
+
+/**
+ * The stored quota-gate settings, or the defaults (on, 90, every harness
+ * inheriting) when none were saved. A malformed stored field reads as its
+ * default: an unreadable setting must never silently switch usage protection
+ * off.
  */
 export function getStoredQuotaSettings(): StoredQuotaSettings {
 	const row = open().prepare("SELECT * FROM settings WHERE key = ?").get(QUOTA_SETTINGS_KEY) as
 		| Record<string, unknown>
 		| undefined;
-	if (!row) return { ...DEFAULT_QUOTA_SETTINGS, updatedAt: null };
+	if (!row) return { ...DEFAULT_QUOTA_SETTINGS, harnesses: inheritAllQuotaHarnesses(), updatedAt: null };
 	const updatedAt = row.updated_at == null ? null : String(row.updated_at);
 	try {
-		const parsed = JSON.parse(String(row.value)) as Record<string, unknown>;
+		const parsed = JSON.parse(String(row.value)) as unknown;
+		if (!isPlainObject(parsed)) throw new Error("not an object");
 		return {
 			enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_QUOTA_SETTINGS.enabled,
 			thresholdPercent: normalizeQuotaThresholdPercent(parsed.thresholdPercent) ?? DEFAULT_QUOTA_SETTINGS.thresholdPercent,
+			harnesses: readQuotaHarnessOverrides(parsed.harnesses),
 			updatedAt,
 		};
 	} catch {
-		return { ...DEFAULT_QUOTA_SETTINGS, updatedAt };
+		return { ...DEFAULT_QUOTA_SETTINGS, harnesses: inheritAllQuotaHarnesses(), updatedAt };
 	}
 }
 
 /**
- * Persists the quota-gate settings. A field left out keeps its stored value.
- * Throws a RangeError for an `enabled` that is not a boolean or a threshold
- * that is not a number from 1 to 100 (nothing is written then).
+ * Persists the quota-gate settings. A field left out keeps its stored value,
+ * at every level: a harness left out, or a harness field left out, is
+ * untouched; null on a harness field sets it back to inherit. Throws a
+ * RangeError for an `enabled` that is not a boolean, a threshold that is not an
+ * integer from 1 to 100, an unknown harness, or a harness field that is not
+ * its type or null. Nothing is written then: every field is checked first.
  */
-export function saveStoredQuotaSettings(input: { enabled?: unknown; thresholdPercent?: unknown }): StoredQuotaSettings {
+export function saveStoredQuotaSettings(input: StoredQuotaSettingsUpdate): StoredQuotaSettings {
 	const current = getStoredQuotaSettings();
 	let enabled = current.enabled;
 	let thresholdPercent = current.thresholdPercent;
+	const harnesses = current.harnesses;
 	if (input.enabled !== undefined) {
 		if (typeof input.enabled !== "boolean") throw new RangeError("enabled must be a boolean");
 		enabled = input.enabled;
 	}
 	if (input.thresholdPercent !== undefined) {
-		const threshold = normalizeQuotaThresholdPercent(input.thresholdPercent);
-		if (threshold === null) throw new RangeError("thresholdPercent must be a number from 1 to 100");
+		const threshold = normalizeQuotaThreshold(input.thresholdPercent);
+		if (threshold === null) throw new RangeError("thresholdPercent must be an integer from 1 to 100");
 		thresholdPercent = threshold;
 	}
-	const settings: StoredQuotaSettings = { enabled, thresholdPercent, updatedAt: new Date().toISOString() };
+	if (input.harnesses !== undefined) {
+		if (!isPlainObject(input.harnesses)) throw new RangeError("harnesses must be an object");
+		for (const [harness, update] of Object.entries(input.harnesses)) {
+			if (!isQuotaHarness(harness)) throw new RangeError(`unknown harness: ${harness}`);
+			if (!isPlainObject(update)) throw new RangeError(`harnesses.${harness} must be an object`);
+			const next = { ...harnesses[harness] };
+			if (update.enabled !== undefined) {
+				if (update.enabled !== null && typeof update.enabled !== "boolean") {
+					throw new RangeError(`harnesses.${harness}.enabled must be a boolean or null`);
+				}
+				next.enabled = update.enabled;
+			}
+			if (update.threshold !== undefined) {
+				const threshold = update.threshold === null ? null : normalizeQuotaThreshold(update.threshold);
+				if (update.threshold !== null && threshold === null) {
+					throw new RangeError(`harnesses.${harness}.threshold must be an integer from 1 to 100 or null`);
+				}
+				next.threshold = threshold;
+			}
+			harnesses[harness] = next;
+		}
+	}
+	const settings: StoredQuotaSettings = { enabled, thresholdPercent, harnesses, updatedAt: new Date().toISOString() };
 	open()
 		.prepare(
 			`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		)
-		.run(QUOTA_SETTINGS_KEY, JSON.stringify({ enabled, thresholdPercent }), settings.updatedAt);
+		.run(QUOTA_SETTINGS_KEY, JSON.stringify({ enabled, thresholdPercent, harnesses }), settings.updatedAt);
 	return settings;
 }
 

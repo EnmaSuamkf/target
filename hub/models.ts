@@ -77,6 +77,13 @@ export const MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 	"claude-opus-4-8": 1_000_000,
 	// No local transcript to measure; the published small-model window.
 	"claude-haiku-5": 200_000,
+	// No local transcript to measure yet: the published window. The models
+	// overview (platform.claude.com/docs/en/models/overview, read 2026-12-22)
+	// lists both at 1M context / 128K output. Listed explicitly, not left to the
+	// `claude-opus-5` / `claude-sonnet-5` prefix, because the Claude catalog in
+	// Settings > Agent models is seeded from this table's `claude-` keys.
+	"claude-opus-5-6": 1_000_000,
+	"claude-sonnet-5-6": 1_000_000,
 	// free-code's non-Anthropic model here. Measured 219,145, so its window is
 	// at least that; 256k is the tier it's published at.
 	"accounts/fireworks/models/glm-5p2": 256_000,

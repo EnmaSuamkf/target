@@ -229,10 +229,13 @@ async function deferredExec() {
 	return { workflow, step, wait: getActiveQuotaWait(workflow.id)! };
 }
 
-/** The G5 event data's fields (docs/quota.md "Report events"), unchanged by milestone 3. */
+/** The G5 event data's fields (docs/quota.md "Report events"), unchanged by milestone 3; milestone 6 adds K3's harness and effective threshold. */
 const G5_KEYS = [
 	"blocking_windows",
 	"checks",
+	"effectiveThreshold",
+	"effective_threshold",
+	"harness",
 	"last_check_at",
 	"model",
 	"next_check_at",
@@ -317,7 +320,7 @@ test("S1 start: entering a wait queues exactly one workflow.quota_wait (waiting,
 	const { workflow, step, wait } = await deferredExec();
 	const queued = quotaEvents(workflow.id);
 	assert.equal(queued.length, 1);
-	assert.deepEqual(Object.keys(queued[0]!).sort(), G5_KEYS, "the G5 shape, unchanged");
+	assert.deepEqual(Object.keys(queued[0]!).sort(), G5_KEYS, "the G5 shape plus K3's fields");
 	assert.equal(queued[0]!.state, "waiting");
 	assert.equal(queued[0]!.outcome, null);
 	assert.equal(queued[0]!.checks, 1);
