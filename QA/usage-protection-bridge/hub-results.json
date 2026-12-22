@@ -1,0 +1,1100 @@
+{
+  "generatedAt": "2026-12-22T17:11:37.738Z",
+  "bridge": {
+    "branch": "feat/target-usage-protection-bridge",
+    "capabilities": [
+      "preflight",
+      "failure_kind"
+    ]
+  },
+  "ports": {
+    "hub": 37451,
+    "broker": 34391
+  },
+  "fakes": "claude/codex/copilot QA fakes first in PATH; no real account, provider or CLI",
+  "quota": "quota-simulation.json of the temporary TARGET_HOME (all three runners simulated)",
+  "planned": 9,
+  "passed": 9,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Queued: deferred when its turn came at 91% (not executed, quota_wait origin queued, no retry or recovery); at 90% it runs",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 3489,
+      "details": {
+        "deferredAt91": {
+          "workflowStatus": "quota_wait",
+          "origin": "queued",
+          "reason": "claude five_hour 91% > 90%",
+          "nextCheckAt": "2026-12-22T19:12:17.000Z"
+        },
+        "at90": "ran and completed, no wait"
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/5d3389d8-b96d-4e02-808e-c68c39fe8056/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/5d3389d8-b96d-4e02-808e-c68c39fe8056/start",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/steps/0faeb293-b582-4e6a-bfdd-bb8f69635969/run",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/5d3389d8-b96d-4e02-808e-c68c39fe8056",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/5d3389d8-b96d-4e02-808e-c68c39fe8056",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/recoveries",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/06e9736f-c6c2-4076-becd-98186e04b7c8/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/06e9736f-c6c2-4076-becd-98186e04b7c8/start",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/d24bd553-bc90-4705-acb8-1369a5cbdbcf/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/d24bd553-bc90-4705-acb8-1369a5cbdbcf/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/d24bd553-bc90-4705-acb8-1369a5cbdbcf",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/d24bd553-bc90-4705-acb8-1369a5cbdbcf",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/d24bd553-bc90-4705-acb8-1369a5cbdbcf",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/d24bd553-bc90-4705-acb8-1369a5cbdbcf",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "title": "Resume after C1: the operation runs exactly once, with the original prompt and session",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1868,
+      "details": {
+        "runs": 1,
+        "samePrompt": true,
+        "sameSession": true
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/7b875b7d-e27f-4407-bed3-3f981acd5030/quota-wait/recheck",
+          "status": 409
+        }
+      ]
+    },
+    {
+      "id": "C3",
+      "title": "Cut by a limit: quota_wait not failed; the same session continues with the warning prompt; the side effect exists once",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 745,
+      "details": {
+        "waitReason": "claude usage limit reached during the run; resets 2026-12-22T17:40:00.000Z",
+        "continuedSession": true,
+        "sideEffects": 1
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618/recoveries",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f25606e6-cb59-427d-866e-678f8473b618",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C4",
+      "title": "Cut without session_id: a new conversation with the task and the warning; a judge cut by the limit runs again; finished work kept",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1534,
+      "details": {
+        "noSession": "new conversation with task + warning",
+        "judge": "ran again, work once"
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/c86f76c5-e595-4a2f-a5aa-48a570488581",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/311264f7-c1ca-481f-b2e3-309b1f92a75c",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C5",
+      "title": "Not a limit: an ordinary failure and a transient 429 fail as before; a judge rejection still retries",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1438,
+      "details": {
+        "ordinary": "failed, no wait",
+        "transient429": "failed, no wait",
+        "judgeRetry": "retried once"
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/08541542-d587-402e-befb-e7f5b8e938a6/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/08541542-d587-402e-befb-e7f5b8e938a6/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/08541542-d587-402e-befb-e7f5b8e938a6",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/08541542-d587-402e-befb-e7f5b8e938a6",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/08541542-d587-402e-befb-e7f5b8e938a6",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/08541542-d587-402e-befb-e7f5b8e938a6",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/24242eb8-22b6-4184-9c16-c88eb8d65f23/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/24242eb8-22b6-4184-9c16-c88eb8d65f23/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/24242eb8-22b6-4184-9c16-c88eb8d65f23",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/24242eb8-22b6-4184-9c16-c88eb8d65f23",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/24242eb8-22b6-4184-9c16-c88eb8d65f23",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/24242eb8-22b6-4184-9c16-c88eb8d65f23",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f51fcd28-0abc-4221-a6db-dda324cebd3c/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f51fcd28-0abc-4221-a6db-dda324cebd3c/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f51fcd28-0abc-4221-a6db-dda324cebd3c",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f51fcd28-0abc-4221-a6db-dda324cebd3c",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f51fcd28-0abc-4221-a6db-dda324cebd3c",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f51fcd28-0abc-4221-a6db-dda324cebd3c",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C6",
+      "title": "Repeated cuts: after 3 resumes cut by a limit the step fails with a clear reason",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2440,
+      "details": {
+        "error": "cut by the provider's usage limit again after 3 resumes of this run — not resumed again, so it cannot loop (rate_limit)"
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/946a114a-54c0-4fb5-ba3b-d9251407b8a9/quota-wait/recheck",
+          "status": 409
+        }
+      ]
+    },
+    {
+      "id": "C7",
+      "title": "Settings: protection off for the harness: no wait at the pre-start check nor on a cut; a standalone step uses its own runner's settings",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1971,
+      "details": {
+        "queuedWithOff": "ran",
+        "cutWithOff": "failed as before",
+        "standalone": "codex wait and continuation"
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/c1ebde47-28ab-4d77-ad75-e836684ed307/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/c1ebde47-28ab-4d77-ad75-e836684ed307/start",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/05b12014-3e4f-4cd1-bd85-70c2ac2652b8/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/05b12014-3e4f-4cd1-bd85-70c2ac2652b8/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/05b12014-3e4f-4cd1-bd85-70c2ac2652b8",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/05b12014-3e4f-4cd1-bd85-70c2ac2652b8",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/05b12014-3e4f-4cd1-bd85-70c2ac2652b8",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/5ffc6bba-2feb-4cbf-8aef-03616d19ec70/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/5ffc6bba-2feb-4cbf-8aef-03616d19ec70/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/5ffc6bba-2feb-4cbf-8aef-03616d19ec70",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/5ffc6bba-2feb-4cbf-8aef-03616d19ec70",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/5ffc6bba-2feb-4cbf-8aef-03616d19ec70",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/f8190246-c9e6-4849-851e-c1099f98a15a",
+          "status": 200
+        },
+        {
+          "method": "PUT",
+          "path": "/api/settings/quota",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C8",
+      "title": "Restart, pause and races: a restart during each kind of wait resumes once; a manual pause is kept; duplicate or late callbacks change nothing",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 5525,
+      "details": {
+        "restartQueued": "resumed once",
+        "restartCut": "continued once",
+        "pause": "kept, then once",
+        "lateCallbacks": "401 / no-op"
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/3d0de042-d076-470b-8967-0bd52b2db76c/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/3d0de042-d076-470b-8967-0bd52b2db76c/start",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/steps/b0f5805e-f17f-4422-90d3-3a5f885c0045/result",
+          "status": 200,
+          "callback": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/06831182-adda-4872-9d72-1a915728bcb7/quota-wait/recheck",
+          "status": 409
+        },
+        {
+          "method": "POST",
+          "path": "/api/steps/b0f5805e-f17f-4422-90d3-3a5f885c0045/result",
+          "status": 401,
+          "callback": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/steps/b0f5805e-f17f-4422-90d3-3a5f885c0045/preflight",
+          "status": 401,
+          "callback": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/steps/a6ec4d8b-8e6c-434c-adb0-b91b5bcba657/result",
+          "status": 200,
+          "callback": true
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/12b6f80b-0518-4db7-a725-0a2938b7ba68",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/steps/a6ec4d8b-8e6c-434c-adb0-b91b5bcba657/result",
+          "status": 401,
+          "callback": true
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4/pause",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4/quota-wait/recheck",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4/resume",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/682fdc0a-60fc-428b-980a-45dd0709c0c4",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C9",
+      "title": "Older bridge: without the capabilities the hub works as before",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1757,
+      "details": {
+        "oldBridgeRef": "aa7d33b65958",
+        "dispatchGate": {
+          "origin": "(none)"
+        }
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/bea6cf87-3c29-4ebe-a456-1f31a0195d98/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/bea6cf87-3c29-4ebe-a456-1f31a0195d98/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/bea6cf87-3c29-4ebe-a456-1f31a0195d98",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/bea6cf87-3c29-4ebe-a456-1f31a0195d98",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/2d20fba1-012e-4596-ace9-9b7b858d66cd/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/2d20fba1-012e-4596-ace9-9b7b858d66cd/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/2d20fba1-012e-4596-ace9-9b7b858d66cd",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/2d20fba1-012e-4596-ace9-9b7b858d66cd",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/2d20fba1-012e-4596-ace9-9b7b858d66cd",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/quota?refresh=1",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/ca696d27-a6df-4d30-91b2-5d5958138899/steps",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/workflows/ca696d27-a6df-4d30-91b2-5d5958138899/start",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/workflows/ca696d27-a6df-4d30-91b2-5d5958138899",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}
