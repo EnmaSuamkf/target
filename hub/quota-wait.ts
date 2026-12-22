@@ -198,6 +198,24 @@ export interface QuotaWaitReplay {
 	 * knows how many it already had. Optional: absent (older rows) is null.
 	 */
 	cut?: QuotaWaitCut | null;
+	/**
+	 * A hash of the step's run token when this wait was claimed for its resume
+	 * (workflow.ts `resumeClaimedQuotaWait`). The resume's dispatch rotates the
+	 * token before it sends the run, so a hub that stops after a claim can tell,
+	 * at boot, whether the run may already have reached the broker (the token
+	 * changed: it is not launched again) or not (re-armed).
+	 */
+	tokenBeforeLaunch?: string | null;
+	/**
+	 * The recovery (`recoveryId`) exists and this wait holds it: a recovery cut
+	 * by the usage limit, or one its pre-start check deferred. Its resume
+	 * relaunches that same recovery (workflow.ts `relaunchHeldRecovery`).
+	 */
+	recoveryHeld?: boolean;
+	/** The held recovery's relaunch was sent (set BEFORE the request): a hub stopping after it does not send it again. */
+	recoveryRelaunchSent?: boolean;
+	/** The held recovery gave its recovery back to the step's budget while it waits (a recovery that never started). */
+	recoveryCountReleased?: boolean;
 }
 
 /** Bridge contract row B2: a run cut by the provider's usage limit. */
@@ -208,8 +226,6 @@ export interface QuotaWaitCut {
 	sessionId: string | null;
 	/** When the provider said the limit resets (ISO 8601), or null. */
 	resetsAt: string | null;
-	/** A cut recovery's continuation was dispatched (its row existed already, so only this says it happened). */
-	dispatched?: boolean;
 }
 
 /**
@@ -658,6 +674,26 @@ export function unclaimQuotaWait(id: string, at: string, replay: QuotaWaitReplay
 			"UPDATE quota_waits SET claimed_at = NULL, next_check_at = ?, replay = ?, updated_at = ? WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NOT NULL",
 		)
 		.run(at, JSON.stringify(replay), at, id).changes;
+	return changed > 0 ? getQuotaWait(id) : null;
+}
+
+/**
+ * What a reading taken after a usage-limit cut adds to its wait (rule H2): the
+ * windows it shows over the threshold, and — when the provider gave no reset
+ * time — when to check next. Not a check of its own (`checks` unchanged). Only
+ * an active, unclaimed wait; null otherwise.
+ */
+export function refineQuotaWait(
+	id: string,
+	update: { blockingWindows: QuotaBlockingWindow[]; nextCheckAt: string; accountKey: string | null },
+	at = new Date().toISOString(),
+): QuotaWait | null {
+	const changed = open()
+		.prepare(
+			`UPDATE quota_waits SET blocking_windows = ?, next_check_at = ?, account_key = COALESCE(?, account_key), updated_at = ?
+			 WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NULL`,
+		)
+		.run(JSON.stringify(update.blockingWindows), update.nextCheckAt, update.accountKey, at, id).changes;
 	return changed > 0 ? getQuotaWait(id) : null;
 }
 

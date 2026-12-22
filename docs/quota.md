@@ -1356,8 +1356,10 @@ Code: `hub/quota-preflight.ts` (the run record, the answer and its time budget),
 ### What the bridge provides (B1–B3)
 
 - **B3 — capabilities.** The broker's `GET /health` lists
-  `"capabilities": ["preflight", "failure_kind"]`. The hub reads it (cached 30 s
-  per broker; a failed probe 5 s) before it sends a run.
+  `"capabilities": ["preflight", "failure_kind"]`. The hub asks it before EVERY
+  run it sends (concurrent asks of one broker share one request; nothing is
+  cached), so a broker replaced at the same address — rolled back to an older
+  bridge — never gets a `preflightUrl` because of an earlier answer.
 - **B1 — the pre-start check.** An event may carry `preflightUrl` (loopback).
   Once the run holds its workdir lock and before the agent executes, the broker
   POSTs `{ "preflight": true, "jobId" }` to it and waits up to 20 s.
@@ -1390,9 +1392,11 @@ step, a Target planner's step and a Failure recovery — carries
 own** callback token. The answer:
 
 - the same gate as before the dispatch — the run's effective harness and model,
-  that harness's effective enabled flag and threshold — on the reading as the
-  dispatch would take it (the 60 s cache, so a run whose turn comes at once
-  costs no second provider call);
+  that harness's effective enabled flag and threshold. A run whose turn comes
+  within 5 s of its dispatch is checked on the reading its dispatch took (no
+  second provider call); one that waited longer in the broker's queue on a
+  FRESH reading (the dispatch's may still be in the 60 s cache and say nothing
+  of now);
 - **above the threshold** (91 with the default 90): `{ "proceed": false,
   "reason": "quota_wait" }`. Before answering, the hub stores ONE quota wait for
   exactly that operation (`origin: "queued"`), as a deferral at the dispatch
@@ -1401,9 +1405,11 @@ own** callback token. The answer:
   failed), no retry or recovery is used, and session, phase, selection and
   review gates are kept. What the dispatch consumed is given back so the resume
   sends the same prompt: the pipeline / standalone reports it delivered, the
-  "interrupted by the operator" note and the compaction marker. A recovery that
-  never ran is removed and its recovery given back to the step's budget (the
-  resume starts it as a new recovery);
+  "interrupted by the operator" note and the compaction marker. A recovery is
+  KEPT, held by the wait (its watchdog skips it): one that never ran gives its
+  recovery back to the step's budget while it waits, and the resume relaunches
+  that same recovery (a new conversation, a new recovery token and run
+  credential), taking the recovery again;
 - **`{ "proceed": true }`** at or under the threshold, with an unavailable or
   stale reading, with protection off for the harness or globally, on an internal
   error, or when no decision is reached within the 12 s budget (the rule is 15
@@ -1424,10 +1430,12 @@ operation. Callbacks:
   callbacks are `401`;
 - a run whose `started` callback already came is never deferred (its agent
   executes);
+- a run whose `started` callback comes while its check is reading the quota is
+  never deferred either (the record is checked again after the reading);
 - should the broker start a run the hub deferred (its answer was lost: the hub
   stopped right after storing the wait), that run's `started` or result callback
-  drops the wait and the hub follows that run, so it never runs twice. (A
-  deferred recovery's row is already gone at that point: its run is refused.)
+  drops the wait and the hub follows that run, so it never runs twice — a
+  recovery too (it was kept, so its callbacks still authenticate).
 
 The resume is the ordinary one: when the quota allows, the operation launches
 once, with its original prompt and session.
@@ -1440,11 +1448,14 @@ model's for a recovery), puts the workflow in `quota_wait` instead of failing:
 **no retry, no Failure recovery, no on-failure agent**, no `step.failed`. The
 wait holds exactly the operation that was cut (`origin: "usage_limit"`); the cut
 run's `session_id` stays the step's (and, for the shared conversation, the
-workflow's). Its next check:
+workflow's). The wait is stored at once — before the broker's callback is
+answered, with no reading awaited — so a hub that stops right after keeps it and
+its session. Its next check:
 
 - the provider's `resetsAt` plus the usual 60 s margin;
-- else the reset of a window the reading (taken fresh) shows over the
-  threshold;
+- else the reset of a window a fresh reading shows over the threshold (that
+  reading, taken right after the wait is stored, also adds the windows it shows
+  over the threshold, without counting as a check);
 - else the bounded recheck, 15 minutes later.
 
 At a recheck an unavailable reading lets it resume once that time has passed (the
@@ -1453,7 +1464,7 @@ reading. The **resume continues the cut work, it never repeats it blindly**:
 
 | What was cut | The resume |
 | --- | --- |
-| a step's work (engine, ▶ run, standalone), a retry, a timeout retry — `session_id` known | continues that SAME conversation with a short prompt: the previous turn was cut by the usage limit; look first at what you already did (files, git state, notes, workflows, messages); finish only what is missing. The step's prompt is never sent again. |
+| a step's work (engine, ▶ run, standalone), a retry, a timeout retry — `session_id` known | continues that SAME conversation with a short prompt: the previous turn was cut by the usage limit; look first at what you already did (files, git state, notes, workflows, messages); finish only what is missing. The step's prompt is never sent again. A step with attached TCP tools or Resource Sets gets their catalogs again after it, with this run's execution URL (each run has a new credential: the cut turn's URL no longer works). |
 | the same, no `session_id` | a NEW conversation gets the step's task, the workflow's background and the same warning |
 | a judge | runs again (it has no side effects), with the same prompt; the step's work is not re-run |
 | a branch agent | continues as above; its pipeline, which already ran, never runs again |
@@ -1476,12 +1487,21 @@ exactly as today; an ordinary failure, a transient 429 and any other
 
 They are quota waits like the others: one per workflow, the same G3 object
 (plus `origin`), the same `workflow.quota_wait` events and plan, the same
-rechecks, tick and claim (a hub restart at any point neither loses the wait nor
-launches twice), and the same operator controls (Pause, Resume, Recheck now,
-Abort, Restart, Delete, Archive, a manual review, schedules and Targets
-milestones treat them as the existing ones). Clearing a wait that holds a cut
+rechecks, tick and claim, and the same operator controls (Pause, Resume,
+Recheck now, Abort, Restart, Delete, Archive, a manual review, schedules and
+Targets milestones treat them as the existing ones). Clearing a wait that holds a
 recovery without launching it settles that recovery as gave up, so it is never
 left running.
+
+**A hub restart at any point neither loses the wait nor launches twice.** A
+resume records the step's run token when it claims the wait; its dispatch
+rotates that token before the run is sent. A hub that stops after the claim
+finds, at boot, either the same token — nothing went out: the wait is re-armed,
+due now — or another one — the run may have reached the broker: it is NOT
+launched again; the wait is cleared as resumed, and an exec-kind run whose
+acceptance was never recorded is put `queued` so its callbacks settle it (should
+the broker never have received it, the queued safety net fails it). A held
+recovery's relaunch is marked sent before its request, with the same effect.
 
 target-server needs no change: it reads `workflow.quota_wait` events, a plan's
 `quota_wait` and a recheck's `quota_wait` as JSON, by the fields it knows, and

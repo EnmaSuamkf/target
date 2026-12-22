@@ -188,9 +188,10 @@ import {
 	holdStepForQuotaWait,
 	markCompactionHandled,
 	markReportsDelivered,
+	markStepQueued,
 	markStepRunning,
 	promoteQueuedToRunning,
-	releaseUnstartedRecovery,
+	releaseRecoveryCount,
 	restartRecoveryRun,
 	resumeHeldStep,
 	setPendingReport,
@@ -201,6 +202,7 @@ import {
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import {
 	DEFER,
+	PREFLIGHT_CACHED_READING_MS,
 	getStepRunRecord,
 	hashRunToken,
 	isDispatchInFlight,
@@ -249,6 +251,7 @@ import {
 	quotaUnknownLine,
 	quotaWaitEventData,
 	recordQuotaRecheck,
+	refineQuotaWait,
 	reportQuotaWait,
 	setQuotaDeferralHandler,
 	setQuotaWaitPaused,
@@ -761,20 +764,45 @@ async function decideStepPreflight(stepId: string, token: string, claim: () => b
 	const workflow = getWorkflow(step.workflowId);
 	if (!workflow || !stepRunInFlight(step) || abortingSteps.has(stepId)) return PROCEED;
 	const runtime = launchRuntime(step, workflow);
-	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
+	// A run that waited in the broker's queue is checked on a FRESH reading: the
+	// one its dispatch took may still be in the 60 s cache and say nothing of now.
+	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken, refresh: preflightNeedsFreshReading(record.dispatchedAt) });
 	const check = isPendingGate(pending) ? await pending : pending;
 	const where = `step ${stepId}, workflow ${workflow.id}, pre-start check of its ${record.operation.kind}`;
 	if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where, "the queued run starts"), "warning");
 	if (check.gate.decision !== "wait") return PROCEED;
-	// The reading took a while: act only on the run as it still is.
+	// The reading took a while: act only on the run as it still is — still in
+	// flight, still this run, and not started meanwhile (its `started` callback
+	// may have come while the reading was being made).
 	const fresh = getStep(stepId);
 	const current = getWorkflow(step.workflowId);
-	if (!fresh || !current || fresh.callbackToken !== token || !stepRunInFlight(fresh) || fresh.phase !== step.phase || abortingSteps.has(stepId)) {
-		log(`${where}: the run changed while its quota was read — the run starts`, "warning");
+	const latest = stepRunRecordFor(stepId, token);
+	if (
+		!fresh ||
+		!current ||
+		!latest ||
+		latest.started ||
+		latest.deferredWaitId !== null ||
+		fresh.callbackToken !== token ||
+		!stepRunInFlight(fresh) ||
+		fresh.phase !== step.phase ||
+		abortingSteps.has(stepId)
+	) {
+		log(`${where}: the run changed or started while its quota was read — the run starts`, "warning");
 		return PROCEED;
 	}
 	if (!claim()) return PROCEED;
-	return deferQueuedStepRun(fresh, current, record, check, where, log) ? DEFER : PROCEED;
+	return deferQueuedStepRun(fresh, current, latest, check, where, log) ? DEFER : PROCEED;
+}
+
+/**
+ * Whether a pre-start check takes a fresh reading: when the run waited in the
+ * broker's queue for more than a few seconds after its dispatch (a run whose
+ * turn comes at once is checked on the reading its dispatch just took).
+ */
+function preflightNeedsFreshReading(dispatchedAt: string): boolean {
+	const waited = Date.now() - Date.parse(dispatchedAt);
+	return !(waited <= PREFLIGHT_CACHED_READING_MS);
 }
 
 /**
@@ -799,6 +827,10 @@ function deferQueuedStepRun(
 		updateStepRunRecord(step.id, record.tokenHash, { deferredWaitId: waitId });
 	};
 	return atomically(() => {
+		// Checked again where nothing can come in between: a run whose start was
+		// reported, or that is no longer the step's run, is never deferred.
+		const now = stepRunRecordFor(step.id, step.callbackToken);
+		if (!now || now.tokenHash !== record.tokenHash || now.started || now.deferredWaitId !== null) return false;
 		const held = enterQuotaWait({
 			step,
 			workflow,
@@ -883,61 +915,63 @@ function recoveryAwaitingStart(recoveryId: string, token: string): { recovery: R
 }
 
 async function decideRecoveryPreflight(recoveryId: string, token: string, claim: () => boolean, log: Logger): Promise<PreflightAnswer> {
+	// The same run asking again after it was deferred: the same answer, never a second wait.
+	const asked = getRecovery(recoveryId);
+	const holding = asked && asked.callbackToken === token && asked.status === "running" ? waitHoldingRecovery(asked) : null;
+	if (holding && holding.origin === "queued" && !holding.replay.recoveryRelaunchSent) return DEFER;
 	const before = recoveryAwaitingStart(recoveryId, token);
 	if (!before) return PROCEED;
 	const runtime = recoveryRuntime(before.workflow);
-	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
+	// A recovery that waited in the broker's queue is checked on a fresh reading (see decideStepPreflight).
+	const queuedSince = waitsOfRecovery(before.recovery)
+		.map((w) => w.clearedAt ?? "")
+		.reduce((latest, at) => (at > latest ? at : latest), before.recovery.startedAt);
+	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken, refresh: preflightNeedsFreshReading(queuedSince) });
 	const check = isPendingGate(pending) ? await pending : pending;
 	const where = `recovery ${recoveryId} of step ${before.step.id}, workflow ${before.workflow.id}, pre-start check`;
 	if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where, "the queued recovery starts"), "warning");
 	if (check.gate.decision !== "wait") return PROCEED;
 	const now = recoveryAwaitingStart(recoveryId, token);
 	if (!now) {
-		log(`${where}: the recovery changed while its quota was read — the run starts`, "warning");
+		log(`${where}: the recovery changed or started while its quota was read — the run starts`, "warning");
 		return PROCEED;
 	}
 	if (!claim()) return PROCEED;
 	const { recovery, workflow, step } = now;
-	// The continuation of a recovery the usage limit cut (rule H2) already did
-	// work: it is held as that same recovery again (its row and its count kept),
-	// never removed.
+	// The recovery is KEPT, held by the wait (never removed): should the broker
+	// start it all the same (its answer lost), its callbacks still authenticate
+	// and the hub follows that run (`reclaimHeldRecovery`), so it never runs
+	// twice. Its watchdog skips it while it waits. The continuation of a
+	// recovery the usage limit cut (rule H2) is held again as the same cut
+	// operation; a recovery that never ran gives its recovery back to the step's
+	// budget while it waits, and its relaunch takes it again.
 	const lastCut = cutWaitsOfRecovery(recovery).at(-1);
-	if (lastCut?.replay.cut) {
-		const held = enterQuotaWait({
+	const held = atomically(() => {
+		const fresh = getRecovery(recovery.id);
+		if (!fresh || fresh.status !== "running" || fresh.runStartedAt !== null || fresh.callbackToken !== token) return false;
+		const neverRan = !lastCut?.replay.cut;
+		return enterQuotaWait({
 			step,
 			workflow,
 			check,
 			operation: { kind: "recovery", phase: step.phase, manual: step.manualRun === true, branch: null },
-			replay: { ...lastCut.replay, recoveryId: recovery.id, cut: { ...lastCut.replay.cut, dispatched: false } },
+			replay: {
+				...(lastCut?.replay.cut ? lastCut.replay : recoveryReplay(step, workflow, recovery.failureKind, recovery.reason)),
+				recoveryId: recovery.id,
+				recoveryHeld: true,
+				recoveryRelaunchSent: false,
+				recoveryCountReleased: neverRan,
+				tokenBeforeLaunch: null,
+			},
 			where,
 			log,
 			origin: "queued",
+			onHeld: () => {
+				if (neverRan) releaseRecoveryCount(step.id);
+			},
 		});
-		return held ? DEFER : PROCEED;
-	}
-	try {
-		const held = atomically(() =>
-			enterQuotaWait({
-				step,
-				workflow,
-				check,
-				operation: { kind: "recovery", phase: step.phase, manual: step.manualRun === true, branch: null },
-				replay: recoveryReplay(step, workflow, recovery.failureKind, recovery.reason),
-				where,
-				log,
-				origin: "queued",
-				// The attempt never ran: it is removed and its recovery given back to the
-				// step's budget; the resume starts a new one (beginRecovery).
-				onHeld: () => {
-					if (!releaseUnstartedRecovery(recovery.id)) throw new WorkflowError("the recovery changed meanwhile");
-				},
-			}),
-		);
-		return held ? DEFER : PROCEED;
-	} catch (err) {
-		log(`${where}: could not be deferred (${String((err as Error)?.message ?? err)}) — the run starts`, "warning");
-		return PROCEED;
-	}
+	});
+	return held ? DEFER : PROCEED;
 }
 
 /** The replay data of a deferred Failure recovery: what failed and why (the recovery row is created when it launches). */
@@ -1024,35 +1058,17 @@ function currentRunOperation(step: Step): { operation: QuotaWaitOperation; repla
 }
 
 /**
- * The wait of a cut run: when to check next and what is over. The provider's
- * `resetsAt` plus the margin when it gave one; else the reading's reset (a
- * fresh reading, which also shows the windows over the threshold); else the
- * bounded 15-minute recheck. Never throws.
+ * The wait of a cut run, decided at once — no reading is awaited, so the wait
+ * is stored before the broker's callback is answered and a hub that stops
+ * right after keeps it: the provider's `resetsAt` plus the margin when it gave
+ * one, else the bounded 15-minute recheck. A reading taken afterwards refines
+ * it (`refineCutWait`).
  */
-async function cutWaitCheck(
-	runtime: { runner: string | null; model: string | null; dockerToken: boolean },
-	runner: QuotaRunner,
-	threshold: number,
-	resetsAt: string | null,
-): Promise<QuotaDeferral["check"]> {
-	let reading: QuotaDeferral["check"]["reading"] = null;
-	let blockingWindows: QuotaDeferral["check"]["gate"]["blockingWindows"] = [];
-	let readingNext: string | null = null;
-	try {
-		const pending = gateLaunch(runtime.runner, runtime.model, { refresh: true, dockerToken: runtime.dockerToken });
-		const check = isPendingGate(pending) ? await pending : pending;
-		reading = check.reading;
-		if (check.gate.decision === "wait") {
-			blockingWindows = check.gate.blockingWindows;
-			readingNext = check.gate.nextCheckAt;
-		}
-	} catch {
-		reading = null;
-	}
+function cutWaitCheck(runtime: { model: string | null }, runner: QuotaRunner, threshold: number, resetsAt: string | null): QuotaDeferral["check"] {
 	const now = _quotaLaunchImpl.clock();
 	const nextCheckAt = resetsAt
 		? new Date(Math.max(now, Date.parse(resetsAt)) + QUOTA_RECHECK_AFTER_RESET_MS).toISOString()
-		: (readingNext ?? new Date(now + QUOTA_RECHECK_WITHOUT_RESET_MS).toISOString());
+		: new Date(now + QUOTA_RECHECK_WITHOUT_RESET_MS).toISOString();
 	const model = typeof runtime.model === "string" && runtime.model.trim() !== "" ? runtime.model.trim() : null;
 	return {
 		gate: {
@@ -1060,12 +1076,45 @@ async function cutWaitCheck(
 			runner,
 			model,
 			thresholdPercent: threshold,
-			blockingWindows,
+			blockingWindows: [],
 			reason: `${runner} usage limit reached during the run; ${resetsAt ? `resets ${resetsAt}` : "reset time unknown"}`,
 			nextCheckAt,
 		},
-		reading,
+		reading: null,
 	};
+}
+
+/**
+ * After a cut's wait is stored: a fresh reading shows which windows are over
+ * the threshold and, when the provider gave no reset time, when the account
+ * renews (its reset instead of the bounded recheck). Only that same wait, while
+ * it is still active and unclaimed; never throws.
+ */
+async function refineCutWait(
+	waitId: string,
+	runtime: { runner: string | null; model: string | null; dockerToken: boolean },
+	resetsAt: string | null,
+	log: Logger,
+): Promise<void> {
+	try {
+		const pending = gateLaunch(runtime.runner, runtime.model, { refresh: true, dockerToken: runtime.dockerToken });
+		const check = isPendingGate(pending) ? await pending : pending;
+		if (check.gate.decision !== "wait") return;
+		const wait = getQuotaWait(waitId);
+		if (!wait || wait.clearedAt !== null || wait.claimedAt !== null) return;
+		const nextCheckAt = resetsAt || !check.gate.nextCheckAt ? wait.nextCheckAt : check.gate.nextCheckAt;
+		const refined = refineQuotaWait(
+			waitId,
+			{ blockingWindows: check.gate.blockingWindows, nextCheckAt, accountKey: check.reading?.accountKey ?? null },
+			new Date(_quotaLaunchImpl.clock()).toISOString(),
+		);
+		if (refined) {
+			reportQuotaWait(refined, "waiting");
+			writeStatusMd(refined.workflowId);
+		}
+	} catch (err) {
+		log(`quota wait ${waitId}: the reading after the usage-limit cut failed: ${String((err as Error)?.message ?? err)}`, "warning");
+	}
 }
 
 /** The cut run's conversation stays the step's (and, for the shared conversation, the workflow's). */
@@ -1109,15 +1158,10 @@ async function holdRunCutByUsageLimit(
 		return { held: false, outcome: { ...outcome, error } };
 	}
 	const resetsAt = cutResetsAt(outcome.usageLimit?.resetsAt);
-	const token = step.callbackToken;
-	const check = await cutWaitCheck(runtime, runner, settings.effectiveThreshold, resetsAt);
-	// The reading took a while: only the run that was cut, still the step's run, is held.
-	const fresh = getStep(step.id);
-	const current = getWorkflow(step.workflowId);
-	if (!fresh || !current || fresh.callbackToken !== token || (fresh.status !== "running" && fresh.status !== "queued") || abortingSteps.has(step.id)) {
-		log(`${where}: its run was cut by the usage limit, but the step moved on meanwhile — nothing to hold`, "warning");
-		return { held: true };
-	}
+	// Stored right here, synchronously, before the broker's callback is answered.
+	const check = cutWaitCheck(runtime, runner, settings.effectiveThreshold, resetsAt);
+	const fresh = step;
+	const current = workflow;
 	const sessionId = outcome.sessionId ?? null;
 	const held = enterQuotaWait({
 		step: fresh,
@@ -1134,6 +1178,8 @@ async function holdRunCutByUsageLimit(
 		log(`${where}: its run was cut by the usage limit and no quota wait could hold it — it fails as before`, "error");
 		return passOn;
 	}
+	const wait = getActiveQuotaWait(workflow.id);
+	if (wait) void refineCutWait(wait.id, runtime, resetsAt, log);
 	return { held: true };
 }
 
@@ -1165,7 +1211,7 @@ async function resumeCutOperation(wait: QuotaWait, step: Step, workflow: Workflo
 			return;
 		}
 		case "recovery":
-			await continueCutRecovery(wait, cfg, log);
+			await relaunchHeldRecovery(wait, cfg, log);
 			return;
 		default:
 			await launchCutContinuation(step, workflow, operation.manual, cutResume, cfg, log);
@@ -1220,6 +1266,11 @@ function waitHoldingRecovery(recovery: Recovery): QuotaWait | null {
 	return wait && wait.operation.kind === "recovery" && wait.replay.recoveryId === recovery.id ? wait : null;
 }
 
+/** Every wait that held this recovery (any origin), oldest first. */
+function waitsOfRecovery(recovery: Recovery): QuotaWait[] {
+	return listQuotaWaits(recovery.workflowId).filter((w) => w.operation.kind === "recovery" && w.replay.recoveryId === recovery.id);
+}
+
 /** The waits a recovery's cuts created (origin "usage_limit"): how many times it was cut, and its last cut. */
 function cutWaitsOfRecovery(recovery: Recovery): QuotaWait[] {
 	return listQuotaWaits(recovery.workflowId).filter((w) => w.origin === "usage_limit" && w.replay.recoveryId === recovery.id);
@@ -1245,42 +1296,56 @@ async function holdRecoveryCutByUsageLimit(recovery: Recovery, outcome: RunOutco
 	const previous = cutWaitsOfRecovery(recovery).length;
 	if (previous >= MAX_USAGE_LIMIT_RESUMES) return usageLimitGiveUpReason(outcome.error);
 	const resetsAt = cutResetsAt(outcome.usageLimit?.resetsAt);
-	const check = await cutWaitCheck(runtime, settings.runner, settings.effectiveThreshold, resetsAt);
-	const fresh = getRecovery(recovery.id);
-	const current = getWorkflow(recovery.workflowId);
-	if (!fresh || fresh.status !== "running" || !current || current.status !== "recovering") return true;
+	// Stored right here, synchronously (no reading awaited), before the broker's
+	// callback is answered: a second cut callback of the same run then finds the
+	// recovery held and changes nothing, and a hub that stops keeps the wait.
+	const check = cutWaitCheck(runtime, settings.runner, settings.effectiveThreshold, resetsAt);
 	const held = enterQuotaWait({
 		step,
-		workflow: current,
+		workflow,
 		check,
 		operation: { kind: "recovery", phase: step.phase, manual: step.manualRun === true, branch: null },
 		replay: {
-			...recoveryReplay(step, current, fresh.failureKind, fresh.reason),
-			recoveryId: fresh.id,
-			cut: { count: previous + 1, sessionId: outcome.sessionId ?? fresh.sessionId ?? null, resetsAt },
+			...recoveryReplay(step, workflow, recovery.failureKind, recovery.reason),
+			recoveryId: recovery.id,
+			recoveryHeld: true,
+			recoveryRelaunchSent: false,
+			cut: { count: previous + 1, sessionId: outcome.sessionId ?? recovery.sessionId ?? null, resetsAt },
 		},
 		where: `${where}, cut by the usage limit (cut ${previous + 1})`,
 		log,
 		origin: "usage_limit",
 	});
-	return held;
+	if (!held) return false;
+	const wait = getActiveQuotaWait(workflow.id);
+	if (wait) void refineCutWait(wait.id, runtime, resetsAt, log);
+	return true;
 }
 
 /**
- * The resume of a recovery cut by the usage limit: the same recovery runs on,
- * with a new run credential. In its own conversation (the session it reported)
- * with RECOVERY_USAGE_LIMIT_CONTINUE_PROMPT; without one, a new conversation
- * with the recovery prompt (a new recovery token: the old one was only in the
- * lost conversation) and the warning.
+ * The resume of a recovery a quota wait HELD (`replay.recoveryHeld`): the same
+ * recovery runs on, with a new run credential.
+ *
+ * - Cut by the usage limit, with the session it reported: that conversation
+ *   continues with RECOVERY_USAGE_LIMIT_CONTINUE_PROMPT (its recovery token,
+ *   in that conversation, is still valid).
+ * - Cut without a session, or deferred by its pre-start check before it ever
+ *   ran: a new conversation gets the recovery prompt with a NEW recovery token
+ *   (the old one was only in a prompt nobody will read again), plus the
+ *   usage-limit warning when it was cut. A recovery that never ran takes back
+ *   the recovery it gave to the step's budget while it waited.
+ *
+ * `recoveryRelaunchSent` is stored BEFORE the request: a hub that stops after
+ * it never sends the relaunch a second time (`rearmQuotaWaits`).
  */
-async function continueCutRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger): Promise<void> {
-	const cut = wait.replay.cut;
+async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger): Promise<void> {
+	const cut = wait.replay.cut ?? null;
 	const recoveryId = wait.replay.recoveryId;
 	const recovery = recoveryId ? getRecovery(recoveryId) : null;
 	const workflow = getWorkflow(wait.workflowId);
 	const step = getStep(wait.stepId);
-	if (!cut || !recovery || recovery.status !== "running" || !workflow || !step) {
-		log(`quota wait ${wait.id}: its recovery is no longer running — nothing to continue`, "warning");
+	if (!recovery || recovery.status !== "running" || !workflow || !step) {
+		log(`quota wait ${wait.id}: its recovery is no longer running — nothing to relaunch`, "warning");
 		return;
 	}
 	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel);
@@ -1290,9 +1355,11 @@ async function continueCutRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger)
 	}
 	const callbackToken = restartRecoveryRun(recovery.id);
 	if (!callbackToken) return;
+	if (wait.replay.recoveryCountReleased) incrementRecoveryCount(step.id);
 	const brokerOrigin = `http://127.0.0.1:${cfg.port}`;
+	const session = cut?.sessionId ?? null;
 	let input = RECOVERY_USAGE_LIMIT_CONTINUE_PROMPT;
-	if (!cut.sessionId) {
+	if (!session) {
 		const token = crypto.randomBytes(32).toString("hex");
 		registerSecret(token);
 		setRecoveryTokenHash(recovery.id, hashRecoveryToken(token));
@@ -1308,34 +1375,62 @@ async function continueCutRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger)
 			reason: recovery.reason,
 			baseUrl: `http://${hubHostForStep(cfg, sandboxed)}:${cfg.port}`,
 			token,
-		})}${USAGE_LIMIT_NOTE}`;
+		})}${cut ? USAGE_LIMIT_NOTE : ""}`;
 	}
 	const callbackUrl = `${brokerOrigin}/api/recoveries/${recovery.id}/result?token=${callbackToken}`;
 	const startedCallbackUrl = `${brokerOrigin}/api/recoveries/${recovery.id}/started?token=${callbackToken}`;
 	const pendingCapabilities = brokerCapabilities(hook.hookUrl);
 	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
 	const preflightUrl = capabilities.has(CAPABILITY_PREFLIGHT) ? `${brokerOrigin}/api/recoveries/${recovery.id}/preflight?token=${callbackToken}` : null;
+	// Before the request: from here on a restarted hub counts it as sent (at most once).
+	setQuotaWaitReplay(wait.id, { ...wait.replay, recoveryRelaunchSent: true });
 	try {
 		const res = await fetch(hook.hookUrl, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
 				"x-webhook-secret": hook.secret,
-				...(cut.sessionId ? { sessionid: cut.sessionId } : {}),
+				...(session ? { sessionid: session } : {}),
 			},
 			body: JSON.stringify({ jobId: recovery.id, input, callbackUrl, startedCallbackUrl, ...(preflightUrl ? { preflightUrl } : {}) }),
 			signal: AbortSignal.timeout(10_000),
 		});
 		if (!res.ok) {
-			await settleRecoveryGaveUp(recovery.id, `the recovery could not be continued (hook answered ${res.status})`, log);
+			await settleRecoveryGaveUp(recovery.id, `the recovery could not be relaunched (hook answered ${res.status})`, log);
 			return;
 		}
-		// Its row existed before the resume: this is what says the continuation happened (boot, `rearmQuotaWaits`).
-		setQuotaWaitReplay(wait.id, { ...wait.replay, cut: { ...cut, dispatched: true } });
-		log(`recovery ${recovery.id} (workflow ${workflow.id}) continues after the usage limit -> '${hook.name}' accepted`);
+		log(`recovery ${recovery.id} (workflow ${workflow.id}) relaunched after its quota wait -> '${hook.name}' accepted`);
 	} catch (err) {
-		await settleRecoveryGaveUp(recovery.id, `the recovery could not be continued (hook unreachable: ${String(err)})`, log);
+		await settleRecoveryGaveUp(recovery.id, `the recovery could not be relaunched (hook unreachable: ${String(err)})`, log);
 	}
+}
+
+/**
+ * The broker started (or settled) a recovery run whose pre-start check had
+ * deferred it — the hub's answer never reached it. The run is real: the wait
+ * that held the recovery is cleared (outcome `resumed`), the recovery takes its
+ * place in the step's budget again, and the workflow is `recovering`, so the
+ * recovery never runs twice. Only a wait the pre-start check created (origin
+ * "queued") whose relaunch was not sent; returns whether it took the run back.
+ */
+export function reclaimHeldRecovery(recoveryId: string, log: Logger): boolean {
+	const recovery = getRecovery(recoveryId);
+	if (!recovery || recovery.status !== "running") return false;
+	const at = new Date(_quotaLaunchImpl.clock()).toISOString();
+	const cleared = atomically(() => {
+		const wait = waitHoldingRecovery(recovery);
+		if (!wait || wait.origin !== "queued" || wait.claimedAt !== null || wait.replay.recoveryRelaunchSent) return null;
+		const done = clearQuotaWait(wait.id, "resumed", at);
+		if (!done) return null;
+		if (done.replay.recoveryCountReleased) incrementRecoveryCount(recovery.stepId);
+		if (getWorkflow(recovery.workflowId)?.status !== "paused") setWorkflowStatus(recovery.workflowId, "recovering");
+		return done;
+	});
+	if (!cleared) return false;
+	reportQuotaWait(cleared, "cleared", "resumed");
+	writeStatusMd(cleared.workflowId);
+	log(`recovery ${recoveryId}: the broker started it although its pre-start check deferred it — quota wait ${cleared.id} dropped, the recovery is followed (it runs once)`, "error");
+	return true;
 }
 
 // --- usage protection: rechecking and resuming a quota wait ------------------
@@ -1594,7 +1689,11 @@ async function resumeClaimedQuotaWait(wait: QuotaWait, cfg: HubConfig, log: Logg
 		return;
 	}
 	const { operation } = wait;
-	let replay = wait.replay;
+	// The step's run token before the launch: its dispatch rotates it before the
+	// run is sent, so a hub that stops after this claim knows at boot whether the
+	// run may already have reached the broker (`rearmQuotaWaits`).
+	let replay: QuotaWaitReplay = { ...wait.replay, tokenBeforeLaunch: hashRunToken(step.callbackToken) };
+	setQuotaWaitReplay(wait.id, replay);
 	log(`${where}: the quota allows it — resuming the ${operation.kind}${operation.manual ? " (▶ run)" : ""} of step ${step.id}`);
 	setWorkflowStatus(workflow.id, operation.kind === "recovery" ? "recovering" : operation.manual ? manualStatus(replay) : "running");
 	// A retry given back while it waited is taken again now, at its launch: counted once.
@@ -1634,6 +1733,11 @@ async function resumeClaimedQuotaWait(wait: QuotaWait, cfg: HubConfig, log: Logg
 				break;
 			}
 			case "recovery": {
+				// A recovery the wait held (deferred at its turn, or cut) runs on as the same recovery.
+				if (replay.recoveryHeld && replay.recoveryId) {
+					await relaunchHeldRecovery(wait, cfg, log);
+					break;
+				}
 				const recovery = replay.recovery;
 				if (!recovery) break;
 				await beginRecovery(step.id, recovery.failureKind as RecoveryFailureKind, recovery.reason, cfg, log, {
@@ -1662,9 +1766,10 @@ function cancelQuotaWait(workflowId: string, why: string, log?: Logger): QuotaWa
 	if (!cleared) return null;
 	reportQuotaWait(cleared, "cleared", "cancelled");
 	(log ?? quotaRuntime?.log)?.(`quota wait ${wait.id} of workflow ${workflowId} cleared without launching: ${why}`);
-	// A recovery cut by the usage limit kept its row while it waited: with its
-	// wait gone it will not continue, so it gives up (rule H2).
-	if (cleared.operation.kind === "recovery" && cleared.replay.cut && cleared.replay.recoveryId) {
+	// A recovery the wait held (cut by the usage limit, or deferred at its turn)
+	// kept its row while it waited: with its wait gone it will not run on, so it
+	// gives up.
+	if (cleared.operation.kind === "recovery" && cleared.replay.recoveryHeld && cleared.replay.recoveryId) {
 		const logger: Logger = log ?? quotaRuntime?.log ?? (() => undefined);
 		void settleRecoveryGaveUp(cleared.replay.recoveryId, `its quota wait was cleared: ${why}`, logger).catch(() => undefined);
 	}
@@ -1952,17 +2057,35 @@ export function rearmQuotaWaits(log: Logger): QuotaWait[] {
 	for (let wait of listActiveQuotaWaits()) {
 		const workflow = getWorkflow(wait.workflowId);
 		if (wait.claimedAt !== null) {
-			// The previous hub stopped while launching this wait's operation.
-			// A cut recovery's row existed before its resume: only `cut.dispatched`
-			// says its continuation went out (rule H2).
+			// The previous hub stopped while launching this wait's operation. Never
+			// launched twice: what may already have reached the broker is taken as
+			// launched.
+			// - A recovery: one created by the resume (`recoveryId` set before its
+			//   request), or a held one whose relaunch was marked sent (before its
+			//   request).
+			// - A step's run: its dispatch rotates the step's token before it sends
+			//   the run, so a token other than the one recorded at the claim says
+			//   the run may have gone out. Its callbacks (with that token) settle
+			//   it; an exec-kind run whose acceptance was never recorded is put
+			//   `queued`, so those callbacks are accepted (and the queued safety net
+			//   fails it, should the broker never have received it).
 			const recoveryLaunched =
-				wait.operation.kind === "recovery" && wait.replay.recoveryId !== null && (!wait.replay.cut || wait.replay.cut.dispatched === true);
-			if (!workflow || recoveryLaunched) {
-				// Its recovery exists (its own watchdog takes it from here), or there is nothing left to launch.
+				wait.operation.kind === "recovery" && wait.replay.recoveryId !== null && (!wait.replay.recoveryHeld || wait.replay.recoveryRelaunchSent === true);
+			const current = getStep(wait.stepId);
+			const stepLaunched =
+				wait.operation.kind !== "recovery" &&
+				current !== null &&
+				typeof wait.replay.tokenBeforeLaunch === "string" &&
+				hashRunToken(current.callbackToken) !== wait.replay.tokenBeforeLaunch;
+			if (!workflow || recoveryLaunched || stepLaunched) {
+				if (stepLaunched && current && current.status === "pending" && wait.operation.phase === "exec") {
+					markStepQueued(current.id, wait.operation.manual);
+				}
 				const done = finishClaimedQuotaWait(wait.id, at);
 				if (done) {
 					reportQuotaWait(done, "cleared", "resumed");
 					if (workflow) writeStatusMd(workflow.id);
+					if (stepLaunched) log(`quota wait ${wait.id} of workflow ${done.workflowId}: its run was sent when the hub stopped — not launched again`, "warning");
 				}
 				continue;
 			}
@@ -7245,10 +7368,13 @@ export function onRecoveryStarted(recoveryId: string): boolean {
 export async function onRecoveryResult(recoveryId: string, outcome: RunOutcome, log: Logger): Promise<void> {
 	const recovery = getRecovery(recoveryId);
 	if (!recovery) return;
-	// A recovery a quota wait holds (its run was cut by the usage limit) has no
-	// run in flight: a late or repeated callback of the cut run changes nothing.
-	if (recovery.status === "running" && waitHoldingRecovery(recovery)) {
-		log(`recovery ${recoveryId}: a callback of its cut run, while a quota wait holds it — nothing to settle`);
+	// A recovery a quota wait holds has no run in flight: a late or repeated
+	// callback of its cut run changes nothing. Unless its pre-start check
+	// deferred it and the broker ran it all the same (the answer was lost): then
+	// the hub follows that run (`reclaimHeldRecovery`) and settles it below.
+	const holding = recovery.status === "running" ? waitHoldingRecovery(recovery) : null;
+	if (holding && !reclaimHeldRecovery(recoveryId, log)) {
+		log(`recovery ${recoveryId}: a callback of a run while a quota wait holds it — nothing to settle`);
 		return;
 	}
 	recordRecoveryResult(recoveryId, outcome.result ?? null, outcome.sessionId ?? null);
@@ -7294,8 +7420,10 @@ function expireStaleRecoveries(cfg: HubConfig, log: Logger): void {
 	for (const recovery of listRunningRecoveries()) {
 		// A recovery a quota wait holds (cut by the usage limit) is not running.
 		if (waitHoldingRecovery(recovery)) continue;
-		// A continued one is measured from its continuation, not from its first run.
-		const continued = cutWaitsOfRecovery(recovery)
+		// A relaunched one is measured from its relaunch — the end of the last wait
+		// that held it, whatever its origin (a cut, or a deferral at its turn) —
+		// not from its first run.
+		const continued = waitsOfRecovery(recovery)
 			.map((w) => (w.clearedAt ? Date.parse(w.clearedAt) : Number.NaN))
 			.filter((t) => Number.isFinite(t));
 		const since = Math.max(Date.parse(recovery.runStartedAt ?? recovery.startedAt), ...continued);

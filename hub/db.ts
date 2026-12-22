@@ -2688,20 +2688,12 @@ export function setRecoveryTokenHash(id: string, tokenHash: string): void {
 }
 
 /**
- * A recovery whose run never started because its pre-start check deferred it
- * for quota (quota-preflight.ts): the attempt is removed — no agent ran, so
- * there is nothing to keep as history — and the recovery it took from the
- * step's budget is given back (the resume takes one again when it launches).
- * Only a recovery still `running` whose run has not started. Returns whether it
- * did.
+ * Gives one recovery back to a step's budget: a recovery whose run never
+ * started, held by a quota wait (its pre-start check deferred it). The relaunch
+ * takes it again (`incrementRecoveryCount`).
  */
-export function releaseUnstartedRecovery(id: string): boolean {
-	const recovery = getRecovery(id);
-	if (!recovery) return false;
-	const removed = open().prepare("DELETE FROM recoveries WHERE id = ? AND status = 'running' AND run_started_at IS NULL").run(id).changes > 0;
-	if (!removed) return false;
-	open().prepare("UPDATE steps SET recovery_count = recovery_count - 1 WHERE id = ? AND recovery_count > 0").run(recovery.stepId);
-	return true;
+export function releaseRecoveryCount(stepId: string): void {
+	open().prepare("UPDATE steps SET recovery_count = recovery_count - 1 WHERE id = ? AND recovery_count > 0").run(stepId);
 }
 
 export function setRecoveryNotification(id: string, notification: string): void {

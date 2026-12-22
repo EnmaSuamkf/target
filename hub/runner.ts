@@ -166,6 +166,22 @@ const ABORT_NOTE =
 export const USAGE_LIMIT_CONTINUE_PROMPT =
 	"Your previous turn on this step was cut off by the provider's usage limit before it finished. The quota has renewed, so continue now — but do not start the step again from the beginning. First look at what you already did: the files and the git state of the working directory, the step's notes, and any workflows, steps or messages you already created or sent. Do not repeat any of it. Then finish only what is missing, and reply with the final result of the step.";
 
+/** Put before the catalogs a continuation re-sends: they carry THIS run's execution URL. */
+export const USAGE_LIMIT_TOOLS_NOTE =
+	"Your attached tools and resources follow again: this run has a new execution URL for the tools (the one in your earlier turn no longer works), so use the one below.";
+
+/**
+ * The input of a same-session continuation (rule H2): USAGE_LIMIT_CONTINUE_PROMPT,
+ * and — when the step has attached TCP tools or Resource Sets — those catalogs
+ * again, because each run rotates the step's credential: the execute URL the
+ * cut turn saw no longer works, and a continuation that still has a tool to
+ * run must be given the one that does.
+ */
+export function usageLimitContinueInput(tcpBlock: string, resourcesBlock: string): string {
+	const attachments = `${tcpBlock}${resourcesBlock}`;
+	return attachments.trim() === "" ? USAGE_LIMIT_CONTINUE_PROMPT : `${USAGE_LIMIT_CONTINUE_PROMPT}\n\n${USAGE_LIMIT_TOOLS_NOTE}\n\n${attachments}`;
+}
+
 /**
  * Rule H2: the same warning for a run cut WITHOUT a known session, whose
  * continuation is a new conversation: appended to the step's task, which that
@@ -898,7 +914,10 @@ export async function dispatchStep(
 	const reports =
 		mode === "exec" && step.kind !== "context" && !standalone && !continueCut ? listUndeliveredReports(workflow.id) : [];
 	const input = continueCut
-		? USAGE_LIMIT_CONTINUE_PROMPT
+		? usageLimitContinueInput(
+				injectAttachments ? tcpCatalogPreamble(workflow.id, tcpExecuteUrl) : "",
+				injectAttachments ? resourcesCatalogPreamble(workflow.id) : "",
+			)
 		: composeStepInput(step, observed, {
 		mode,
 		pipelineReports: reports.map((r) => r.report),

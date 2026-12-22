@@ -36,6 +36,13 @@ export const PREFLIGHT_DEFER_REASON = "quota_wait";
  */
 export const PREFLIGHT_ANSWER_BUDGET_MS = 12_000;
 
+/**
+ * A run whose pre-start check comes within this long of its dispatch is
+ * checked on the reading the dispatch took (the 60 s cache); one that waited
+ * longer in the broker's queue gets a fresh reading.
+ */
+export const PREFLIGHT_CACHED_READING_MS = 5_000;
+
 /** Test seam: the tests shorten the budget instead of waiting out the real 12 s. */
 export const preflightLimits = { budgetMs: PREFLIGHT_ANSWER_BUDGET_MS };
 

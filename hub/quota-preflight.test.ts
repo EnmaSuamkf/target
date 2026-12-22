@@ -138,7 +138,9 @@ const HOUR = 60 * MIN;
 const BASE = Date.parse("2026-12-22T12:00:00.000Z");
 let clockNow = BASE;
 const usage: Record<QuotaRunner, number> = { claude: 10, codex: 10, copilot: 10 };
-type ReadMode = "ok" | "unavailable" | "stale" | "throw" | "slow";
+type ReadMode = "ok" | "unavailable" | "stale" | "throw" | "slow" | "cached";
+/** "cached": a read without refresh answers this usage, as a 60 s cache would; a refresh answers the current one. */
+let cachedUsage = 10;
 let readMode: ReadMode = "ok";
 let slowMs = 0;
 const reads: { runner: QuotaRunner; refresh: boolean }[] = [];
@@ -169,6 +171,7 @@ _quotaLaunchImpl.read = async (runner, options) => {
 		return { ...reading(runner), status: "unavailable", reason: "timeout", fetchedAt: null, ageSeconds: null, windows: [] };
 	}
 	if (readMode === "stale") return { ...reading(runner), status: "stale", reason: "timeout", ageSeconds: 300 };
+	if (readMode === "cached" && options.refresh !== true) return { ...reading(runner), windows: reading(runner).windows.map((w) => (w.kind === "five_hour" ? { ...w, usedPercent: cachedUsage } : w)) };
 	return reading(runner);
 };
 
@@ -178,6 +181,7 @@ beforeEach(() => {
 	usage.codex = 10;
 	usage.copilot = 10;
 	readMode = "ok";
+	cachedUsage = 10;
 	reads.length = 0;
 	brokerCaps = ["preflight", "failure_kind"];
 	_brokerCapabilitiesImpl.probe = probeBrokerHealth;
@@ -359,7 +363,7 @@ test("B3 a broker whose /health cannot be read has no capabilities: no preflight
 	assert.equal(lastRun(workflow.agentName).body.preflightUrl, undefined);
 });
 
-test("B3 new bridge: each run carries a loopback preflightUrl with its own token; the capabilities are probed once and cached", async () => {
+test("B3 new bridge: each run carries a loopback preflightUrl with its own token; the broker is asked before every run", async () => {
 	const before = healthProbes;
 	const workflow = workflowOn();
 	const step = addStep(workflow.id, "Write QA-OK", { acceptanceCriteria: "it says QA-OK" });
@@ -374,7 +378,7 @@ test("B3 new bridge: each run carries a loopback preflightUrl with its own token
 	const judgeToken = new URL(judge.body.preflightUrl!).searchParams.get("token");
 	assert.equal(judgeToken, getStep(step.id)?.callbackToken);
 	assert.notEqual(judgeToken, url.searchParams.get("token"), "the judge's run has its own token");
-	assert.equal(healthProbes - before, 1, "one /health probe for both dispatches (cached)");
+	assert.equal(healthProbes - before, 2, "one /health probe per dispatch: nothing is cached");
 	// The judge's check at the threshold: it runs.
 	usage.claude = 90;
 	assert.deepEqual((await preflight(judge)).json, { proceed: true });
@@ -382,6 +386,21 @@ test("B3 new bridge: each run carries a loopback preflightUrl with its own token
 	usage.claude = 99;
 	assert.equal((await preflight(exec)).status, 401);
 	assert.equal(listQuotaWaits(workflow.id).length, 0);
+});
+
+test("B3 a broker replaced by an older bridge at the same address gets no preflightUrl on the very next run (nothing cached)", async () => {
+	const workflow = workflowOn();
+	const first = addStep(workflow.id, "Reply exactly QA-ONE", {});
+	const second = addStep(workflow.id, "Reply exactly QA-TWO", {});
+	await startWorkflow(workflow.id, cfg, log, [first.id, second.id]);
+	assert.ok(lastRun(workflow.agentName).body.preflightUrl, "the new bridge gets it");
+	// Rolled back to an older bridge (no capabilities) right away.
+	brokerCaps = null;
+	await onStepResult(first.id, { ok: true, result: "QA-ONE", sessionId: "s-roll" }, cfg, log);
+	const next = lastRun(workflow.agentName);
+	assert.equal(next.body.jobId, second.id);
+	assert.equal(next.body.preflightUrl, undefined, "the older bridge never sees a preflightUrl (it would render it into the prompt)");
+	assert.deepEqual(Object.keys(next.body).sort(), ["callbackUrl", "input", "jobId", "startedCallbackUrl"]);
 });
 
 // =====================================================================================
@@ -663,7 +682,8 @@ test("H1 standalone step: checked on its OWN runner — claude over, codex under
 	await assertNoSecondLaunch(workflow.id, ownHook, 2);
 });
 
-test("H1 Failure recovery: deferred at its turn; the never-started attempt is removed and its recovery given back; resumed once as a new recovery", async () => {
+/** A workflow whose step failed for good on a judge rejection, with its Failure recovery dispatched. */
+async function recoveryDispatched() {
 	const workflow = workflowOn();
 	const step = addStep(workflow.id, "Write QA-OK", { acceptanceCriteria: "it says QA-OK", maxRetries: 0, recoverOnFailure: true });
 	await startWorkflow(workflow.id, cfg, log, [step.id]);
@@ -671,7 +691,11 @@ test("H1 Failure recovery: deferred at its turn; the never-started attempt is re
 	await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "QA-NO" }), sessionId: "s-rec" }, cfg, log);
 	const hook = `${workflow.agentName}-recovery`;
 	await until(() => runsOn(hook).length === 1, "the recovery is dispatched");
-	const run = lastRun(hook);
+	return { workflow, step, hook, run: lastRun(hook) };
+}
+
+test("H1 Failure recovery: deferred at its turn, the SAME recovery is kept and held (its recovery given back); resumed once as that recovery", async () => {
+	const { workflow, step, hook, run } = await recoveryDispatched();
 	const recoveryId = run.body.jobId!;
 	assert.equal(getRecovery(recoveryId)?.status, "running");
 	assert.equal(getStep(step.id)?.recoveryCount, 1);
@@ -683,22 +707,54 @@ test("H1 Failure recovery: deferred at its turn; the never-started attempt is re
 	// At 96%: deferred.
 	usage.claude = 96;
 	assertDeferredAtTurn(await preflight(run), workflow.id, "recovery");
-	assert.equal(getRecovery(recoveryId), null, "the attempt that never ran is gone");
-	assert.equal(listRecoveries(workflow.id).length, 0);
-	assert.equal(getStep(step.id)?.recoveryCount, 0, "no recovery used");
+	const wait = getActiveQuotaWait(workflow.id)!;
+	assert.equal(wait.replay.recoveryId, recoveryId);
+	assert.equal(wait.replay.recoveryHeld, true);
+	assert.equal(getRecovery(recoveryId)?.status, "running", "kept, held by the wait (never removed)");
+	assert.equal(listRecoveries(workflow.id).length, 1);
+	assert.equal(getStep(step.id)?.recoveryCount, 0, "no recovery used while it waits");
 	assert.equal(getStep(step.id)?.status, "failed", "the step stays failed, as a deferred recovery leaves it");
-	// Its late callbacks are refused (unknown) and change nothing.
-	assert.equal((await notStarted(run)).status, 401);
-	assert.equal((await preflight(run)).status, 401);
+	// Its late and repeated callbacks change nothing; the same run asking again gets the same answer.
+	assert.deepEqual((await notStarted(run)).json, { ok: true, ignored: "not_started" });
+	assert.deepEqual((await preflight(run)).json, { proceed: false, reason: "quota_wait" });
+	expireStale({ ...cfg, stepHardTimeoutMs: 1, stepIdleTimeoutMs: 1 }, log);
+	assert.equal(getRecovery(recoveryId)?.status, "running", "the recovery watchdog skips a held recovery");
 	assert.equal(getWorkflow(workflow.id)?.status, "quota_wait");
+	assert.equal(listQuotaWaits(workflow.id).filter((w) => w.clearedAt === null).length, 1);
 	renew(workflow.id);
 	assert.equal((await recheck(workflow.id)).json.resumed, true);
 	assert.equal(getWorkflow(workflow.id)?.status, "recovering");
 	assert.equal(runsOn(hook).length, 2);
+	assert.equal(lastRun(hook).body.jobId, recoveryId, "the same recovery is relaunched");
 	assert.equal(listRecoveries(workflow.id).length, 1);
 	assert.equal(getStep(step.id)?.recoveryCount, 1, "counted once, at its real launch");
+	// The relaunch has its own run credential: the deferred run's callbacks are refused.
+	assert.equal((await notStarted(run)).status, 401);
+	assert.equal((await started(run)).status, 401);
 	await assertNoSecondLaunch(workflow.id, hook, 2);
 	await api("POST", `/api/workflows/${workflow.id}/recovery/abort`);
+	assert.equal(getRecovery(recoveryId)?.status, "gave_up");
+});
+
+test("race: the broker starts a deferred recovery anyway (its answer was lost) — the hub follows that run and never launches a second recovery", async () => {
+	const { workflow, step, hook, run } = await recoveryDispatched();
+	const recoveryId = run.body.jobId!;
+	usage.claude = 96;
+	assertDeferredAtTurn(await preflight(run), workflow.id, "recovery");
+	assert.equal(getStep(step.id)?.recoveryCount, 0);
+	// The run started: its callbacks still authenticate (the recovery was kept).
+	assert.equal((await started(run)).status, 200);
+	assert.equal(getActiveQuotaWait(workflow.id), null);
+	assert.equal(listQuotaWaits(workflow.id).at(-1)?.outcome, "resumed");
+	assert.equal(getWorkflow(workflow.id)?.status, "recovering");
+	assert.equal(getStep(step.id)?.recoveryCount, 1, "the recovery is counted again: it runs");
+	assert.ok(getRecovery(recoveryId)?.runStartedAt, "its run is recorded as started");
+	renew(workflow.id);
+	await assertNoSecondLaunch(workflow.id, hook, 1);
+	assert.equal(listRecoveries(workflow.id).length, 1, "one recovery");
+	// Its turn ends: it settles as any recovery run does.
+	await postJson(run.body.callbackUrl!, { ok: true, result: "QA-done", session_id: "s-r" });
+	await until(() => getRecovery(recoveryId)?.status === "gave_up", "the recovery settles");
 });
 
 // =====================================================================================
@@ -798,6 +854,55 @@ test("H1 a bad or unknown token is a 401 and defers nothing; a run the hub no lo
 	assert.equal(getStep(step.id)?.status, "failed");
 	assert.deepEqual((await preflight(run)).json, { proceed: true });
 	assert.equal(listQuotaWaits(workflow.id).length, 0);
+});
+
+test("H1 a run that waited in the queue is checked on a FRESH reading: the dispatch's cached reading (90%) does not let a 95% run start", async () => {
+	const workflow = workflowOn();
+	const step = addStep(workflow.id, "Reply exactly QA-OK", {});
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	// The account went to 95% while the run waited; a 60 s cache would still say 90%.
+	readMode = "cached";
+	cachedUsage = 90;
+	usage.claude = 95;
+	// Its turn comes 30 s after its dispatch.
+	const record = JSON.parse((open().prepare("SELECT run_record FROM steps WHERE id = ?").get(step.id) as { run_record: string }).run_record);
+	record.dispatchedAt = new Date(Date.now() - 30_000).toISOString();
+	open().prepare("UPDATE steps SET run_record = ? WHERE id = ?").run(JSON.stringify(record), step.id);
+	const before = reads.length;
+	assertDeferredAtTurn(await preflight(lastRun(workflow.agentName)), workflow.id, "exec");
+	assert.deepEqual(reads.slice(before).at(-1), { runner: "claude", refresh: true }, "read fresh");
+	assert.equal(getStep(step.id)?.status, "pending");
+});
+
+test("H1 a run whose turn comes right after its dispatch is checked on the dispatch's reading (no second provider call)", async () => {
+	const workflow = workflowOn();
+	const step = addStep(workflow.id, "Reply exactly QA-OK", {});
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	const before = reads.length;
+	assert.deepEqual((await preflight(lastRun(workflow.agentName))).json, { proceed: true });
+	assert.deepEqual(reads.slice(before), [{ runner: "claude", refresh: false }]);
+});
+
+test("race: the run's start is reported while its check is reading the quota — the check never defers it (the run is followed, not launched again)", async () => {
+	const workflow = workflowOn();
+	const step = addStep(workflow.id, "Reply exactly QA-OK", { maxRetries: 1 });
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	const run = lastRun(workflow.agentName);
+	readMode = "slow";
+	slowMs = 300;
+	usage.claude = 99;
+	const answer = preflight(run);
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	// The started callback lands while the reading is in flight.
+	assert.equal((await started(run)).json.promoted, true);
+	assert.deepEqual((await answer).json, { proceed: true }, "a run whose start was reported is never deferred");
+	assert.equal(getStep(step.id)?.status, "running");
+	assert.equal(listQuotaWaits(workflow.id).length, 0);
+	assert.equal(getStep(step.id)?.retryCount, 0);
+	readMode = "ok";
+	await postJson(run.body.callbackUrl!, { ok: true, result: "QA-OK", session_id: "s-race" });
+	await until(() => getWorkflow(workflow.id)?.status === "completed", "the run settles once");
+	assert.equal(runsOn(workflow.agentName).length, 1);
 });
 
 // =====================================================================================

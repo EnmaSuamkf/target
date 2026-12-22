@@ -10,11 +10,13 @@
  * hand the agent a URL carrying the run's callback token. With no capability the
  * hub sends exactly what it sent before (rule B3: "behave exactly as today").
  *
- * The answer is cached per broker origin (30 s; a failed probe only 5 s, so a
- * broker that comes back is seen soon), concurrent lookups share one request,
- * and a probe never takes more than 2 s. `brokerCapabilities` answers
- * synchronously from the cache (or when probing is switched off) and with a
- * promise otherwise, so a dispatch only waits when it has to.
+ * The broker is asked before EVERY run it is sent (concurrent lookups of one
+ * broker share one request; a probe never takes more than 2 s). Nothing is
+ * cached: a broker replaced at the same address — rolled back to an older
+ * bridge — must never be sent a `preflightUrl` because an earlier answer said
+ * it could take one. A loopback GET per run is cheap next to the run.
+ * `brokerCapabilities` answers synchronously when probing is switched off, and
+ * with a promise otherwise.
  */
 
 /** The pre-start check: `preflightUrl` in the event body, `notStarted` in the result (B1). */
@@ -23,8 +25,6 @@ export const CAPABILITY_PREFLIGHT = "preflight";
 export const CAPABILITY_FAILURE_KIND = "failure_kind";
 
 const PROBE_TIMEOUT_MS = 2_000;
-const CACHE_TTL_MS = 30_000;
-const FAILED_PROBE_TTL_MS = 5_000;
 
 export type BrokerCapabilities = ReadonlySet<string>;
 
@@ -36,27 +36,18 @@ const NONE: BrokerCapabilities = new Set<string>();
  * process: every broker reads as an older bridge with no capabilities,
  * synchronously (test-setup.ts does that, so no test that is not about the
  * bridge's capabilities sees a different event body or an extra request on its
- * fake broker). `now` is the clock of the cache.
+ * fake broker).
  */
 export const _brokerCapabilitiesImpl: {
 	probe: ((origin: string) => Promise<string[] | null>) | null;
-	now: () => number;
 } = {
 	probe: probeBrokerHealth,
-	now: () => Date.now(),
 };
 
-interface CacheEntry {
-	capabilities: BrokerCapabilities;
-	expiresAt: number;
-}
-
-const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<BrokerCapabilities>>();
 
-/** Forgets every cached answer (tests; a broker known to have been replaced). */
+/** Forgets the lookups in flight (tests). Nothing else is kept. */
 export function clearBrokerCapabilitiesCache(): void {
-	cache.clear();
 	inFlight.clear();
 }
 
@@ -84,29 +75,19 @@ export function brokerOrigin(hookUrl: string): string | null {
 }
 
 /**
- * The capabilities of the broker that serves `hookUrl`: from the cache when it
- * is fresh (synchronously), else a promise of a fresh probe. Never throws or
- * rejects: a broker that cannot be asked has none.
+ * The capabilities of the broker that serves `hookUrl`, asked now (a lookup of
+ * the same broker already in flight is shared). Never throws or rejects: a
+ * broker that cannot be asked has none.
  */
 export function brokerCapabilities(hookUrl: string): BrokerCapabilities | Promise<BrokerCapabilities> {
 	const probe = _brokerCapabilitiesImpl.probe;
 	const origin = brokerOrigin(hookUrl);
 	if (probe === null || origin === null) return NONE;
-	const now = _brokerCapabilitiesImpl.now();
-	const cached = cache.get(origin);
-	if (cached && cached.expiresAt > now) return cached.capabilities;
 	const running = inFlight.get(origin);
 	if (running) return running;
 	const lookup = probe(origin)
 		.catch(() => null)
-		.then((list) => {
-			const capabilities: BrokerCapabilities = list === null ? NONE : new Set(list);
-			cache.set(origin, {
-				capabilities,
-				expiresAt: _brokerCapabilitiesImpl.now() + (list === null ? FAILED_PROBE_TTL_MS : CACHE_TTL_MS),
-			});
-			return capabilities;
-		})
+		.then((list): BrokerCapabilities => (list === null ? NONE : new Set(list)))
 		.finally(() => inFlight.delete(origin));
 	inFlight.set(origin, lookup);
 	return lookup;

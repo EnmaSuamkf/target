@@ -19,6 +19,7 @@
  * and clock. No real account, CLI or network.
  */
 import * as assert from "node:assert/strict";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
@@ -68,6 +69,7 @@ fs.writeFileSync(path.join(tmpHome, "hooks.json"), JSON.stringify({ host: "127.0
 
 const db = await import("./db.ts");
 const { closeDatabase, getRecovery, getStep, getWorkflow, listRecoveries, open, saveReportSettings } = db;
+const { insertTcp, setWorkflowTcps } = await import("./tcp-store.ts");
 const { loadConfig } = await import("./config.ts");
 const { createServer } = await import("./server.ts");
 const { insertPipeline } = await import("./pipeline-store.ts");
@@ -75,7 +77,7 @@ const { listPipelineRunsForStep } = await import("./pipeline-runs.ts");
 const { _quotaLaunchImpl, claimQuotaWait, getActiveQuotaWait, listQuotaWaits, MAX_USAGE_LIMIT_RESUMES } = await import("./quota-wait.ts");
 const { saveQuotaSettings } = await import("./quota-settings.ts");
 const { _brokerCapabilitiesImpl, clearBrokerCapabilitiesCache, probeBrokerHealth } = await import("./awb-capabilities.ts");
-const { USAGE_LIMIT_CONTINUE_PROMPT } = await import("./runner.ts");
+const { USAGE_LIMIT_CONTINUE_PROMPT, USAGE_LIMIT_TOOLS_NOTE } = await import("./runner.ts");
 const {
 	addStep,
 	createWorkflow,
@@ -111,6 +113,8 @@ const RESET = new Date(BASE + 2 * HOUR).toISOString();
 let clockNow = BASE;
 const usage: Record<QuotaRunner, number> = { claude: 10, codex: 10, copilot: 10 };
 let readMode: "ok" | "unavailable" = "ok";
+/** How long a reading takes (ms): the durability tests make it slow. */
+let readDelayMs = 2;
 
 function reading(runner: QuotaRunner): QuotaReading {
 	return {
@@ -131,7 +135,7 @@ function reading(runner: QuotaRunner): QuotaReading {
 
 _quotaLaunchImpl.clock = () => clockNow;
 _quotaLaunchImpl.read = async (runner) => {
-	await new Promise((resolve) => setTimeout(resolve, 2));
+	await new Promise((resolve) => setTimeout(resolve, readDelayMs));
 	if (readMode === "unavailable") {
 		return { ...reading(runner), status: "unavailable", reason: "timeout", fetchedAt: null, ageSeconds: null, windows: [] };
 	}
@@ -143,6 +147,7 @@ beforeEach(() => {
 	usage.claude = 10;
 	usage.codex = 10;
 	readMode = "ok";
+	readDelayMs = 2;
 	brokerCaps = null;
 	_brokerCapabilitiesImpl.probe = null;
 	clearBrokerCapabilitiesCache();
@@ -760,9 +765,12 @@ test("H2 next check: the reading's reset when the provider gave none, and an unk
 	await startWorkflow(workflow.id, cfg, log, [step.id]);
 	usage.claude = 99;
 	await cut(lastRun(workflow.agentName), workflow.id, { sessionId: "s-n", resetsAt: null });
-	const wait = assertCutWait(workflow.id, "exec");
-	assert.equal(wait.nextCheckAt, new Date(BASE + 3 * HOUR + MIN).toISOString());
+	// Stored at once with the bounded recheck; the reading then refines it.
+	assertCutWait(workflow.id, "exec");
+	await until(() => getActiveQuotaWait(workflow.id)?.nextCheckAt === new Date(BASE + 3 * HOUR + MIN).toISOString(), "the reading refines the next check");
+	const wait = getActiveQuotaWait(workflow.id)!;
 	assert.deepEqual(wait.blockingWindows.map((w) => [w.kind, w.usedPercent]), [["five_hour", 99]]);
+	assert.equal(wait.checks, 1, "the refinement is not a check of its own");
 
 	// A reset time from the provider, then only unknown readings: it resumes once that time passed.
 	usage.claude = 10;
@@ -819,6 +827,150 @@ test("H2 a hub restart in the middle of a resume (claimed, not launched): re-arm
 	assert.equal(lastRun(workflow.agentName).body.input, USAGE_LIMIT_CONTINUE_PROMPT);
 	assert.equal(getStep(step.id)?.retryCount, 1);
 	await assertNoSecondLaunch(workflow.id, workflow.agentName, 4);
+});
+
+test("H2 a cut is durable before its callback is answered: the wait exists when the route answers, whatever the reading takes, and survives a restart right then", async () => {
+	readDelayMs = 400;
+	const workflow = workflowOn();
+	const step = addStep(workflow.id, "QA-TASK-DURABLE", {});
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	const run = lastRun(workflow.agentName);
+	const answer = await postJson(run.body.callbackUrl!, cutBody({ sessionId: "s-durable" }));
+	assert.equal(answer.status, 200);
+	// No waiting: the wait was stored before the 200 (the reading is still in flight).
+	const wait = getActiveQuotaWait(workflow.id);
+	assert.ok(wait, "the wait exists as the callback is answered");
+	assert.equal(wait.origin, "usage_limit");
+	assert.equal(wait.replay.cut?.sessionId, "s-durable", "the cut run's session is kept");
+	assert.equal(wait.nextCheckAt, new Date(Date.parse(RESET) + MIN).toISOString());
+	assert.equal(getStep(step.id)?.sessionId, "s-durable");
+	// The hub stops right then: the wait and its session survive.
+	closeDatabase();
+	setQuotaWaitRuntime(null);
+	assert.ok(rearmQuotaWaits(log).some((w) => w.id === wait.id));
+	setQuotaWaitRuntime({ cfg, log });
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	renew(workflow.id);
+	assert.equal((await recheck(workflow.id)).json.resumed, true);
+	assert.equal(lastRun(workflow.agentName).headers.sessionid, "s-durable");
+	assert.equal(lastRun(workflow.agentName).body.input, USAGE_LIMIT_CONTINUE_PROMPT);
+	await assertNoSecondLaunch(workflow.id, workflow.agentName, 2);
+});
+
+test("H2 a recovery cut is durable at once too: overlapping cut callbacks hold it once, and an old one after the relaunch cannot put it back", async () => {
+	readDelayMs = 400;
+	const { workflow, hook, run } = await workflowInRecovery();
+	const recoveryId = run.body.jobId!;
+	const [first, second] = await Promise.all([
+		postJson(run.body.callbackUrl!, cutBody({ sessionId: "s-overlap" })),
+		postJson(run.body.callbackUrl!, cutBody({ sessionId: "s-overlap" })),
+	]);
+	assert.equal(first.status, 200);
+	assert.equal(second.status, 200);
+	assert.equal(listQuotaWaits(workflow.id).filter((w) => w.clearedAt === null).length, 1, "held once");
+	assert.equal(getRecovery(recoveryId)?.status, "running");
+	renew(workflow.id);
+	assert.equal((await recheck(workflow.id)).json.resumed, true);
+	assert.equal(getWorkflow(workflow.id)?.status, "recovering");
+	// A slow, old cut callback after the relaunch: its token is stale (401); the continuation runs on.
+	assert.equal((await postJson(run.body.callbackUrl!, cutBody({ sessionId: "s-overlap" }))).status, 401);
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	assert.equal(getWorkflow(workflow.id)?.status, "recovering");
+	assert.equal(getActiveQuotaWait(workflow.id), null);
+	assert.equal(runsOn(hook).length, 2);
+	await api("POST", `/api/workflows/${workflow.id}/recovery/abort`);
+});
+
+test("H2 a restart after a resume was SENT (claimed, the token rotated): the run is not launched again, and its callbacks settle it", async () => {
+	const workflow = workflowOn();
+	const step = addStep(workflow.id, "QA-TASK-SENT", {});
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	await cut(lastRun(workflow.agentName), workflow.id, { sessionId: "s-sent" });
+	const wait = assertCutWait(workflow.id, "exec");
+	renew(workflow.id);
+	assert.equal((await recheck(workflow.id)).json.resumed, true);
+	const sent = lastRun(workflow.agentName);
+	assert.equal(runsOn(workflow.agentName).length, 2);
+	// The hub stopped after the broker took the continuation but before the wait was cleared:
+	// the wait is still claimed, and the step's acceptance was never recorded.
+	open().prepare("UPDATE quota_waits SET cleared_at = NULL, outcome = NULL WHERE id = ?").run(wait.id);
+	open().prepare("UPDATE steps SET status = 'pending', queued_at = NULL WHERE id = ?").run(step.id);
+	closeDatabase();
+	setQuotaWaitRuntime(null);
+	rearmQuotaWaits(log);
+	setQuotaWaitRuntime({ cfg, log });
+	assert.equal(getActiveQuotaWait(workflow.id), null, "taken as launched, not re-armed");
+	assert.equal(listQuotaWaits(workflow.id).find((w) => w.id === wait.id)?.outcome, "resumed");
+	assert.equal(getStep(step.id)?.status, "queued", "its callbacks are accepted");
+	await runQuotaWaitTick(cfg, log, "boot");
+	await recheck(workflow.id);
+	assert.equal(runsOn(workflow.agentName).length, 2, "never launched twice");
+	await postJson(sent.body.callbackUrl!, { ok: true, result: "QA done", session_id: "s-sent" });
+	await until(() => getWorkflow(workflow.id)?.status === "completed", "the sent run settles the step");
+});
+
+test("H2 a same-session continuation of a step with attached TCP tools re-sends the catalog with THIS run's execution URL", async () => {
+	const tcp = insertTcp({
+		name: "QA-cut-tools",
+		tools: [{ name: "qa_tool", description: "QA tool", requestTemplate: "curl https://example.invalid/qa", inputs: [], tokens: {} }],
+	});
+	const workflow = workflowOn();
+	setWorkflowTcps(workflow.id, [tcp.id]);
+	const step = addStep(workflow.id, "QA-TASK-TOOLS: call qa_tool", {});
+	await startWorkflow(workflow.id, cfg, log, [step.id]);
+	const original = lastRun(workflow.agentName);
+	assert.match(original.body.input ?? "", /qa_tool/);
+	await cut(original, workflow.id, { sessionId: "s-tools" });
+	renew(workflow.id);
+	assert.equal((await recheck(workflow.id)).json.resumed, true);
+	const again = lastRun(workflow.agentName);
+	const input = again.body.input ?? "";
+	assert.ok(input.startsWith(USAGE_LIMIT_CONTINUE_PROMPT), "the continue prompt first");
+	assert.ok(input.includes(USAGE_LIMIT_TOOLS_NOTE));
+	assert.match(input, /qa_tool/, "the tools again");
+	const token = getStep(step.id)!.callbackToken;
+	assert.ok(input.includes(`token=${token}`), "with this run's execution URL");
+	const oldToken = new URL(original.body.callbackUrl!).searchParams.get("token")!;
+	assert.ok(!input.includes(`token=${oldToken}`), "never the cut run's dead one");
+	assert.doesNotMatch(input, /QA-TASK-TOOLS/, "still not the original step prompt");
+});
+
+test("H2 the recovery watchdog measures a relaunched recovery from its last wait, a deferral at its turn included", async () => {
+	const { workflow, hook, run } = await workflowInRecovery();
+	const recoveryId = run.body.jobId!;
+	await cut(run, workflow.id, { sessionId: "s-wd" });
+	renew(workflow.id);
+	assert.equal((await recheck(workflow.id)).json.resumed, true);
+	const cutWait = listQuotaWaits(workflow.id).at(-1)!;
+	// Its continuation was then deferred at its turn and waited long; it was just resumed.
+	const queuedId = crypto.randomUUID();
+	const now = Date.now();
+	open()
+		.prepare(
+			`INSERT INTO quota_waits (id, workflow_id, step_id, runner, model, account_key, operation_kind, operation_phase, operation_manual, operation_branch,
+			 reason, threshold_percent, blocking_windows, since, last_check_at, next_check_at, checks, paused_by_operator, replay, origin, claimed_at, outcome, cleared_at, updated_at)
+			 VALUES (?, ?, ?, 'claude', NULL, NULL, 'recovery', 'judge', 0, NULL, 'QA', 90, '[]', ?, ?, ?, 1, 0, ?, 'queued', ?, 'resumed', ?, ?)`,
+		)
+		.run(
+			queuedId,
+			workflow.id,
+			cutWait.stepId,
+			new Date(now - 9 * HOUR).toISOString(),
+			new Date(now - 9 * HOUR).toISOString(),
+			new Date(now).toISOString(),
+			JSON.stringify({ ...cutWait.replay, recoveryId, recoveryHeld: true }),
+			new Date(now).toISOString(),
+			new Date(now).toISOString(),
+			new Date(now).toISOString(),
+		);
+	// The recovery started long ago and its cut wait ended 10 hours ago.
+	open().prepare("UPDATE recoveries SET started_at = ?, run_started_at = NULL WHERE id = ?").run(new Date(now - 11 * HOUR).toISOString(), recoveryId);
+	open().prepare("UPDATE quota_waits SET cleared_at = ? WHERE id = ?").run(new Date(now - 10 * HOUR).toISOString(), cutWait.id);
+	expireStale({ ...cfg, stepHardTimeoutMs: 6 * HOUR, stepIdleTimeoutMs: 6 * HOUR }, log);
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	assert.equal(getRecovery(recoveryId)?.status, "running", "not given up right after its relaunch");
+	assert.equal(runsOn(hook).length, 2);
+	await api("POST", `/api/workflows/${workflow.id}/recovery/abort`);
 });
 
 test("H2 with the pre-start check: the continuation carries a preflightUrl; deferred at its turn it is held as the same cut operation and resumed once more with the continue prompt", async () => {

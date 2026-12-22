@@ -415,6 +415,7 @@ import {
 	preflightRecoveryRun,
 	preflightStepRun,
 	reclaimDeferredRun,
+	reclaimHeldRecovery,
 	WorkflowRecoveringError,
 	WorkflowQuotaWaitError,
 	recheckQuotaWait,
@@ -2258,6 +2259,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			return;
 		}
 		if (parts[3] === "started") {
+			// A run its pre-start check deferred, started all the same (the answer
+			// never reached the broker): the hub follows the run and drops the wait.
+			reclaimHeldRecovery(recovery.id, log);
 			const promoted = onRecoveryStarted(recovery.id);
 			sendJson(res, 200, { ok: true, promoted });
 			return;
