@@ -56,13 +56,14 @@
  *   GET    /api/schedule-notices                       → schedule notices, newest first; ?unacknowledged=1 only the open ones; ?seriesId= one series
  *   POST   /api/schedule-notices/:id/ack               → acknowledge a notice (admin token)
  *   POST   /api/schedule/preview                       → the next 3 runs of {spec, timezone}: ISO + local "YYYY-MM-DD HH:mm" (admin token; 400 invalid_schedule)
- *   POST   /api/steps/:id/result                       → awb's result callback (?token=<per-step token>)
+ *   POST   /api/steps/:id/result                       → awb's result callback (?token=<per-step token>); {notStarted:true} is a no-op
+ *   POST   /api/steps/:id/preflight                    → awb's pre-start check of a queued run (?token=<per-step token>): {proceed:true} or {proceed:false, reason:"quota_wait"}
  *   PATCH  /api/workflows/:id/recovery-model           → set (or clear with null/"") the Failure recovery model; creates/updates the <agentName>-recovery hook (admin token)
  *   GET    /api/workflows/:id/recoveries               → Failure recovery history (admin token)
  *   POST   /api/workflows/:id/recovery/abort           → stop a running Failure recovery; it settles as gave up (admin token)
  *   POST   /api/workflows/:id/quota-wait/recheck       → recheck its quota wait now (refresh, every applicable window): 200 {resumed, quotaWait}; 409 {error:"no_quota_wait"} without one (execute, like resume)
  *   POST   /api/workflows/:id/steps/:stepId/reopen     → put a failed step back to pending, retryCount 0, recoveryCount kept (admin token)
- *   POST   /api/recoveries/:id/started|result          → awb's callbacks for a recovery run (?token=<per-recovery callback token>)
+ *   POST   /api/recoveries/:id/started|result|preflight → awb's callbacks and pre-start check for a recovery run (?token=<per-recovery callback token>)
  *   *      /api/recovery/:workflowId/...               → the Failure recovery API (Bearer <recovery token> ONLY; see recovery.ts)
  *   GET    /api/workflows/:id/recovery/memory          → the operator's workflow memory, read-only, for that workflow's running recovery (Bearer <recovery token> ONLY; 401 without, 403 any other token)
  *   GET    /api/memory                                 → the memory files {files:[{name,bytes,updatedAt,version}]} (docs/memory.md)
@@ -331,6 +332,7 @@ import { redactSecrets } from "./redact.ts";
 import { QUOTA_RUNNERS, ageQuotaReading, isQuotaRunner, readQuota } from "./quota.ts";
 import { QuotaSettingsError, describeQuotaSettings, getQuotaSettingsView, parseQuotaSettingsUpdate } from "./quota-settings.ts";
 import { getActiveQuotaWait, publicQuotaWait } from "./quota-wait.ts";
+import { markStepRunStarted } from "./quota-preflight.ts";
 import {
 	applyTemplateResourcesToWorkflow,
 	deleteResourceSet,
@@ -410,6 +412,9 @@ import {
 	settleRecoveryGaveUp,
 	onRecoveryResult,
 	onRecoveryStarted,
+	preflightRecoveryRun,
+	preflightStepRun,
+	reclaimDeferredRun,
 	WorkflowRecoveringError,
 	WorkflowQuotaWaitError,
 	recheckQuotaWait,
@@ -1574,6 +1579,19 @@ function isJsonContentType(value: string | string[] | undefined): boolean {
 	return media === "application/json";
 }
 
+/**
+ * Bridge contract row B2: a failed run stopped by the provider's usage limit
+ * carries `failure: { kind: "usage_limit", resetsAt: <ISO or null> }`. Anything
+ * else (no field: an ordinary failure, a transient 429, an older bridge; another
+ * kind) is not a usage-limit cut.
+ */
+function usageLimitFailure(raw: unknown): { resetsAt: string | null } | undefined {
+	if (typeof raw !== "object" || raw === null) return undefined;
+	const failure = raw as { kind?: unknown; resetsAt?: unknown };
+	if (failure.kind !== "usage_limit") return undefined;
+	return { resetsAt: typeof failure.resetsAt === "string" ? failure.resetsAt : null };
+}
+
 function readJsonBody(
 	req: http.IncomingMessage,
 	res: http.ServerResponse,
@@ -2136,9 +2154,39 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 401, { error: "unauthorized" });
 			return;
 		}
-		const promoted = promoteQueuedToRunning(step.id);
+		let promoted = promoteQueuedToRunning(step.id);
+		// A run its pre-start check deferred, started all the same (the answer
+		// never reached the broker): the hub follows the run and drops the wait.
+		if (!promoted && step.status === "pending") promoted = reclaimDeferredRun(step.id, token, log);
+		// The run's agent executes now: a pre-start check of it can no longer defer it.
+		markStepRunStarted(step.id, token);
 		if (promoted) log(`step ${step.id} started (queued -> running)`);
 		sendJson(res, 200, { ok: true, promoted });
+		return;
+	}
+
+	// --- /api/steps/:id/preflight (awb's pre-start check; per-step token, no admin) ---
+	//
+	// Rule H1, bridge contract row B1 (quota-preflight.ts, workflow.ts
+	// `preflightStepRun`). A broker that advertises the `preflight` capability
+	// POSTs `{ preflight: true, jobId }` here once the run holds its workdir lock
+	// and before the agent executes, and waits up to 20 s. The answer is
+	// `{ proceed: true }`, or `{ proceed: false, reason: "quota_wait" }` once a
+	// quota wait holds the run's operation (stored before answering); within
+	// 15 s. A stale or unknown token is a 401, which the broker reads as "start
+	// the run": it never defers anything.
+	if (parts[1] === "steps" && parts[2] && parts[3] === "preflight" && !parts[4] && req.method === "POST") {
+		const step = getStep(parts[2]);
+		const token = url.searchParams.get("token") ?? "";
+		if (!step || !token || !timingSafeEqualStr(token, step.callbackToken)) {
+			sendJson(res, 401, { error: "unauthorized" });
+			return;
+		}
+		readJsonBody(req, res, 64 * 1024, async (body) => {
+			if (typeof body.jobId === "string" && body.jobId !== step.id) log(`step ${step.id}: pre-start check names another job id; checked as this step's run`, "warning");
+			const answer = await preflightStepRun(step.id, token, log);
+			sendJson(res, 200, answer);
+		});
 		return;
 	}
 
@@ -2159,6 +2207,17 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					: typeof body.result === "string"
 						? body.result
 						: JSON.stringify(body.result);
+			// The broker did not start the run: its pre-start check answered not to
+			// proceed (B1), and the quota wait stored before that answer holds the
+			// operation. Nothing to settle, whatever the order or repetition of the
+			// callbacks (a run the wait already resumed has a new token: 401 above).
+			if (body.notStarted === true) {
+				log(`step ${step.id}: its run was not started by the broker (pre-start check) — nothing to settle`);
+				sendJson(res, 200, { ok: true, ignored: "not_started" });
+				return;
+			}
+			// A run its pre-start check deferred that ran all the same: follow it.
+			if (getStep(step.id)?.status === "pending") reclaimDeferredRun(step.id, token, log);
 			// The broker forwards the CLI's own stderr, which is what makes a
 			// failure diagnosable at all — but docker's missing-image text names
 			// the wrong fix, so it is annotated here, at the one place every
@@ -2166,13 +2225,14 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			const error = ok
 				? undefined
 				: explainRunError(String(body.error ?? (body.exitCode != null ? `exit ${body.exitCode}` : "run failed")));
+			const usageLimit = ok ? undefined : usageLimitFailure(body.failure);
 			void onStepResult(
 				step.id,
-				{ ok, result, error, sessionId: typeof body.session_id === "string" ? body.session_id : undefined },
+				{ ok, result, error, sessionId: typeof body.session_id === "string" ? body.session_id : undefined, ...(usageLimit ? { usageLimit } : {}) },
 				cfg,
 				log,
 			);
-			log(`step ${step.id} ${ok ? "done" : `failed (${error})`}`);
+			log(`step ${step.id} ${ok ? "done" : `failed (${error})${usageLimit ? " — cut by the usage limit" : ""}`}`);
 			sendJson(res, 200, { ok: true });
 		});
 		return;
@@ -2184,7 +2244,13 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 	// callback token (minted with the recovery, never shown to the agent). The
 	// result callback settles a recovery that has not relaunched as "gave up".
 
-	if (parts[1] === "recoveries" && parts[2] && (parts[3] === "started" || parts[3] === "result") && !parts[4] && req.method === "POST") {
+	if (
+		parts[1] === "recoveries" &&
+		parts[2] &&
+		(parts[3] === "started" || parts[3] === "result" || parts[3] === "preflight") &&
+		!parts[4] &&
+		req.method === "POST"
+	) {
 		const recovery = getRecovery(parts[2]);
 		const token = url.searchParams.get("token") ?? "";
 		if (!recovery || !token || !timingSafeEqualStr(token, recovery.callbackToken)) {
@@ -2196,16 +2262,32 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 200, { ok: true, promoted });
 			return;
 		}
+		// The pre-start check of the recovery run (rule H1; see /api/steps/:id/preflight).
+		if (parts[3] === "preflight") {
+			readJsonBody(req, res, 64 * 1024, async () => {
+				const answer = await preflightRecoveryRun(recovery.id, token, log);
+				sendJson(res, 200, answer);
+			});
+			return;
+		}
 		readJsonBody(req, res, 4 * 1024 * 1024, (body) => {
+			// Not started by the broker (B1): nothing to settle. A recovery the check
+			// deferred no longer exists (its token is a 401 above).
+			if (body.notStarted === true) {
+				log(`recovery ${recovery.id}: its run was not started by the broker (pre-start check) — nothing to settle`);
+				sendJson(res, 200, { ok: true, ignored: "not_started" });
+				return;
+			}
 			const ok = body.ok === true;
 			const result =
 				body.result == null ? undefined : typeof body.result === "string" ? body.result : JSON.stringify(body.result);
 			const error = ok
 				? undefined
 				: explainRunError(String(body.error ?? (body.exitCode != null ? `exit ${body.exitCode}` : "run failed")));
+			const usageLimit = ok ? undefined : usageLimitFailure(body.failure);
 			void onRecoveryResult(
 				recovery.id,
-				{ ok, result, error, sessionId: typeof body.session_id === "string" ? body.session_id : undefined },
+				{ ok, result, error, sessionId: typeof body.session_id === "string" ? body.session_id : undefined, ...(usageLimit ? { usageLimit } : {}) },
 				log,
 			);
 			log(`recovery ${recovery.id} turn ended (${ok ? "ok" : `failed: ${error}`})`);

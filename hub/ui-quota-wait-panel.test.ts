@@ -35,6 +35,7 @@ const {
 	quotaReasonNote,
 	quotaStepBadge,
 	quotaWaitBadgeLabel,
+	quotaWaitLead,
 	quotaWaitPausable,
 	quotaWaitStepId,
 	quotaWaitsById,
@@ -162,6 +163,49 @@ test("what was deferred, in words", () => {
 });
 
 // --- panel visibility, step label, canvas ---------------------------------------
+
+test("the lead tells the kinds of wait apart in plain words: held before launch, deferred when its queued turn came, cut by the usage limit", () => {
+	// An ordinary wait (no origin, as every hub sent before): unchanged.
+	assert.equal(
+		quotaWaitLead(wait(), 2),
+		"Step 2: its work waits until the account\u2019s quota is back under the threshold. The hub launches it once, by itself, when the quota allows.",
+	);
+	// Deferred when its turn came.
+	const queued = quotaWaitLead(wait({ origin: "queued" }), 2);
+	assert.match(queued, /^Step 2: its work was deferred when its turn came/);
+	assert.match(queued, /queued behind another run/);
+	assert.match(queued, /so it was not started/);
+	assert.match(queued, /The hub starts it once, by itself, when the quota allows\.$/);
+	assert.doesNotMatch(queued, /usage limit/);
+	// Cut by the usage limit: continued, never started over.
+	const cut = quotaWaitLead(wait({ origin: "usage_limit" }), 3);
+	assert.match(cut, /^Step 3: its work was cut by the provider\u2019s usage limit while it was running\./);
+	assert.match(cut, /continue where it stopped/);
+	assert.match(cut, /finishes only what is missing/);
+	assert.match(cut, /not started over/);
+	assert.match(cut, /The hub continues it once, by itself, when the limit resets\.$/);
+	assert.doesNotMatch(cut, /deferred when its turn came/);
+	// What continues depends on what was cut.
+	assert.match(quotaWaitLead(wait({ origin: "usage_limit", operation: { kind: "judge", phase: "judge", manual: false, branch: null } }), 1), /its judge was cut[\s\S]*simply runs again/);
+	assert.match(
+		quotaWaitLead(wait({ origin: "usage_limit", operation: { kind: "branch", phase: "on_success", manual: false, branch: "on_success" } }), 1),
+		/its on-success agent was cut[\s\S]*The pipeline is not run again/,
+	);
+	assert.match(
+		quotaWaitLead(wait({ origin: "usage_limit", operation: { kind: "recovery", phase: "exec", manual: false, branch: null } }), 1),
+		/the Failure recovery agent was cut[\s\S]*same recovery will continue/,
+	);
+	// A ▶ run says so; an unknown step number reads "A step".
+	assert.match(quotaWaitLead(wait({ origin: "queued", operation: { kind: "exec", phase: "exec", manual: true, branch: null } }), null), /^A step: its work \(▶ run\) was deferred/);
+	// Paused by the operator: nothing resumes on its own, whatever the kind.
+	for (const origin of [undefined, "queued", "usage_limit"] as const) {
+		const text = quotaWaitLead(wait({ pausedByOperator: true, ...(origin ? { origin } : {}) }), 2);
+		assert.match(text, /Nothing resumes on its own until Resume\.$/, String(origin));
+	}
+	// The panel shows it in its lead paragraph (same place and style), and marks which kind it is.
+	const panel = read("views/QuotaWaitPanel.tsx");
+	assert.match(panel, /<p className=\{styles\.lead\} data-quota-wait-lead data-quota-wait-origin=\{wait\.origin \?\? "launch"\}>\s*\{quotaWaitLead\(wait, stepNumber\)\}\s*<\/p>/);
+});
 
 test("invalid_reset is explained in words; a reason that is already a sentence is not", () => {
 	assert.match(quotaReasonNote("invalid_reset") ?? "", /no valid reset time.*every 15 minutes/);

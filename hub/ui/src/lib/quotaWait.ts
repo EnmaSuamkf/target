@@ -175,6 +175,52 @@ export function quotaOperationLabel(operation: QuotaWaitOperation): string {
 }
 
 /**
+ * The panel's lead line: which step, what of it waits, and why, in plain words
+ * — the three kinds of wait told apart (docs/quota.md):
+ *
+ *  - an ordinary wait (no `origin`): the launch was held before it was sent;
+ *  - `origin: "queued"`: the run had already been sent and was waiting for its
+ *    turn behind another run on the same folder; when its turn came the quota
+ *    was over the threshold, so it was not started (it starts later, once);
+ *  - `origin: "usage_limit"`: the provider's usage limit stopped the run while
+ *    it was working; after the reset the hub continues it — it does not start
+ *    it over (a judge, which changes nothing, simply runs again).
+ *
+ * While the operator has it paused, the last sentence says nothing resumes on
+ * its own.
+ */
+export function quotaWaitLead(
+	wait: Pick<QuotaWait, "operation" | "pausedByOperator" | "origin">,
+	stepNumber: number | null,
+): string {
+	const step = stepNumber !== null ? `Step ${stepNumber}` : "A step";
+	const what = quotaOperationLabel(wait.operation);
+	const paused = wait.pausedByOperator ? "Nothing resumes on its own until Resume." : null;
+	if (wait.origin === "queued") {
+		return `${step}: ${what} was deferred when its turn came — it was queued behind another run, and by then the account\u2019s quota was over the threshold, so it was not started. ${
+			paused ?? "The hub starts it once, by itself, when the quota allows."
+		}`;
+	}
+	if (wait.origin === "usage_limit") {
+		const kind = wait.operation.kind;
+		const how =
+			kind === "judge"
+				? "A judge changes nothing, so it simply runs again."
+				: kind === "branch"
+					? "It will continue where it stopped: the agent first checks what it already did and finishes only what is missing. The pipeline is not run again."
+					: kind === "recovery"
+						? "The same recovery will continue where it stopped, checking first what it already changed."
+						: "It will continue where it stopped: the agent first checks what it already did and finishes only what is missing. The step is not started over.";
+		return `${step}: ${what} was cut by the provider\u2019s usage limit while it was running. ${how} ${
+			paused ?? "The hub continues it once, by itself, when the limit resets."
+		}`;
+	}
+	return `${step}: ${what} waits until the account\u2019s quota is back under the threshold. ${
+		paused ?? "The hub launches it once, by itself, when the quota allows."
+	}`;
+}
+
+/**
  * The status badge text of a workflow in the lists: "Quota wait · next check
  * 17:41" while it waits for quota, plain "Quota wait" when the hub did not send
  * the wait (an older hub), and undefined for every other status — the badge

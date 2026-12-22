@@ -49,3 +49,13 @@ await refreshDockerAvailable(true);
 // The quota tests inject a fake reader of their own (`_quotaLaunchImpl.read`).
 const { _quotaLaunchImpl } = await import("./quota-wait.ts");
 _quotaLaunchImpl.read = null;
+
+// The bridge's capabilities (awb-capabilities.ts, contract row B3): a dispatch
+// asks the broker's GET /health whether it supports the pre-start check before
+// it adds `preflightUrl` to the event. Probing is switched off for the whole
+// test process: every broker reads as an older bridge (no capabilities),
+// synchronously, so the fake brokers of the other tests see exactly the event
+// body and the requests they saw before. The pre-start check's own tests
+// (quota-preflight.test.ts) inject a probe of their own.
+const { _brokerCapabilitiesImpl } = await import("./awb-capabilities.ts");
+_brokerCapabilitiesImpl.probe = null;
