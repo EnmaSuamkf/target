@@ -228,12 +228,14 @@ async function until(check: () => boolean, what: string, timeoutMs = 10_000): Pr
 const G3_KEYS = [
 	"id",
 	"runner",
+	"harness",
 	"model",
 	"accountKey",
 	"stepId",
 	"operation",
 	"reason",
 	"thresholdPercent",
+	"effectiveThreshold",
 	"blockingWindows",
 	"since",
 	"lastCheckAt",
@@ -246,11 +248,14 @@ const G5_KEYS = [
 	"state",
 	"outcome",
 	"runner",
+	"harness",
 	"model",
 	"step_id",
 	"operation",
 	"reason",
 	"threshold_percent",
+	"effective_threshold",
+	"effectiveThreshold",
 	"blocking_windows",
 	"since",
 	"next_check_at",
@@ -291,6 +296,9 @@ function assertDeferred(
 	assert.equal(waiting[0].step_id, stepId);
 	assert.deepEqual(waiting[0].operation, wait.operation);
 	assert.equal(waiting[0].threshold_percent, 90);
+	assert.equal(waiting[0].harness, expected.runner, "K3: the harness is the launch's effective runner");
+	assert.equal(waiting[0].effective_threshold, 90);
+	assert.equal(waiting[0].effectiveThreshold, 90);
 	assert.equal(waiting[0].checks, 1);
 	assert.equal(waiting[0].paused_by_operator, false);
 	assert.equal(events(workflowId, "workflow.status_changed").at(-1)?.to, "quota_wait");
@@ -387,6 +395,8 @@ test("engine exec over the five-hour window: quota_wait, nothing launched, G3 on
 	assert.deepEqual(quotaWait.operation, { kind: "exec", phase: "exec", manual: false, branch: null });
 	assert.deepEqual(quotaWait.blockingWindows, [{ kind: "five_hour", scope: null, usedPercent: 91, resetsAt: FIVE_HOUR_RESET }]);
 	assert.equal(quotaWait.thresholdPercent, 90);
+	assert.equal(quotaWait.harness, "claude");
+	assert.equal(quotaWait.effectiveThreshold, 90);
 	assert.ok(Date.parse(quotaWait.nextCheckAt) >= Date.parse(FIVE_HOUR_RESET));
 	assert.equal(quotaWait.checks, 1);
 	assert.equal(quotaWait.pausedByOperator, false);

@@ -3,9 +3,12 @@
  * agent launch, decide from the selected account's subscription quota reading
  * (quota.ts, contract rows Q1–Q6, unchanged) whether the launch may start now.
  *
- *  - `getQuotaSettings()` — `{ enabled, thresholdPercent }`, stored with the
- *    other hub settings (db.ts, key "quota"); defaults on / 90. A valid
- *    threshold is a number from 1 to 100.
+ *  - the settings a launch is checked with are its HARNESS's effective ones
+ *    (quota-settings.ts, contract row K3): the effective runner's own enabled
+ *    flag and threshold, inheriting the global switch and default threshold
+ *    (on / 90) where it sets none, and off whenever the global switch is off.
+ *    A caller may pass them (`settings`); otherwise they are read for the
+ *    launch's runner (`getEffectiveQuotaSettings`).
  *  - `applicableWindows(reading, model)` — the windows of a reading that apply
  *    to a launch on `model`: the account-wide five_hour and weekly windows
  *    always; a model-scoped window (scope set) only when the model belongs to
@@ -17,11 +20,15 @@
  *      "allow"   a runner without quota readings (cursor, free-code, …), the
  *                gate switched off, or no applicable window above the
  *                threshold;
- *      "wait"    an "ok" or "stale" reading with at least one applicable window
- *                whose usedPercent is STRICTLY greater than the threshold
- *                (90 allows, 90.4 and 91 block) and which has not reset yet;
- *      "unknown" an "unavailable" reading (any reason code) or none at all.
- *                Unknown is never limited: the caller lets the launch start.
+ *      "wait"    an "ok" reading with at least one applicable window whose
+ *                usedPercent is STRICTLY greater than the threshold (90
+ *                allows, 90.4 and 91 block) and which has not reset yet;
+ *      "unknown" an "unavailable" or "stale" reading (any reason code, any
+ *                runner) or none at all. Unknown is never limited: the caller
+ *                lets the launch start. A stale reading (the last good windows
+ *                after a failed refresh) confirms nothing about now, so it
+ *                never blocks (milestone 6; before, a stale Claude or Codex
+ *                reading blocked like an ok one).
  *    `nextCheckAt` (wait only) is the latest resetsAt among the blocking
  *    windows plus 60 s, or now + 15 minutes when a blocking window has no
  *    resetsAt.
@@ -29,15 +36,15 @@
  *    injected reader, for tests) and evaluates it. Never throws.
  *
  * One rule beyond "usedPercent > threshold": a window whose own resetsAt is
- * already in the past (a reading served from the cache or stale across the
- * reset) no longer blocks. Its usage was reset at that time, the same
+ * already in the past (a reading served from the cache across the reset) no
+ * longer blocks. Its usage was reset at that time, the same
  * reasoning by which an unavailable reading stops holding a wait once every
  * blocking window's reset has passed (contract row G6). It also keeps
  * `nextCheckAt` from ever being in the past.
  *
  * Copilot differs in four ways; Claude and Codex are untouched by them:
- *  - only a fresh reading blocks. A stale one (a failed refresh, or older than
- *    the cache TTL) is "unknown", like an unavailable one;
+ *  - only a fresh reading blocks: an "ok" one older than the cache TTL is
+ *    "unknown" too, like a stale or unavailable one;
  *  - only a "limited" entitlement blocks. "unlimited" is "allow". "unknown" is
  *    "unknown": it lets a launch start, but it does not confirm to a waiting one
  *    that quota is available again;
@@ -55,61 +62,27 @@
  * Nothing here launches, defers or logs anything: the launch paths
  * (runner.ts / workflow.ts) call the gate and act on its decision.
  */
-import { getStoredQuotaSettings, normalizeQuotaThresholdPercent, saveStoredQuotaSettings } from "./db.ts";
+import { getEffectiveQuotaSettings, type QuotaSettings } from "./quota-settings.ts";
 import { QUOTA_DEFAULTS, isQuotaRunner, readQuota, type QuotaReading, type QuotaRunner, type QuotaWindow, type QuotaWindowKind, type ReadQuotaOptions } from "./quota.ts";
 
 // ---------------------------------------------------------------------------
-// Settings
+// Settings (quota-settings.ts; re-exported here for the callers written before
+// per-harness settings existed)
 
-export interface QuotaSettings {
-	/** False switches usage protection off: every launch is allowed without a reading. */
-	enabled: boolean;
-	/** A window blocks a launch only when its usedPercent is strictly greater than this (1–100). */
-	thresholdPercent: number;
-}
-
-/** The quota-gate settings as stored (defaults `{ enabled: true, thresholdPercent: 90 }`). */
-export function getQuotaSettings(): QuotaSettings {
-	const stored = getStoredQuotaSettings();
-	return { enabled: stored.enabled, thresholdPercent: stored.thresholdPercent };
-}
-
-/** A bad PUT /api/settings/quota body: 400 `{ error: "invalid_quota_settings" }`. */
-export class QuotaSettingsError extends Error {
-	readonly code = "invalid_quota_settings";
-	constructor(message: string) {
-		super(message);
-		this.name = "QuotaSettingsError";
-	}
-}
-
-/**
- * Validates a settings update: `enabled` (a boolean) and/or `thresholdPercent`
- * (a number from 1 to 100). At least one of them must be given; other fields
- * are ignored. Throws a QuotaSettingsError otherwise.
- */
-export function parseQuotaSettingsUpdate(body: Record<string, unknown>): Partial<QuotaSettings> {
-	const update: Partial<QuotaSettings> = {};
-	const hasEnabled = Object.prototype.hasOwnProperty.call(body, "enabled");
-	const hasThreshold = Object.prototype.hasOwnProperty.call(body, "thresholdPercent");
-	if (!hasEnabled && !hasThreshold) throw new QuotaSettingsError("give enabled and/or thresholdPercent");
-	if (hasEnabled) {
-		if (typeof body.enabled !== "boolean") throw new QuotaSettingsError("enabled must be a boolean");
-		update.enabled = body.enabled;
-	}
-	if (hasThreshold) {
-		const threshold = normalizeQuotaThresholdPercent(body.thresholdPercent);
-		if (threshold === null) throw new QuotaSettingsError("thresholdPercent must be a number from 1 to 100");
-		update.thresholdPercent = threshold;
-	}
-	return update;
-}
-
-/** Saves an update (a field left out keeps its stored value) and returns the saved settings. */
-export function saveQuotaSettings(update: Partial<QuotaSettings>): QuotaSettings {
-	const saved = saveStoredQuotaSettings(update);
-	return { enabled: saved.enabled, thresholdPercent: saved.thresholdPercent };
-}
+export {
+	QuotaSettingsError,
+	getEffectiveQuotaSettings,
+	getQuotaSettings,
+	getQuotaSettingsView,
+	parseQuotaSettingsUpdate,
+	resolveLaunchQuotaSettings,
+	saveQuotaSettings,
+	type LaunchQuotaSettings,
+	type QuotaHarnessSettings,
+	type QuotaSettings,
+	type QuotaSettingsUpdate,
+	type QuotaSettingsView,
+} from "./quota-settings.ts";
 
 // ---------------------------------------------------------------------------
 // Windows that apply to a model
@@ -172,7 +145,7 @@ export interface QuotaGateInput {
 	model?: string | null;
 	/** The runner's reading; null/undefined when none could be made (→ "unknown"). */
 	reading?: QuotaReading | null;
-	/** Defaults to the stored settings (`getQuotaSettings()`). */
+	/** Defaults to the stored settings of the runner's harness (`getEffectiveQuotaSettings(runner)`). */
 	settings?: QuotaSettings;
 	/** Defaults to the wall clock. */
 	now?: number | Date;
@@ -205,12 +178,11 @@ function resetMs(window: QuotaWindow, reading: QuotaReading): number | null {
 }
 
 /**
- * Why a Copilot reading with status "ok" or "stale" confirms nothing, or null
- * when it does. The age is counted in milliseconds, like the cache's own TTL
- * check (readQuota): a reading 60.999 s old is older than the 60 s cache.
+ * Why a Copilot reading with status "ok" confirms nothing, or null when it
+ * does. The age is counted in milliseconds, like the cache's own TTL check
+ * (readQuota): a reading 60.999 s old is older than the 60 s cache.
  */
 function copilotUnconfirmed(reading: QuotaReading, now: number): string | null {
-	if (reading.status === "stale") return `stale: ${reading.reason ?? "older than the cache"}`;
 	const ageMs = reading.fetchedAt === null ? Number.NaN : now - Date.parse(reading.fetchedAt);
 	if (!(ageMs <= QUOTA_DEFAULTS.ttlMs)) return "stale: older than the cache";
 	return reading.entitlement === "limited" || reading.entitlement === "unlimited" ? null : "entitlement unknown";
@@ -232,10 +204,10 @@ function windowLabel(window: { kind: QuotaWindowKind; scope: string | null }): s
  * default settings and clock; never throws for any reading.
  */
 export function evaluateQuotaGate(input: QuotaGateInput): QuotaGateResult {
-	const settings = input.settings ?? getQuotaSettings();
+	const runner = String(input.runner ?? "");
+	const settings = input.settings ?? getEffectiveQuotaSettings(runner);
 	const threshold = settings.thresholdPercent;
 	const now = nowMs(input.now);
-	const runner = String(input.runner ?? "");
 	const model = typeof input.model === "string" && input.model.trim() !== "" ? input.model.trim() : null;
 	const result = (decision: QuotaGateDecision, reason: string, blockingWindows: QuotaBlockingWindow[] = [], nextCheckAt: string | null = null): QuotaGateResult => ({
 		decision,
@@ -253,7 +225,10 @@ export function evaluateQuotaGate(input: QuotaGateInput): QuotaGateResult {
 	const reading = input.reading ?? null;
 	if (reading === null) return result("unknown", `${runner} quota unknown (no reading)`);
 	if (reading.runner !== runner) return result("unknown", `${runner} quota unknown (reading of another runner)`);
-	if (reading.status !== "ok" && reading.status !== "stale") {
+	// A stale reading (the last good windows after a failed refresh) confirms
+	// nothing about now: unknown, like an unavailable one, for every runner.
+	if (reading.status === "stale") return result("unknown", `${runner} quota unknown (stale: ${reading.reason ?? "older than the cache"})`);
+	if (reading.status !== "ok") {
 		return result("unknown", `${runner} quota unknown (${reading.reason ?? "unavailable"})`);
 	}
 	if (runner === "copilot") {
@@ -263,7 +238,6 @@ export function evaluateQuotaGate(input: QuotaGateInput): QuotaGateResult {
 	}
 
 	const windows = applicableWindows(reading, model).filter((window) => Number.isFinite(window.usedPercent));
-	const stale = reading.status === "stale" ? " (stale reading)" : "";
 	const blocking = windows.filter((window) => {
 		if (!(window.usedPercent > threshold)) return false;
 		if (runner === "copilot") return true;
@@ -274,7 +248,7 @@ export function evaluateQuotaGate(input: QuotaGateInput): QuotaGateResult {
 
 	if (blocking.length === 0) {
 		const summary = windows.map((window) => `${windowLabel(window)} ${formatPercent(window.usedPercent)}%`).join(", ");
-		return result("allow", `${runner} within ${threshold}%${summary ? ` (${summary})` : " (no applicable window)"}${stale}`);
+		return result("allow", `${runner} within ${threshold}%${summary ? ` (${summary})` : " (no applicable window)"}`);
 	}
 
 	const blockingWindows: QuotaBlockingWindow[] = blocking.map((window) => ({
@@ -289,7 +263,7 @@ export function evaluateQuotaGate(input: QuotaGateInput): QuotaGateResult {
 		: Math.max(now, ...(resets as number[])) + QUOTA_RECHECK_AFTER_RESET_MS;
 	const reason = blocking.some((window) => hasInvalidReset(window, reading))
 		? QUOTA_INVALID_RESET
-		: blocking.map((window) => `${runner} ${windowLabel(window)} ${formatPercent(window.usedPercent, threshold)}% > ${threshold}%`).join("; ") + stale;
+		: blocking.map((window) => `${runner} ${windowLabel(window)} ${formatPercent(window.usedPercent, threshold)}% > ${threshold}%`).join("; ");
 	return result("wait", reason, blockingWindows, new Date(nextCheckMs).toISOString());
 }
 
@@ -308,7 +282,7 @@ export interface QuotaGateCheckInput {
 	dockerToken?: boolean;
 	/** Defaults to `readQuota`. */
 	read?: QuotaReader;
-	/** Defaults to the stored settings. */
+	/** Defaults to the stored settings of the runner's harness (`getEffectiveQuotaSettings(runner)`). */
 	settings?: QuotaSettings;
 	/** Defaults to the wall clock; read after the reading arrives. */
 	clock?: () => number;
@@ -326,7 +300,7 @@ export interface QuotaGateCheck {
  * as no reading, which is "unknown" (the launch is allowed).
  */
 export async function checkQuotaGate(input: QuotaGateCheckInput): Promise<QuotaGateCheck> {
-	const settings = input.settings ?? getQuotaSettings();
+	const settings = input.settings ?? getEffectiveQuotaSettings(input.runner);
 	const clock = input.clock ?? Date.now;
 	const base = { runner: input.runner, model: input.model ?? null, settings };
 	if (!isQuotaRunner(input.runner) || !settings.enabled) {

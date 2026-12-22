@@ -189,12 +189,152 @@
 	color: var(--text-muted);
 }
 
+/* --- per harness (milestone 6, K3): one row per harness with its override
+   controls and what is in force for it. --- */
+
+.harnesses {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.harnesses > .hint {
+	margin: 0;
+}
+
+.harnessTable {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+	font-size: var(--text-sm);
+}
+
+.harnessTable th {
+	padding: var(--space-2);
+	border-bottom: 1px solid var(--border-strong);
+	text-align: left;
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
+.harnessTable thead th:nth-child(1) {
+	width: 20%;
+}
+
+.harnessTable thead th:nth-child(2),
+.harnessTable thead th:nth-child(3) {
+	width: 22%;
+}
+
+.harnessTable td,
+.harnessTable tbody th {
+	padding: var(--space-2);
+	border-bottom: 1px solid var(--border);
+	vertical-align: top;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.harnessTable .threshold {
+	width: 100%;
+}
+
+.harnessName {
+	font-weight: 600;
+	color: var(--text);
+	font-size: var(--text-sm);
+}
+
+.rowError {
+	margin: var(--space-1) 0 0;
+	font-size: var(--text-xs);
+}
+
+.inForce {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+}
+
+.effective {
+	font-weight: 600;
+	color: var(--text);
+}
+
+/* The source, as a pill like the reading status: neutral when inherited, accent when overridden. */
+.source {
+	display: inline-flex;
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--gray-200);
+	background: var(--gray-100);
+	color: var(--gray-700);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	line-height: 1.6;
+	white-space: nowrap;
+}
+
+.source_override {
+	background: var(--accent-50);
+	border-color: var(--accent-200);
+	color: var(--accent-700);
+}
+
+.offReason,
+.detail {
+	flex-basis: 100%;
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+}
+
 /* --- phone --- (keep in sync with MOBILE_QUERY in hooks/useIsMobile.ts)
    Three columns don't fit beside each other: each runner becomes a block, each
    cell a labelled line. */
 @media (max-width: 768px) {
 	.threshold {
 		max-width: none;
+	}
+
+	/* Each harness becomes a block: its name, then each control on a labelled line. */
+	.harnessTable,
+	.harnessTable tbody,
+	.harnessTable tr,
+	.harnessTable td,
+	.harnessTable tbody th {
+		display: block;
+		width: 100%;
+	}
+
+	.harnessTable thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+
+	.harnessTable tr {
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border-strong);
+	}
+
+	.harnessTable td,
+	.harnessTable tbody th {
+		padding: var(--space-1) 0;
+		border-bottom: none;
+	}
+
+	.harnessTable td::before {
+		content: attr(data-label);
+		display: block;
+		margin-bottom: 2px;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-muted);
 	}
 
 	.table,

@@ -1,37 +1,57 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { ApiError, getQuotaReadings, getQuotaSettings, saveQuotaSettings } from "../api/client.ts";
-import type { QuotaReading, QuotaSettings } from "../api/types.ts";
+import type { QuotaHarness, QuotaReading, QuotaSettings } from "../api/types.ts";
 import { requires, usePermissions } from "../hooks/usePermissions.ts";
 import {
-	aboveThresholdTitle,
-	noWindowsText,
-	parseThresholdInput,
-	quotaSettingsSaveError,
-	quotaUsageRow,
-	shortAccountKey,
-} from "../lib/quotaUsage.ts";
-import { formatUsedPercent } from "../lib/quotaWait.ts";
+	QUOTA_HARNESSES,
+	QUOTA_HARNESS_LABEL,
+	buildQuotaSettingsInput,
+	harnessEffective,
+	inheritProtectionLabel,
+	inheritThresholdPlaceholder,
+	quotaSettingsDraft,
+	type HarnessDraft,
+	type HarnessProtectionChoice,
+	type QuotaSettingsDraft,
+	type QuotaSettingsErrors,
+} from "../lib/quotaSettings.ts";
+import { aboveThresholdTitle, noWindowsText, quotaSettingsSaveError, quotaUsageRow, shortAccountKey } from "../lib/quotaUsage.ts";
 import styles from "../views/SettingsView.module.css";
 import quotaStyles from "./QuotaSection.module.css";
 import { Field } from "./Field.tsx";
 import { Switch } from "./Switch.tsx";
 import { useToast } from "./Toast.tsx";
 
+const NO_ERRORS: QuotaSettingsErrors = { harnesses: {} };
+
+/** The hub's own `message` of a refused save (K3's 400 names the field), when it sent one. */
+function refusalMessage(err: ApiError): string | null {
+	const payload = err.payload;
+	if (!payload || typeof payload !== "object") return null;
+	const message = (payload as { message?: unknown }).message;
+	return typeof message === "string" ? message : null;
+}
+
 /**
- * Settings → Quota (usage protection, milestone 3, contract row S5). Two parts:
+ * Settings → Quota (usage protection; milestone 3, contract row S5; per
+ * harness since milestone 6, contract row K3). Two parts:
  *
- * - **The settings** (GET/PUT /api/settings/quota): whether an agent launch is
- *   checked against the selected account's quota, and the threshold a window
- *   must exceed for the launch to wait. Saved by its own button like every
- *   section; an invalid threshold is refused inline and never sent, and the
- *   hub's own 400 `invalid_quota_settings` is shown inline too.
+ * - **The settings** (GET/PUT /api/settings/quota, K3 only): the global switch
+ *   and the default threshold, then one row per harness (Claude, Codex, GitHub
+ *   Copilot) with its override controls — Protection (inherit, on, off) and
+ *   Threshold % (1–100, empty = inherit) — and what is in force for it: the
+ *   effective value and its source (inherited or overridden), as the hub
+ *   reports them. Saved by its own button like every section; an invalid
+ *   threshold is refused inline under its field and nothing is sent, and the
+ *   hub's own 400 `invalid_quota_settings` (with its message) is shown inline
+ *   too. Global off disables every check and keeps every harness's values.
  * - **The usage table** (GET /api/quota): each runner's reading — status, the
  *   reason code when it is not `ok`, every window with its used % and local
  *   reset time (highlighted when it makes launches wait, by the gate's own
- *   rules), Copilot's entitlement, when it was fetched and
- *   how old it is. "Refresh" reads again past the hub's 60 s cache
- *   (?refresh=1). Read once on opening, never polled: a read can reach the
- *   provider.
+ *   rules and that harness's effective threshold), Copilot's entitlement, when
+ *   it was fetched and how old it is. "Refresh" reads again past the hub's 60 s
+ *   cache (?refresh=1). Read once on opening, never polled: a read can reach
+ *   the provider.
  *
  * Loads its own data, like Agent models. Nothing on it is a secret: a reading
  * carries no token, email, account id or raw output; the plan name and the
@@ -40,16 +60,17 @@ import { useToast } from "./Toast.tsx";
 export function QuotaSection({ disabled = false }: { disabled?: boolean }): React.JSX.Element {
 	const headingId = useId();
 	const enabledHintId = useId();
+	const harnessesHintId = useId();
+	const rowIdPrefix = useId();
 	const toast = useToast();
 	const { can } = usePermissions();
 	// The write takes the permission of pausing a workflow (docs/quota.md).
 	const canSave = can("client.workflows.execute", "client.workflows.manage");
 
 	const [saved, setSaved] = useState<QuotaSettings | null>(null);
+	const [draft, setDraft] = useState<QuotaSettingsDraft | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
-	const [enabled, setEnabled] = useState(true);
-	const [threshold, setThreshold] = useState("");
-	const [fieldError, setFieldError] = useState<string | null>(null);
+	const [errors, setErrors] = useState<QuotaSettingsErrors>(NO_ERRORS);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 
@@ -66,8 +87,7 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 				const loaded = await getQuotaSettings();
 				if (cancelled) return;
 				setSaved(loaded);
-				setEnabled(loaded.enabled);
-				setThreshold(String(loaded.thresholdPercent));
+				setDraft(quotaSettingsDraft(loaded));
 			} catch (err) {
 				if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load the quota settings.");
 			}
@@ -102,26 +122,43 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 		return () => clearInterval(timer);
 	}, []);
 
+	/** Edits the form; the error of what changed goes away, the hub's refusal too. */
+	const edit = (change: (current: QuotaSettingsDraft) => QuotaSettingsDraft, clears?: "threshold" | QuotaHarness): void => {
+		setDraft((current) => (current ? change(current) : current));
+		setSaveError(null);
+		if (clears === "threshold") setErrors((current) => ({ harnesses: current.harnesses }));
+		else if (clears) {
+			setErrors((current) => {
+				const harnesses = { ...current.harnesses };
+				delete harnesses[clears];
+				return { ...current, harnesses };
+			});
+		}
+	};
+	const editHarness = (harness: QuotaHarness, change: Partial<HarnessDraft>): void =>
+		edit((current) => ({ ...current, harnesses: { ...current.harnesses, [harness]: { ...current.harnesses[harness], ...change } } }), harness);
+
 	const save = async (ev: React.FormEvent): Promise<void> => {
 		ev.preventDefault();
+		if (!draft) return;
 		setSaveError(null);
-		const parsed = parseThresholdInput(threshold);
-		if (!parsed.ok) {
-			setFieldError(parsed.error);
+		// Invalid input is refused here, under its own field: nothing is sent.
+		const built = buildQuotaSettingsInput(draft);
+		if (!built.ok) {
+			setErrors(built.errors);
 			return;
 		}
-		setFieldError(null);
+		setErrors(NO_ERRORS);
 		setSaving(true);
 		try {
-			const next = await saveQuotaSettings({ enabled, thresholdPercent: parsed.value });
+			const next = await saveQuotaSettings(built.input);
 			setSaved(next);
-			setEnabled(next.enabled);
-			setThreshold(String(next.thresholdPercent));
+			setDraft(quotaSettingsDraft(next));
 			toast.success("Quota settings saved.");
 		} catch (err) {
 			setSaveError(
 				err instanceof ApiError
-					? quotaSettingsSaveError(err.status, err.message)
+					? quotaSettingsSaveError(err.status, err.message, refusalMessage(err))
 					: `Could not save the quota settings: ${err instanceof Error ? err.message : String(err)}.`,
 			);
 		} finally {
@@ -129,9 +166,13 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 		}
 	};
 
-	const savedThreshold = saved?.thresholdPercent ?? null;
-	const rows = (readings ?? []).map((r) => quotaUsageRow(r, savedThreshold, receivedAt, now));
-	const locked = disabled || saving || saved === null;
+	// Each runner's windows are highlighted against ITS harness's effective (saved) threshold.
+	const rows = (readings ?? []).map((r) => {
+		const harness = saved?.harnesses[r.runner] ?? null;
+		return { row: quotaUsageRow(r, harness?.effectiveThreshold ?? null, receivedAt, now), harness };
+	});
+	const locked = disabled || saving || saved === null || draft === null;
+	const enabled = draft?.enabled ?? true;
 
 	return (
 		<section className={styles.section} aria-labelledby={headingId} data-quota-settings>
@@ -140,8 +181,8 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 			</h3>
 			<p className="hint" data-quota-help>
 				Before an agent launch on Claude, Codex or Copilot, the hub reads the selected account&rsquo;s quota. When a usage
-				window is above the threshold, the launch waits (Quota wait) and resumes by itself once the window is back
-				under it. An unavailable reading never blocks a launch: unknown is not a limit.
+				window is above the threshold of that harness, the launch waits (Quota wait) and resumes by itself once the window
+				is back under it. A stale or unavailable reading never blocks a launch: unknown is not a limit.
 			</p>
 
 			{loadError && (
@@ -156,16 +197,13 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 						<span className="label">Enabled</span>
 						<p className="hint" id={enabledHintId}>
 							{enabled
-								? "On — launches wait while the account is above the threshold."
-								: "Off — every launch goes ahead without reading the quota."}
+								? "On — launches wait while the account is above its harness's threshold."
+								: "Off — every launch goes ahead without reading the quota. Each harness keeps its own settings for when it is back on."}
 						</p>
 					</div>
 					<Switch
 						checked={enabled}
-						onChange={(next) => {
-							setEnabled(next);
-							setSaveError(null);
-						}}
+						onChange={(next) => edit((current) => ({ ...current, enabled: next }))}
 						label="Usage protection enabled"
 						describedBy={enabledHintId}
 						disabled={locked}
@@ -173,9 +211,9 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 				</div>
 
 				<Field
-					label="Threshold %"
-					hint="From 1 to 100. A window strictly above it makes launches wait (at 90, 90% is allowed and 90.4% waits)."
-					{...(fieldError ? { error: fieldError } : {})}
+					label="Default threshold %"
+					hint="A whole number from 1 to 100, used by every harness that inherits it. A window strictly above it makes launches wait (at 90, 90% is allowed and 91% waits)."
+					{...(errors.threshold ? { error: errors.threshold } : {})}
 				>
 					{(props) => (
 						<input
@@ -184,20 +222,110 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 							className={`input ${quotaStyles.threshold}`}
 							min={1}
 							max={100}
-							step="any"
-							inputMode="decimal"
-							value={threshold}
+							step={1}
+							inputMode="numeric"
+							value={draft?.threshold ?? ""}
 							onChange={(ev) => {
-								setThreshold(ev.target.value);
-								if (fieldError) setFieldError(null);
-								if (saveError) setSaveError(null);
+								const text = ev.target.value;
+								edit((current) => ({ ...current, threshold: text }), "threshold");
 							}}
-							aria-invalid={fieldError ? true : undefined}
+							aria-invalid={errors.threshold ? true : undefined}
 							disabled={locked}
 							data-quota-threshold
 						/>
 					)}
 				</Field>
+
+				<div className={quotaStyles.harnesses} data-quota-harnesses>
+					<h4 className={quotaStyles.usageTitle}>Per harness</h4>
+					<p className="hint" id={harnessesHintId}>
+						Each harness can switch protection off on its own or use its own threshold; Inherit uses the global value.
+						&ldquo;In force&rdquo; is what launches on that harness are checked with now (after Save, the new values).
+					</p>
+					<table className={quotaStyles.harnessTable} aria-describedby={harnessesHintId}>
+						<thead>
+							<tr>
+								<th scope="col">Harness</th>
+								<th scope="col">Protection</th>
+								<th scope="col">Threshold %</th>
+								<th scope="col">In force</th>
+							</tr>
+						</thead>
+						<tbody>
+							{QUOTA_HARNESSES.map((harness) => {
+								const label = QUOTA_HARNESS_LABEL[harness];
+								const row = draft?.harnesses[harness] ?? { protection: "inherit" as const, threshold: "" };
+								const error = errors.harnesses[harness];
+								const errorId = `${rowIdPrefix}-${harness}-error`;
+								const inForce = saved ? harnessEffective(saved, saved.harnesses[harness]) : null;
+								return (
+									<tr key={harness} data-quota-harness={harness}>
+										<th scope="row" data-label="Harness" className={quotaStyles.harnessName}>
+											{label}
+										</th>
+										<td data-label="Protection">
+											<select
+												className="input"
+												value={row.protection}
+												onChange={(ev) => editHarness(harness, { protection: ev.target.value as HarnessProtectionChoice })}
+												aria-label={`${label} protection`}
+												disabled={locked}
+												data-quota-harness-protection
+											>
+												<option value="inherit">{inheritProtectionLabel(enabled)}</option>
+												<option value="on">On</option>
+												<option value="off">Off</option>
+											</select>
+										</td>
+										<td data-label="Threshold %">
+											<input
+												type="number"
+												className={`input ${quotaStyles.threshold}`}
+												min={1}
+												max={100}
+												step={1}
+												inputMode="numeric"
+												placeholder={inheritThresholdPlaceholder(draft?.threshold ?? "")}
+												value={row.threshold}
+												onChange={(ev) => editHarness(harness, { threshold: ev.target.value })}
+												aria-label={`${label} threshold %`}
+												aria-invalid={error ? true : undefined}
+												aria-describedby={error ? errorId : undefined}
+												disabled={locked}
+												data-quota-harness-threshold
+											/>
+											{error && (
+												<p className={`msg msg--error ${quotaStyles.rowError}`} id={errorId} role="alert" data-quota-harness-error>
+													{label}: {error}
+												</p>
+											)}
+										</td>
+										<td data-label="In force">
+											{inForce ? (
+												<div className={quotaStyles.inForce}>
+													<span className={quotaStyles.effective} data-quota-effective>
+														{inForce.value}
+													</span>
+													<span
+														className={`${quotaStyles.source} ${saved?.harnesses[harness].source === "override" ? quotaStyles.source_override : ""}`}
+														data-quota-source={saved?.harnesses[harness].source}
+														title={inForce.detail}
+													>
+														{inForce.sourceLabel}
+													</span>
+													{inForce.offReason && <span className={quotaStyles.offReason}>{inForce.offReason}</span>}
+													<span className={quotaStyles.detail}>{inForce.detail}</span>
+												</div>
+											) : (
+												<span className="hint">—</span>
+											)}
+										</td>
+									</tr>
+								);
+							})}
+						</tbody>
+					</table>
+				</div>
 
 				{saveError && (
 					<p className="msg msg--error" role="alert" data-quota-save-error>
@@ -217,7 +345,7 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 					</button>
 					{saved && (
 						<span className="hint">
-							Saved: {saved.enabled ? "on" : "off"}, threshold {formatUsedPercent(saved.thresholdPercent)}
+							Saved: {saved.enabled ? "on" : "off"}, default threshold {saved.threshold}%
 						</span>
 					)}
 				</div>
@@ -257,7 +385,7 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 							</tr>
 						</thead>
 						<tbody>
-							{rows.map((row) => (
+							{rows.map(({ row, harness }) => (
 								<tr key={row.runner} data-quota-runner={row.runner} data-quota-status={row.status}>
 									<td data-label="Runner">
 										<div className={quotaStyles.runner}>
@@ -303,8 +431,8 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 														key={`${w.name}:${i}`}
 														className={`${quotaStyles.window} ${w.above ? quotaStyles.windowAbove : ""}`}
 														title={
-															w.above && saved !== null
-																? aboveThresholdTitle(saved.thresholdPercent, saved.enabled)
+															w.above && harness !== null
+																? aboveThresholdTitle(harness.effectiveThreshold, harness.effectiveEnabled)
 																: undefined
 														}
 														data-quota-window={w.name}

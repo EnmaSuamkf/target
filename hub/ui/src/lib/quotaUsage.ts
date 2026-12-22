@@ -18,27 +18,33 @@ import { formatUsedPercent, quotaDateTime, quotaWindowName } from "./quotaWait.t
 // --- the threshold field -------------------------------------------------------
 
 /**
- * The Threshold % field as typed → the number to save, or the inline error to
- * show instead (and nothing is sent). Mirrors the hub's rule: a number from 1
- * to 100, fractions allowed (`normalizeQuotaThresholdPercent`).
+ * A threshold field as typed → the number to save, or the inline error to show
+ * instead (and nothing is sent). Mirrors the hub's rule for a saved threshold
+ * (milestone 6, `normalizeQuotaThreshold`): a whole number from 1 to 100.
  */
 export function parseThresholdInput(text: string): { ok: true; value: number } | { ok: false; error: string } {
 	const trimmed = text.trim();
 	if (trimmed === "") return { ok: false, error: "Enter a threshold from 1 to 100." };
 	// Number("") and Number(" ") are 0, and Number("0x10") is 16: only plain
 	// decimal numbers are accepted.
-	if (!/^[+]?(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return { ok: false, error: "The threshold must be a number from 1 to 100." };
+	if (!/^[+]?(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return { ok: false, error: "The threshold must be a whole number from 1 to 100." };
 	const value = Number(trimmed);
 	if (!Number.isFinite(value) || value < 1 || value > 100) {
 		return { ok: false, error: "The threshold must be from 1 to 100 (a window above it makes launches wait)." };
 	}
+	if (!Number.isInteger(value)) return { ok: false, error: "The threshold must be a whole number from 1 to 100 (no decimals)." };
 	return { ok: true, value };
 }
 
-/** The inline error for a refused save (the hub's `error` code and HTTP status). */
-export function quotaSettingsSaveError(status: number, code: string): string {
+/**
+ * The inline error for a refused save: the HTTP status, the hub's `error` code
+ * and, for a 400, the hub's own `message` naming the field when it sent one.
+ */
+export function quotaSettingsSaveError(status: number, code: string, message?: string | null): string {
 	if (status === 400 && code === "invalid_quota_settings") {
-		return "The hub refused these settings (invalid_quota_settings): the threshold must be a number from 1 to 100.";
+		return typeof message === "string" && message.trim() !== ""
+			? `The hub refused these settings (invalid_quota_settings): ${message.trim()}.`
+			: "The hub refused these settings (invalid_quota_settings): a threshold must be a whole number from 1 to 100.";
 	}
 	if (status === 403) return "Your role does not allow this (requires client.workflows.execute or client.workflows.manage).";
 	if (status === 401) return "Log in again: the admin token is missing or invalid.";
@@ -51,8 +57,8 @@ export function quotaSettingsSaveError(status: number, code: string): string {
 /**
  * Whether a window is above the threshold — the gate's own rule: strictly
  * greater, on the unrounded value (at 90, 90 is not above and 90.4 is). Only a
- * window of an `ok` or `stale` reading is a confirmed limit; an `unavailable`
- * reading has no windows and never blocks.
+ * window of an `ok` reading is a confirmed limit: a `stale` one (the last good
+ * windows) and an `unavailable` one (no windows) never block.
  */
 export function windowAboveThreshold(usedPercent: number, thresholdPercent: number | null | undefined): boolean {
 	if (thresholdPercent === null || thresholdPercent === undefined || !Number.isFinite(thresholdPercent)) return false;
@@ -104,10 +110,11 @@ function hasInvalidReset(reading: QuotaReading, window: QuotaReadingWindow): boo
 const COPILOT_FRESH_MAX_SECONDS = 60;
 
 /**
- * Whether this window makes launches wait, by the gate's rules. Claude and
- * Codex: above the threshold and not yet reset. Copilot: above the threshold in
- * a reading that is still fresh now (`ageSeconds`, aged live: a stale one never
- * blocks), whatever its reset time says.
+ * Whether this window makes launches wait, by the gate's rules. Only an `ok`
+ * reading blocks: a `stale` one never does, for any runner. Claude and Codex:
+ * above the threshold and not yet reset. Copilot: above the threshold in a
+ * reading that is still fresh now (`ageSeconds`, aged live), whatever its reset
+ * time says.
  */
 function windowBlocks(
 	reading: QuotaReading,
@@ -117,8 +124,9 @@ function windowBlocks(
 	ageSeconds: number | null,
 ): boolean {
 	if (!windowAboveThreshold(window.usedPercent, thresholdPercent)) return false;
+	if (reading.status !== "ok") return false;
 	if (reading.runner !== "copilot") return !windowResetPassed(window.resetsAt, nowMs);
-	return reading.status === "ok" && ageSeconds !== null && ageSeconds <= COPILOT_FRESH_MAX_SECONDS;
+	return ageSeconds !== null && ageSeconds <= COPILOT_FRESH_MAX_SECONDS;
 }
 
 // --- age -----------------------------------------------------------------------------

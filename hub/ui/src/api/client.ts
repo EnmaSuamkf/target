@@ -1315,15 +1315,20 @@ export async function recheckQuotaWait(workflowId: string): Promise<QuotaRecheck
 	});
 }
 
-/** Settings → Quota: whether launches are checked against the account's quota, and the threshold. */
+/**
+ * Settings → Quota (contract row K3): the global switch and default threshold,
+ * and each harness's overrides with its effective values and their source.
+ */
 export async function getQuotaSettings(): Promise<QuotaSettings> {
 	return await request<QuotaSettings>("/api/settings/quota");
 }
 
 /**
- * Saves the quota settings (either or both fields). A bad value saves nothing
- * and answers 400 `invalid_quota_settings`; the write needs the permission of
- * pausing a workflow (client.workflows.execute or manage).
+ * Saves the quota settings (K3: any part of `{ enabled, threshold, harnesses }`;
+ * null on a harness field = inherit). A bad value saves nothing and answers 400
+ * `invalid_quota_settings` with a `message`; the write needs the permission of
+ * pausing a workflow (client.workflows.execute or manage). A change re-evaluates
+ * the pending quota waits it affects, on the hub, after the answer.
  */
 export async function saveQuotaSettings(input: QuotaSettingsInput): Promise<QuotaSettings> {
 	return await request<QuotaSettings>("/api/settings/quota", {

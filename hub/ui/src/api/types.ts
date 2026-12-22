@@ -424,6 +424,8 @@ export interface QuotaWaitOperation {
 export interface QuotaWait {
 	id: string;
 	runner: QuotaRunner;
+	/** The harness whose usage-protection settings deferred the launch (its effective runner; K3). */
+	harness: QuotaRunner;
 	model: string | null;
 	/** An opaque hash of the account, never an email or an id. */
 	accountKey: string | null;
@@ -433,6 +435,8 @@ export interface QuotaWait {
 	/** One line, e.g. "claude five_hour 91% > 90%". */
 	reason: string;
 	thresholdPercent: number;
+	/** The harness's effective threshold the wait was last checked against (= thresholdPercent; K3). */
+	effectiveThreshold: number;
 	blockingWindows: QuotaBlockingWindow[];
 	since: string;
 	lastCheckAt: string;
@@ -441,16 +445,43 @@ export interface QuotaWait {
 	pausedByOperator: boolean;
 }
 
-/** Settings → Quota (GET/PUT /api/settings/quota, contract row G4). */
-export interface QuotaSettings {
-	/** False switches usage protection off: every launch goes ahead without a reading. */
-	enabled: boolean;
-	/** A window blocks a launch only when its usedPercent is strictly above this (1–100, fractions allowed). */
-	thresholdPercent: number;
+/** A harness with its own usage-protection settings: the runners with quota readings (K3). */
+export type QuotaHarness = QuotaRunner;
+
+/** Whether a harness's effective values come from its own overrides or all from the global ones (K3). */
+export type QuotaSettingsSource = "override" | "inherit";
+
+/** One harness in GET /api/settings/quota (contract row K3). */
+export interface QuotaHarnessSettings {
+	/** The harness's own switch; null = inherit the global one. */
+	enabled: boolean | null;
+	/** The harness's own threshold (an integer from 1 to 100); null = inherit the global default. */
+	threshold: number | null;
+	/** Whether launches on this harness are checked: false whenever the global switch is off. */
+	effectiveEnabled: boolean;
+	/** The threshold launches on this harness are checked against. */
+	effectiveThreshold: number;
+	/** "override" when the harness sets enabled and/or threshold itself; "inherit" when both are null. */
+	source: QuotaSettingsSource;
 }
 
-/** PUT /api/settings/quota: either or both fields (a left-out one keeps its stored value). */
-export type QuotaSettingsInput = Partial<QuotaSettings>;
+/** Settings → Quota: GET /api/settings/quota and the PUT answer (contract row K3). */
+export interface QuotaSettings {
+	/** The global switch. Off: every launch goes ahead without a reading, the per-harness values are kept. */
+	enabled: boolean;
+	/** The global default threshold (90 initially): a window blocks a launch only when strictly above it. */
+	threshold: number;
+	/** The same value as `threshold`, for clients written before K3. The UI reads `threshold`. */
+	thresholdPercent: number;
+	harnesses: Record<QuotaHarness, QuotaHarnessSettings>;
+}
+
+/** PUT /api/settings/quota (K3): any part; a field left out keeps its stored value, null on a harness field = inherit. */
+export interface QuotaSettingsInput {
+	enabled?: boolean;
+	threshold?: number;
+	harnesses?: Partial<Record<QuotaHarness, { enabled?: boolean | null; threshold?: number | null }>>;
+}
 
 /** Why a reading is not `ok` (docs/quota.md "Reason codes"): always "unknown", never "limited". */
 export type QuotaReason =

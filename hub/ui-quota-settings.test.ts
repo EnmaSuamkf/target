@@ -29,7 +29,21 @@ const {
 	windowResetPassed,
 } = await import("./ui/src/lib/quotaUsage.ts");
 const { quotaDateTime } = await import("./ui/src/lib/quotaWait.ts");
-const { normalizeQuotaThresholdPercent } = await import("./db.ts");
+const {
+	QUOTA_HARNESSES,
+	QUOTA_HARNESS_LABEL,
+	buildQuotaSettingsInput,
+	harnessDraft,
+	harnessEffective,
+	hasQuotaSettingsErrors,
+	inheritProtectionLabel,
+	inheritThresholdPlaceholder,
+	parseHarnessThreshold,
+	quotaSettingsDraft,
+} = await import("./ui/src/lib/quotaSettings.ts");
+const { normalizeQuotaThreshold } = await import("./db.ts");
+const { quotaSettingsView } = await import("./quota-settings.ts");
+type QuotaSettings = import("./ui/src/api/types.ts").QuotaSettings;
 
 const uiRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "ui", "src");
 const read = (rel: string): string => fs.readFileSync(path.join(uiRoot, rel), "utf8");
@@ -56,33 +70,39 @@ function reading(over: Partial<QuotaReading> = {}): QuotaReading {
 
 // --- threshold validation ----------------------------------------------------------
 
-test("the threshold field: 1 to 100 (fractions allowed) is sent; empty, 0, 101 and non-numbers are refused inline", () => {
+test("the threshold field: a whole number from 1 to 100 is sent; empty, 0, 101, 90.5 and non-numbers are refused inline", () => {
 	assert.deepEqual(parseThresholdInput("90"), { ok: true, value: 90 });
 	assert.deepEqual(parseThresholdInput(" 85 "), { ok: true, value: 85 });
 	assert.deepEqual(parseThresholdInput("1"), { ok: true, value: 1 });
 	assert.deepEqual(parseThresholdInput("100"), { ok: true, value: 100 });
-	assert.deepEqual(parseThresholdInput("87.5"), { ok: true, value: 87.5 });
-	for (const bad of ["", "   ", "0", "101", "100.01", "0.5", "-5", "abc", "9o", "1e2", "0x10", "Infinity", "NaN"]) {
+	assert.deepEqual(parseThresholdInput("90.0"), { ok: true, value: 90 }, "a whole number written with a zero decimal");
+	assert.match((parseThresholdInput("90.5") as { error: string }).error, /whole number from 1 to 100/);
+	for (const bad of ["", "   ", "0", "101", "100.01", "0.5", "87.5", "90.5", "-5", "abc", "9o", "1e2", "0x10", "Infinity", "NaN"]) {
 		const result = parseThresholdInput(bad);
 		assert.equal(result.ok, false, `"${bad}" is refused`);
 		assert.ok(!result.ok && result.error.length > 0, `"${bad}" has an inline error`);
 	}
 	assert.equal((parseThresholdInput("") as { error: string }).error, "Enter a threshold from 1 to 100.");
 	assert.match((parseThresholdInput("101") as { error: string }).error, /from 1 to 100/);
-	// The same rule as the hub's: whatever the field sends, the hub accepts.
-	for (const text of ["1", "50", "87.5", "100"]) {
+	// The same rule as the hub's for a saved threshold: whatever the field sends, the hub accepts, and nothing it refuses.
+	for (const text of ["1", "50", "85", "100"]) {
 		const parsed = parseThresholdInput(text);
-		assert.ok(parsed.ok && normalizeQuotaThresholdPercent(parsed.value) === parsed.value, text);
+		assert.ok(parsed.ok && normalizeQuotaThreshold(parsed.value) === parsed.value, text);
 	}
-	for (const text of ["0", "101", "0.99"]) {
+	for (const text of ["0", "101", "0.99", "90.5", "87.5"]) {
 		assert.equal(parseThresholdInput(text).ok, false, text);
-		assert.equal(normalizeQuotaThresholdPercent(Number(text)), null, text);
+		assert.equal(normalizeQuotaThreshold(Number(text)), null, text);
 	}
 });
 
 test("a refused save is explained inline: the hub's 400 invalid_quota_settings, a missing permission, the rest", () => {
 	assert.match(quotaSettingsSaveError(400, "invalid_quota_settings"), /invalid_quota_settings/);
-	assert.match(quotaSettingsSaveError(400, "invalid_quota_settings"), /from 1 to 100/);
+	assert.match(quotaSettingsSaveError(400, "invalid_quota_settings"), /whole number from 1 to 100/);
+	// The hub's own message (K3: it names the field) is shown when it sent one.
+	assert.equal(
+		quotaSettingsSaveError(400, "invalid_quota_settings", "harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 101)"),
+		"The hub refused these settings (invalid_quota_settings): harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 101).",
+	);
 	assert.match(quotaSettingsSaveError(403, "forbidden"), /client\.workflows\.execute or client\.workflows\.manage/);
 	assert.match(quotaSettingsSaveError(401, "login_required"), /Log in again/);
 	assert.equal(quotaSettingsSaveError(0, "Failed to fetch"), "The hub did not answer (Failed to fetch).");
@@ -108,7 +128,12 @@ test("the highlight's tooltip follows the saved Enabled: launches wait only whil
 	assert.match(off, /usage protection is off: launches are not held/);
 	assert.doesNotMatch(off, /launches on this account wait/, "with protection off the gate lets them through");
 	const section = read("components/QuotaSection.tsx");
-	assert.match(section, /aboveThresholdTitle\(saved\.thresholdPercent, saved\.enabled\)/, "the saved settings, not the unsaved form");
+	assert.match(
+		section,
+		/aboveThresholdTitle\(harness\.effectiveThreshold, harness\.effectiveEnabled\)/,
+		"each runner's SAVED effective values (K3), not the unsaved form",
+	);
+	assert.match(section, /const harness = saved\?\.harnesses\[r\.runner\] \?\? null;/);
 });
 
 test("the highlight follows the gate: a window whose own reset time has passed no longer blocks", () => {
@@ -199,7 +224,7 @@ test("a stale row keeps its windows and says why; an unavailable row has none an
 	assert.equal(stale.reason, "timeout");
 	assert.equal(stale.reasonText, "The provider did not answer in time.");
 	assert.equal(stale.windows.length, 2, "the last good windows are still shown");
-	assert.equal(stale.windows[1]?.above, true, "a stale window above the threshold is a confirmed limit");
+	assert.equal(stale.windows[1]?.above, false, "a stale window above the threshold is not highlighted: the gate never blocks on a stale reading");
 	assert.equal(stale.age, "6 min ago");
 
 	const unavailable = quotaUsageRow(
@@ -298,29 +323,46 @@ test("the copilot highlight follows its gate: an unusable or passed reset time s
 
 // --- the component, at source level -----------------------------------------------------
 
-test("Settings shows a Quota section: Enabled, Threshold %, Save through PUT, the help line, the usage table and Refresh", () => {
+test("Settings shows a Quota section: Enabled, the default threshold, one row per harness, Save through PUT (K3), the help line, the usage table and Refresh", () => {
 	const settings = read("views/SettingsView.tsx");
 	assert.match(settings, /import \{ QuotaSection \} from "\.\.\/components\/QuotaSection\.tsx";/);
 	assert.match(settings, /<QuotaSection disabled=\{busy\} \/>/);
 
 	const section = read("components/QuotaSection.tsx");
 	assert.match(section, />\s*Quota\s*</, "titled Quota");
+	// The global switch and the default threshold.
 	assert.match(section, /<span className="label">Enabled<\/span>/);
 	assert.match(section, /<Switch[\s\S]*?checked=\{enabled\}/);
-	assert.match(section, /label="Threshold %"/);
-	assert.match(section, /type="number"[\s\S]*?min=\{1\}[\s\S]*?max=\{100\}/);
-	// Invalid input is refused before anything is sent.
-	assert.match(section, /const parsed = parseThresholdInput\(threshold\);\s*if \(!parsed\.ok\) \{\s*setFieldError\(parsed\.error\);\s*return;\s*\}/);
-	assert.match(section, /saveQuotaSettings\(\{ enabled, thresholdPercent: parsed\.value \}\)/);
-	assert.match(section, /quotaSettingsSaveError\(err\.status, err\.message\)/, "the hub's 400 is shown inline");
+	assert.match(section, /label="Default threshold %"/);
+	assert.match(section, /type="number"[\s\S]*?min=\{1\}[\s\S]*?max=\{100\}[\s\S]*?step=\{1\}/);
+	// One row per harness: Protection (inherit/on/off), Threshold % (empty = inherit), In force (effective value and source).
+	assert.match(section, /QUOTA_HARNESSES\.map\(\(harness\) =>/);
+	assert.match(section, /<tr key=\{harness\} data-quota-harness=\{harness\}>/);
+	assert.match(section, /<option value="inherit">\{inheritProtectionLabel\(enabled\)\}<\/option>\s*<option value="on">On<\/option>\s*<option value="off">Off<\/option>/);
+	assert.match(section, /placeholder=\{inheritThresholdPlaceholder\(draft\?\.threshold \?\? ""\)\}/);
+	assert.match(section, /const inForce = saved \? harnessEffective\(saved, saved\.harnesses\[harness\]\) : null;/, "In force = the SAVED effective values");
+	for (const hook of ["data-quota-harnesses", "data-quota-harness-protection", "data-quota-harness-threshold", "data-quota-harness-error", "data-quota-effective", "data-quota-source"]) {
+		assert.ok(section.includes(hook), hook);
+	}
+	for (const column of ["Harness", "Protection", "Threshold %", "In force"]) assert.ok(section.includes(`<th scope="col">${column}</th>`), column);
+	// Invalid input is refused before anything is sent, under its own field.
+	assert.match(section, /const built = buildQuotaSettingsInput\(draft\);\s*if \(!built\.ok\) \{\s*setErrors\(built\.errors\);\s*return;\s*\}/);
+	assert.match(section, /saveQuotaSettings\(built\.input\)/, "only the K3 body built from the form is sent");
+	assert.match(section, /setSaved\(next\);\s*setDraft\(quotaSettingsDraft\(next\)\);/, "the form follows what the hub saved");
+	assert.match(section, /errors\.threshold \? \{ error: errors\.threshold \}/);
+	assert.match(section, /\{label\}: \{error\}/, "a harness row's error names the harness");
+	assert.match(section, /quotaSettingsSaveError\(err\.status, err\.message, refusalMessage\(err\)\)/, "the hub's 400 is shown inline, with its message");
 	assert.match(section, /data-quota-save-error/);
-	assert.match(section, /An unavailable reading never blocks a launch/);
+	assert.match(section, /A stale or unavailable reading never blocks a launch/);
 	assert.match(section, /the launch waits/);
+	// K3 only: the form never reads or writes the old `thresholdPercent`.
+	assert.doesNotMatch(section, /thresholdPercent/);
+	assert.doesNotMatch(read("lib/quotaSettings.ts"), /thresholdPercent/);
 	// The table and its Refresh.
 	assert.match(section, /getQuotaReadings\(\{ refresh \}\)/);
 	assert.match(section, /onClick=\{\(\) => void readUsage\(true\)\}/);
 	assert.match(section, /\{reading \? "Refreshing…" : "Refresh"\}/);
-	assert.match(section, /quotaUsageRow\(r, savedThreshold, receivedAt, now\)/, "highlighted against the SAVED threshold");
+	assert.match(section, /quotaUsageRow\(r, harness\?\.effectiveThreshold \?\? null, receivedAt, now\)/, "highlighted against the harness's SAVED effective threshold");
 	for (const hook of ["data-quota-usage", "data-quota-status", "data-quota-reason", "data-quota-window", "data-quota-above", "data-quota-fetched", "data-quota-age", "data-quota-entitlement"]) {
 		assert.ok(section.includes(hook), hook);
 	}
@@ -335,4 +377,134 @@ test("Settings shows a Quota section: Enabled, Threshold %, Save through PUT, th
 	assert.match(css, /@media \(max-width: 768px\)[\s\S]*\.table td \{\s*display: block;/, "the table stacks on a phone");
 	assert.match(css, /\.status_unavailable \{[\s\S]*?--gray-/, "unavailable is neutral, not an alarm");
 	assert.match(css, /\.windowAbove \{/);
+	assert.match(css, /@media \(max-width: 768px\)[\s\S]*\.harnessTable td,\s*\.harnessTable tbody th \{\s*display: block;/, "the harness rows stack on a phone");
+	assert.match(css, /\.source_override \{/);
+});
+
+// --- per harness (milestone 6, K3) -------------------------------------------------
+
+/** A K3 object built by the hub's own resolution (quota-settings.ts), so the UI is driven with what the hub sends. */
+function k3(over: { enabled?: boolean; thresholdPercent?: number; harnesses?: Partial<Record<"claude" | "codex" | "copilot", { enabled: boolean | null; threshold: number | null }>> } = {}): QuotaSettings {
+	const inherit = { enabled: null, threshold: null };
+	return quotaSettingsView({
+		enabled: over.enabled ?? true,
+		thresholdPercent: over.thresholdPercent ?? 90,
+		harnesses: { claude: { ...inherit }, codex: { ...inherit }, copilot: { ...inherit }, ...over.harnesses },
+	}) as QuotaSettings;
+}
+
+test("the rows: Claude, Codex and GitHub Copilot, in that order; the form starts from what the hub saved", () => {
+	assert.deepEqual([...QUOTA_HARNESSES], ["claude", "codex", "copilot"]);
+	assert.deepEqual(QUOTA_HARNESSES.map((h) => QUOTA_HARNESS_LABEL[h]), ["Claude", "Codex", "GitHub Copilot"]);
+	assert.deepEqual(harnessDraft({ enabled: null, threshold: null }), { protection: "inherit", threshold: "" });
+	assert.deepEqual(harnessDraft({ enabled: true, threshold: 85 }), { protection: "on", threshold: "85" });
+	assert.deepEqual(harnessDraft({ enabled: false, threshold: null }), { protection: "off", threshold: "" });
+	assert.deepEqual(quotaSettingsDraft(k3({ thresholdPercent: 80, harnesses: { claude: { enabled: null, threshold: 85 }, copilot: { enabled: false, threshold: null } } })), {
+		enabled: true,
+		threshold: "80",
+		harnesses: {
+			claude: { protection: "inherit", threshold: "85" },
+			codex: { protection: "inherit", threshold: "" },
+			copilot: { protection: "off", threshold: "" },
+		},
+	});
+	assert.equal(inheritProtectionLabel(true), "Inherit (on)");
+	assert.equal(inheritProtectionLabel(false), "Inherit (off)");
+	assert.equal(inheritThresholdPlaceholder("90"), "Inherit (90)");
+	assert.equal(inheritThresholdPlaceholder("abc"), "Inherit");
+});
+
+test("a harness threshold: empty inherits (null); 1 and 100 accepted; 0, 101, 90.5 refused with a message", () => {
+	assert.deepEqual(parseHarnessThreshold(""), { ok: true, value: null });
+	assert.deepEqual(parseHarnessThreshold("  "), { ok: true, value: null });
+	assert.deepEqual(parseHarnessThreshold("1"), { ok: true, value: 1 });
+	assert.deepEqual(parseHarnessThreshold("100"), { ok: true, value: 100 });
+	for (const bad of ["0", "101", "90.5", "abc", "-1"]) {
+		const parsed = parseHarnessThreshold(bad);
+		assert.equal(parsed.ok, false, bad);
+		assert.match((parsed as { error: string }).error, /Leave it empty to inherit the default\.$/, bad);
+	}
+});
+
+test("Save sends the whole K3 body; an invalid value anywhere is shown under its field and nothing is sent", () => {
+	const draft = quotaSettingsDraft(k3());
+	const built = buildQuotaSettingsInput({
+		...draft,
+		threshold: "88",
+		harnesses: {
+			claude: { protection: "inherit", threshold: "85" },
+			codex: { protection: "inherit", threshold: "" },
+			copilot: { protection: "off", threshold: "" },
+		},
+	});
+	assert.deepEqual(built, {
+		ok: true,
+		input: {
+			enabled: true,
+			threshold: 88,
+			harnesses: {
+				claude: { enabled: null, threshold: 85 },
+				codex: { enabled: null, threshold: null },
+				copilot: { enabled: false, threshold: null },
+			},
+		},
+	});
+	assert.ok(built.ok && !("thresholdPercent" in built.input), "K3 names only");
+	// Explicit on with a threshold.
+	const on = buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, codex: { protection: "on", threshold: "95" } } });
+	assert.ok(on.ok);
+	assert.deepEqual(on.input.harnesses.codex, { enabled: true, threshold: 95 });
+
+	// Invalid: every bad field gets its own message; nothing to send.
+	const bad = buildQuotaSettingsInput({
+		...draft,
+		threshold: "101",
+		harnesses: { ...draft.harnesses, claude: { protection: "inherit", threshold: "0" }, copilot: { protection: "on", threshold: "90.5" } },
+	});
+	assert.equal(bad.ok, false);
+	assert.ok(!bad.ok);
+	assert.match(bad.errors.threshold ?? "", /from 1 to 100/);
+	assert.match(bad.errors.harnesses.claude ?? "", /from 1 to 100/);
+	assert.match(bad.errors.harnesses.copilot ?? "", /whole number/);
+	assert.equal(bad.errors.harnesses.codex, undefined, "the valid row has no error");
+	assert.equal(hasQuotaSettingsErrors(bad.errors), true);
+	assert.equal(hasQuotaSettingsErrors({ harnesses: {} }), false);
+	// One bad row alone blocks the save too.
+	const oneBad = buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, codex: { protection: "inherit", threshold: "101" } } });
+	assert.equal(oneBad.ok, false);
+});
+
+test("In force: each row's effective value and source, from the saved settings (K3)", () => {
+	const saved = k3({ harnesses: { claude: { enabled: null, threshold: 85 }, copilot: { enabled: false, threshold: null } } });
+	assert.deepEqual(harnessEffective(saved, saved.harnesses.claude), {
+		value: "On · 85%",
+		offReason: null,
+		sourceLabel: "Overridden",
+		detail: "protection inherited · threshold overridden (85%)",
+	});
+	assert.deepEqual(harnessEffective(saved, saved.harnesses.codex), {
+		value: "On · 90%",
+		offReason: null,
+		sourceLabel: "Inherited",
+		detail: "protection inherited · threshold inherited (90%)",
+	});
+	const copilot = harnessEffective(saved, saved.harnesses.copilot);
+	assert.equal(copilot.value, "Off");
+	assert.equal(copilot.offReason, "switched off for this harness");
+	assert.equal(copilot.sourceLabel, "Overridden");
+	// Global off: every row is off, each keeps its own values.
+	const off = k3({ enabled: false, harnesses: { claude: { enabled: null, threshold: 85 } } });
+	for (const harness of QUOTA_HARNESSES) {
+		const effective = harnessEffective(off, off.harnesses[harness]);
+		assert.equal(effective.value, "Off", harness);
+		assert.equal(effective.offReason, "global protection is off (its own settings are kept)", harness);
+	}
+	assert.match(harnessEffective(off, off.harnesses.claude).detail, /threshold overridden \(85%\)/);
+});
+
+test("the usage table highlights each runner against its own harness's effective threshold", () => {
+	const r = reading({ windows: [{ kind: "five_hour", scope: null, usedPercent: 86, resetsAt: "2026-12-19T17:40:00.000Z", windowMinutes: 300 }] });
+	const saved = k3({ harnesses: { claude: { enabled: null, threshold: 85 } } });
+	assert.equal(quotaUsageRow(r, saved.harnesses.claude.effectiveThreshold, NOW, NOW).windows[0]!.above, true, "86 > Claude's 85");
+	assert.equal(quotaUsageRow(r, saved.harnesses.codex.effectiveThreshold, NOW, NOW).windows[0]!.above, false, "86 is within the inherited 90");
 });

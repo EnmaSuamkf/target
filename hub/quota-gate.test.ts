@@ -5,15 +5,17 @@
  * What is pinned down:
  *  - blocking is STRICTLY greater than the threshold, per window: 90 allows,
  *    89.99 allows, 90.4 and 91 block, for five_hour and weekly alike;
- *  - "wait" only from an "ok" or "stale" reading; an "unavailable" reading
- *    (every reason code) or no reading is "unknown"; runners without quota
- *    readings and a disabled gate are "allow";
+ *  - "wait" only from an "ok" reading; a "stale" or "unavailable" reading
+ *    (every reason code) or no reading is "unknown" and never blocks (stale:
+ *    milestone 6); runners without quota readings and a disabled gate are
+ *    "allow";
  *  - nextCheckAt is the latest blocking resetsAt + 60 s, or now + 15 min when
  *    a blocking window has no resetsAt; a window already reset never blocks;
  *  - model-scoped windows apply only to the matching model family; an unknown
  *    or default model gets the account-wide windows only;
- *  - settings defaults (on, 90), validation (1–100, boolean), partial saves and
- *    round-trip; a malformed stored row reads as the defaults.
+ *  - settings defaults (on, 90), validation (integer 1–100, boolean), partial
+ *    saves and round-trip; a malformed stored row reads as the defaults. The
+ *    per-harness settings (K3) have their own tests: quota-settings.test.ts.
  *
  * Readings are built by hand (fakes): no test reaches a real account, CLI or
  * the network. Every evaluation passes `now`, so nothing depends on the clock.
@@ -216,16 +218,24 @@ test("a window whose own resetsAt has already passed no longer blocks", () => {
 // ---------------------------------------------------------------------------
 // Reading status
 
-test("a stale reading over the threshold blocks", () => {
-	const result = gate("claude", [win("five_hour", 91), win("weekly", 10)], {
-		extra: { status: "stale", reason: "timeout", ageSeconds: 412 },
-	});
-	assert.equal(result.decision, "wait");
-	assert.deepEqual(result.blockingWindows, [{ kind: "five_hour", scope: null, usedPercent: 91, resetsAt: FIVE_HOUR_RESET }]);
-	assert.match(result.reason, /^claude five_hour 91% > 90%/);
-	assert.match(result.reason, /stale/);
-	// And a stale reading under it allows.
-	assert.equal(gate("codex", [win("weekly", 50)], { extra: { status: "stale", reason: "rate_limited" } }).decision, "allow");
+test("a stale reading is 'unknown' and never blocks, whatever its last good windows say (milestone 6)", () => {
+	for (const runner of ["claude", "codex"] as const) {
+		for (const used of [50, 91, 100, 150]) {
+			const result = gate(runner, [win("five_hour", used), win("weekly", used)], {
+				extra: { status: "stale", reason: "timeout", ageSeconds: 412 },
+			});
+			assert.equal(result.decision, "unknown", `${runner} stale ${used}%`);
+			assert.deepEqual(result.blockingWindows, []);
+			assert.equal(result.nextCheckAt, null);
+			assert.equal(result.reason, `${runner} quota unknown (stale: timeout)`);
+		}
+	}
+	// Even at the lowest threshold.
+	const lowest = gate("claude", [win("five_hour", 99)], { settings: { enabled: true, thresholdPercent: 1 }, extra: { status: "stale", reason: "rate_limited" } });
+	assert.equal(lowest.decision, "unknown");
+	assert.equal(lowest.reason, "claude quota unknown (stale: rate_limited)");
+	// A stale reading without a reason code says why it is unknown anyway.
+	assert.equal(gate("codex", [win("weekly", 95)], { extra: { status: "stale", reason: null } }).reason, "codex quota unknown (stale: older than the cache)");
 });
 
 test("an unavailable reading is 'unknown' for every reason code (and blocks nothing)", () => {
@@ -431,19 +441,22 @@ test("settings default to enabled true, thresholdPercent 90 (exactly those two f
 });
 
 test("settings round-trip, and a field left out keeps its stored value", () => {
-	assert.deepEqual(saveQuotaSettings({ enabled: false, thresholdPercent: 80 }), { enabled: false, thresholdPercent: 80 });
+	// saveQuotaSettings answers the whole K3 object; the global part is checked here.
+	const global = (view: { enabled: boolean; thresholdPercent: number }) => ({ enabled: view.enabled, thresholdPercent: view.thresholdPercent });
+	assert.deepEqual(global(saveQuotaSettings({ enabled: false, thresholdPercent: 80 })), { enabled: false, thresholdPercent: 80 });
 	assert.deepEqual(getQuotaSettings(), { enabled: false, thresholdPercent: 80 });
-	assert.deepEqual(saveQuotaSettings({ thresholdPercent: 1 }), { enabled: false, thresholdPercent: 1 });
-	assert.deepEqual(saveQuotaSettings({ enabled: true }), { enabled: true, thresholdPercent: 1 });
-	assert.deepEqual(saveQuotaSettings({ thresholdPercent: 100 }), { enabled: true, thresholdPercent: 100 });
-	assert.deepEqual(saveQuotaSettings({ thresholdPercent: 87.5 }), { enabled: true, thresholdPercent: 87.5 });
-	assert.deepEqual(getQuotaSettings(), { enabled: true, thresholdPercent: 87.5 });
+	assert.deepEqual(global(saveQuotaSettings({ thresholdPercent: 1 })), { enabled: false, thresholdPercent: 1 });
+	assert.deepEqual(global(saveQuotaSettings({ enabled: true })), { enabled: true, thresholdPercent: 1 });
+	assert.deepEqual(global(saveQuotaSettings({ thresholdPercent: 100 })), { enabled: true, thresholdPercent: 100 });
+	// Thresholds are integers since per-harness settings (K3): a fraction is refused and nothing changes.
+	assert.throws(() => saveQuotaSettings({ thresholdPercent: 87.5 }), RangeError);
+	assert.deepEqual(getQuotaSettings(), { enabled: true, thresholdPercent: 100 });
 	saveQuotaSettings({ enabled: true, thresholdPercent: 90 });
 	assert.deepEqual(getQuotaSettings(), { enabled: true, thresholdPercent: 90 });
 });
 
-test("settings validation: thresholdPercent a number from 1 to 100, enabled a boolean, at least one field", () => {
-	for (const thresholdPercent of [0, 0.99, 100.01, 101, -5, "x", "90", null, true, Number.NaN, Number.POSITIVE_INFINITY, {}, []]) {
+test("settings validation: thresholdPercent an integer from 1 to 100, enabled a boolean, at least one field", () => {
+	for (const thresholdPercent of [0, 0.99, 87.5, 90.5, 100.01, 101, -5, "x", "90", null, true, Number.NaN, Number.POSITIVE_INFINITY, {}, []]) {
 		assert.throws(() => parseQuotaSettingsUpdate({ thresholdPercent }), QuotaSettingsError, JSON.stringify(thresholdPercent));
 	}
 	for (const enabled of ["true", 1, 0, null, "yes"]) {

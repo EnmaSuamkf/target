@@ -184,10 +184,10 @@ async function until(check: () => boolean, what: string): Promise<void> {
 	assert.ok(check(), `timed out waiting: ${what}`);
 }
 
-/** The G5 event data's fields, unchanged. */
+/** The G5 event data's fields, plus K3's harness and effective threshold (milestone 6). */
 const G5_KEYS = [
-	"blocking_windows", "checks", "last_check_at", "model", "next_check_at", "operation", "outcome",
-	"paused_by_operator", "reason", "runner", "since", "state", "step_id", "threshold_percent",
+	"blocking_windows", "checks", "effectiveThreshold", "effective_threshold", "harness", "last_check_at", "model", "next_check_at",
+	"operation", "outcome", "paused_by_operator", "reason", "runner", "since", "state", "step_id", "threshold_percent",
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -206,7 +206,7 @@ test("a reset time equal to or before the read: reason invalid_reset, the next c
 
 		const [event, ...more] = quotaEvents(workflow.id);
 		assert.equal(more.length, 0, "one event");
-		assert.deepEqual(Object.keys(event!).sort(), G5_KEYS, "the G5 shape, unchanged");
+		assert.deepEqual(Object.keys(event!).sort(), G5_KEYS, "the G5 shape plus K3's fields");
 		assert.deepEqual(
 			[event!.state, event!.outcome, event!.runner, event!.reason, event!.next_check_at, event!.threshold_percent, event!.checks],
 			["waiting", null, "copilot", "invalid_reset", iso(T0 + 15 * MIN), 90, 1],

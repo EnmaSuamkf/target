@@ -21,8 +21,9 @@ What a reading is, and what it is not:
   sends credentials anywhere else, never logs or returns them, and never
   writes, refreshes or rotates a credential file.
 - **Unknown is not limited**: a reading that could not be made says so with a
-  reason code. Only a window's `usedPercent` in an `ok` or `stale` reading is a
-  confirmed usage.
+  reason code. Only a window's `usedPercent` in an `ok` reading is a confirmed
+  usage the gate acts on; a `stale` reading shows the last good windows but
+  never blocks a launch (since milestone 6).
 
 Code: `hub/quota.ts` (types, core, simulation; the public entry),
 `hub/quota-shared.ts` (reason codes and helpers shared with the providers),
@@ -119,8 +120,10 @@ Rules:
 - Windows are sorted: five-hour first, then weekly; account-wide before
   model-scoped, model-scoped by name.
 
-**A confirmed limit is only a window's `usedPercent` in an `ok` or `stale`
-reading.** Every reason code means "unknown", never "limited".
+**A confirmed limit is only a window's `usedPercent` in an `ok` reading.** A
+`stale` reading keeps the last good windows for display, but the gate treats it
+as unknown (since milestone 6; before, a stale Claude or Codex reading blocked
+like an `ok` one). Every reason code means "unknown", never "limited".
 
 ## Reason codes
 
@@ -628,13 +631,13 @@ of them is a contract change.
 
 Notes for M2 and M3:
 
-- A confirmed limit is a window's `usedPercent` in an `ok` or `stale`
-  reading. Decide per window, and decide whether a model-scoped window
-  (`scope` set) applies to the step's model.
+- A confirmed limit is a window's `usedPercent` in an `ok` reading (a `stale`
+  one is unknown for the gate since milestone 6). Decide per window, and decide
+  whether a model-scoped window (`scope` set) applies to the step's model.
 - `usedPercent` is the provider's unrounded value (Claude `*_precise`), so a
   threshold of "above 90 %" compares against 89.6, not a rounded 90.
 - A `stale` reading is the same account's last good one; `ageSeconds` tells
-  how old it is.
+  how old it is. It is shown, but never blocks a launch.
 - Not in the reading (yet): Codex's `ordinaryUsageAllowed` (Codex says not to
   infer recovery from percentages alone) and Claude's `meter` thresholds
   (`show_from` 70, `warning` 75, `critical` 90 on the checked account).
@@ -721,8 +724,9 @@ used.
 **Threshold.** The same setting and the same rule: strictly above blocks (90
 starts, 90.4 and 91 wait). Three things differ from Claude and Codex:
 
-- Only a fresh reading blocks. A `stale` one (a failed refresh, or older than
-  the 60 s cache) counts as unknown: the launch goes ahead.
+- Only a fresh reading blocks. A `stale` one counts as unknown for every
+  runner, and for Copilot so does an `ok` one older than the 60 s cache: the
+  launch goes ahead.
 - Only a `limited` entitlement blocks.
 - A window over the threshold blocks whatever its reset time says. For Claude
   and Codex a passed reset time ends the block; Copilot's cannot be trusted
@@ -777,19 +781,110 @@ to end `hub/quota-wait-e2e.test.ts`.
 - A window **blocks** only when its `usedPercent` is **strictly greater** than
   the threshold: at 90, 90 is allowed and 90.4 or 91 blocks (the unrounded
   value is compared, see `usedPercent` above).
-- Settings, stored with the other hub settings (key `quota`):
-  `{ "enabled": true, "thresholdPercent": 90 }` by default. A valid threshold
-  is a number from 1 to 100 (fractions allowed). `enabled: false` lets every
-  launch through without reading anything. An unreadable stored value reads as
-  the defaults, so protection is never switched off by accident.
-- `GET /api/settings/quota` → `{ enabled, thresholdPercent }`.
-  `PUT /api/settings/quota` with either or both fields → the saved settings;
-  a bad value (`0`, `101`, `"x"`, a non-boolean `enabled`, an empty body) is
-  `400 {"error":"invalid_quota_settings"}` and saves nothing. Same operator
-  auth as every route (401 `login_required`); the PUT needs the same
-  permission as pausing a workflow (`client.workflows.execute` or `manage`).
-  The settings in force at each check are used: a recheck after a change
-  evaluates the new threshold.
+- Settings, stored with the other hub settings (key `quota`): a global switch
+  and default threshold (on, 90 by default) and, per harness (`claude`,
+  `codex`, `copilot`), an `enabled` and a `threshold` override, `null` =
+  inherit the global value (milestone 6, contract row K3). A valid threshold is
+  an integer from 1 to 100. A launch is checked with its **effective
+  harness**'s values — the runner it really runs on, a standalone step's own
+  included: checked only while the global switch is on and the harness is not
+  switched off, against the harness's threshold or else the global one. Global
+  off lets every launch through without reading anything and keeps every
+  per-harness value for when it comes back on. A settings row saved before
+  milestone 6 (`{ enabled, thresholdPercent }`) reads as every harness
+  inheriting. An unreadable stored value reads as the defaults, so protection
+  is never switched off by accident.
+- `GET /api/settings/quota` → `{ enabled, threshold, thresholdPercent,
+  harnesses }` (`thresholdPercent` repeats `threshold` for older clients), each
+  harness `{ enabled, threshold, effectiveEnabled, effectiveThreshold, source }`
+  with `source` `"override"` or `"inherit"`. `PUT /api/settings/quota` with any
+  part of that shape, or the old `{ enabled, thresholdPercent }` → the saved
+  settings; a bad value (`0`, `101`, `90.5`, `"x"`, an unknown harness, a
+  non-boolean `enabled`, an empty body) is `400 {"error":"invalid_quota_settings",
+  "message": …}` and saves nothing. Same operator auth as every route (401
+  `login_required`); the PUT needs the same permission as pausing a workflow
+  (`client.workflows.execute` or `manage`).
+- The settings in force at each check are used, and a change re-evaluates the
+  pending waits it affects at once: see [Rechecks](#rechecks-the-tick-boot-and-sleep).
+
+### Per-harness settings and the K3 API
+
+Milestone 6, contract row K3 (target-server relies on these names). Code:
+`hub/quota-settings.ts` (model, validation, effective resolution), `hub/db.ts`
+(storage), `hub/workflow.ts` `applyQuotaSettingsUpdate` (the PUT with its
+recheck).
+
+**`GET /api/settings/quota`** returns `{ enabled, threshold, harnesses: { claude, codex, copilot } }`:
+
+```json
+{
+  "enabled": true,
+  "threshold": 90,
+  "thresholdPercent": 90,
+  "harnesses": {
+    "claude":  { "enabled": null,  "threshold": 85,   "effectiveEnabled": true,  "effectiveThreshold": 85, "source": "override" },
+    "codex":   { "enabled": null,  "threshold": null, "effectiveEnabled": true,  "effectiveThreshold": 90, "source": "inherit" },
+    "copilot": { "enabled": false, "threshold": null, "effectiveEnabled": false, "effectiveThreshold": 90, "source": "override" }
+  }
+}
+```
+
+- `enabled` is the global switch; `threshold` is the global default (90
+  initially). `thresholdPercent` repeats `threshold` for the clients written
+  before K3; new clients read `threshold`.
+- Each harness object is `{ enabled, threshold, effectiveEnabled, effectiveThreshold, source }`:
+  - `enabled`: `true`, `false` or `null`; `threshold`: an integer from 1 to
+    100, or `null`. **`null` means inherit the global value.**
+  - `effectiveEnabled`: whether launches on this harness are checked —
+    `global enabled AND (harness enabled ?? true)`. It is `false` for every
+    harness while the global switch is off, whatever the harness says; the
+    harness's own values are kept and apply again when the global switch is
+    back on.
+  - `effectiveThreshold`: the harness's own threshold, else the global default.
+  - `source`: `"override"` when the harness sets `enabled` and/or `threshold`
+    itself, `"inherit"` when both are `null`.
+- Defaults: global on / 90, every harness inheriting. A settings row saved
+  before milestone 6 (`{ enabled, thresholdPercent }` only) reads as every
+  harness inheriting, with the same effective values as before.
+
+**`PUT /api/settings/quota`** accepts the same shape partially:
+`{ enabled?, threshold?, harnesses?: { <harness>: { enabled?, threshold? } } }`.
+
+- A field left out keeps its stored value, at every level; `null` on a harness
+  field sets it back to inherit. The read-only harness fields of GET
+  (`effectiveEnabled`, `effectiveThreshold`, `source`) are ignored, so a GET
+  object can be sent back as it is.
+- Old clients that send only `{ enabled, threshold }` — or the pre-K3 names
+  `{ enabled, thresholdPercent }` — keep working: they change the global values
+  and leave every harness as it was. `threshold` and `thresholdPercent` may both
+  be sent when equal.
+- The answer is the saved settings, as GET.
+- Validation: every threshold (global or per harness) is an integer from 1 to
+  100 (`0`, `101`, `90.5`, `"90"` are refused); `enabled` is a boolean (`null`
+  only on a harness); `harnesses` is an object whose keys are `claude`,
+  `codex` or `copilot` (an unknown harness is refused) and whose values carry
+  only `enabled` and/or `threshold`; at least one field must be given. A bad
+  body answers `400 { "error": "invalid_quota_settings", "message": "<the field and why>" }`,
+  e.g. `harnesses.claude.threshold must be an integer from 1 to 100, or null to inherit (got 101)`
+  or `unknown harness "cursor": usage protection has settings for claude, codex or copilot`,
+  and **nothing is saved**.
+- Auth: the operator (401 `login_required` without one); the write needs
+  `client.workflows.execute` or `client.workflows.manage` (403 `forbidden`).
+- A change that moves a harness's effective values re-evaluates that harness's
+  pending waits once, after the answer (see [Rechecks](#rechecks-the-tick-boot-and-sleep)).
+
+**Which harness a launch uses.** Its effective runner: a standalone step's own
+runner (and model), a ▶ run's, the recovery agent's for a recovery, the
+workflow's otherwise. A standalone Codex step in a Claude workflow is checked
+against Codex's effective threshold. Runners without quota readings (`cursor`,
+`free-code`, …) have no harness and are never checked.
+
+**Every `quota_wait` carries its harness and effective threshold.** The
+workflow's `quotaWait` object has `harness` (the launch's effective runner) and
+`effectiveThreshold` (the threshold the wait was last checked against, equal to
+`thresholdPercent`); the `workflow.quota_wait` event and a plan's `quota_wait`
+carry `harness`, `effective_threshold` (the payload's snake_case) and
+`effectiveThreshold` (K3's name; the same value as `threshold_percent`).
 
 ### Which windows apply, and the decision
 
@@ -806,15 +901,18 @@ model and that runner's reading:
   was reset at that time.
 - **allow** — a runner without quota readings (`cursor`, `free-code`, …), the gate switched off, or no applicable window over the
   threshold.
-- **wait** — an `ok` or `stale` reading with at least one applicable window
+- **wait** — an `ok` reading with at least one applicable window
   over the threshold. `nextCheckAt` is the latest `resetsAt` among the
   blocking windows plus 60 s, or now + 15 minutes when a blocking window has
   none.
 - Copilot is stricter about what counts as a confirmed reading: see
   [Copilot](#copilot).
-- **unknown** — an `unavailable` reading (any reason code) or none at all. An
-  unknown quota is not a limit: the launch goes ahead, and the hub logs one
-  line without secrets, e.g.
+- **unknown** — an `unavailable` or `stale` reading (any reason code, any
+  runner) or none at all. A `stale` reading's windows are the last good ones
+  of a failed refresh: they say nothing certain about now, so since milestone
+  6 they never block (before, a stale Claude or Codex reading blocked like an
+  `ok` one). An unknown quota is not a limit: the launch goes ahead, and the
+  hub logs one line without secrets, e.g.
   `quota unknown: runner=claude reason=timeout (step …, workflow …, exec) — launching anyway`.
 
 ### Which launches are gated
@@ -876,12 +974,14 @@ carries `quotaWait` (null when there is none), without the replay data:
 {
   "id": "4f0c…",
   "runner": "claude",
+  "harness": "claude",
   "model": "haiku",
   "accountKey": "5c1e0f6a9b2d4c7e8f0a1b2c3d4e5f60",
   "stepId": "8b1d…",
   "operation": { "kind": "exec", "phase": "exec", "manual": false, "branch": null },
   "reason": "claude five_hour 91% > 90%",
   "thresholdPercent": 90,
+  "effectiveThreshold": 90,
   "blockingWindows": [
     { "kind": "five_hour", "scope": null, "usedPercent": 91, "resetsAt": "2026-12-19T17:40:00.000Z" }
   ],
@@ -896,7 +996,9 @@ carries `quotaWait` (null when there is none), without the replay data:
 `operation.kind` is `exec`, `judge`, `retry` (after a judge's rejection),
 `timeout_retry`, `branch` or `recovery`; `phase` is `exec`, `judge`,
 `on_success` or `on_failure`; `manual` marks a ▶ run; `branch` is set only for
-`branch`.
+`branch`. `harness` and `effectiveThreshold` (milestone 6, K3) are the
+harness whose settings deferred the launch (its effective runner) and the
+threshold it was last checked against (equal to `thresholdPercent`).
 
 ### Rechecks, the tick, boot and sleep
 
@@ -921,9 +1023,9 @@ carries `quotaWait` (null when there is none), without the replay data:
     (an edited standalone step) is read again for the one it now uses; an
     engine step deselected meanwhile is not launched, and the engine goes on
     with what is still selected.
-  - Unavailable reading: the wait is kept, with a **5-minute backoff**, until
-    every blocking window's own `resetsAt` has passed; after that an
-    unavailable reading lets it resume (the confirmed limit has reset by its
+  - Unavailable or stale reading (both unknown): the wait is kept, with a
+    **5-minute backoff**, until every blocking window's own `resetsAt` has
+    passed; after that such a reading lets it resume (the confirmed limit has reset by its
     own reset time). Not for Copilot, which always needs a reading that shows
     quota: see [Copilot](#copilot).
   - Concurrent rechecks of a wait share one recheck, and the claim keeps the
@@ -937,6 +1039,22 @@ carries `quotaWait` (null when there is none), without the replay data:
   (unlike retry waits, whose timers die with the process). Each workflow's
   badge is put back in line with its wait, and the waits whose time passed
   while the hub was down are rechecked right after boot.
+- **A settings change** (milestone 6): a `PUT /api/settings/quota` that
+  changes a harness's *effective* enabled flag or threshold re-evaluates the
+  pending waits of that harness once, right after the save — the same recheck
+  as any other (trigger `settings` in the log), so a wait whose reading is now
+  within the new threshold, or whose harness is no longer checked, resumes
+  once on the same step, phase and session; one still above keeps waiting with
+  its new threshold and next check; one the operator paused is only recorded
+  as checked (Resume launches it). Waits of other harnesses are not read or
+  touched. The affected waits are made due in the save's own transaction, so a
+  hub that stops before the recheck rechecks them at boot, once. A recheck
+  already in flight when the change lands is let finish, then the wait is
+  rechecked afresh with the new values.
+- **Global protection off**: the tick and the boot pass recheck nothing, so a
+  pending wait does not resume by itself and no new wait is created; the
+  operator's Recheck now or Resume still launches it. Switching protection back
+  on re-evaluates every pending wait once.
 
 ### The operator
 
@@ -976,7 +1094,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8893/api/work
 ### Report events
 
 `workflow.quota_wait` (snake_case, like the other events) with data
-`{ state: "waiting" | "cleared", outcome: null | "resumed" | "cancelled", runner, model, step_id, operation, reason, threshold_percent, blocking_windows: [{ kind, scope, used_percent, resets_at }], since, next_check_at, last_check_at, checks, paused_by_operator }`,
+`{ state: "waiting" | "cleared", outcome: null | "resumed" | "cancelled", runner, harness, model, step_id, operation, reason, threshold_percent, effective_threshold, effectiveThreshold, blocking_windows: [{ kind, scope, used_percent, resets_at }], since, next_check_at, last_check_at, checks, paused_by_operator }`
+(`harness`, `effective_threshold` and `effectiveThreshold` since milestone 6, K3;
+the last two equal `threshold_percent`),
 queued when a wait starts, when a recheck changes it, when the operator pauses
 or resumes it, when boot re-arms it, and when it clears — exactly one per
 change, none for what changes nothing (contract row S1). The workflow's
@@ -1096,37 +1216,57 @@ quota (paused)" while the operator has that wait paused.
 
 **Settings → Quota.** A section of Settings, right after "Agent models":
 
-- **Enabled** — usage protection on (launches are checked against the
-  selected account's quota) or off (every launch goes ahead without a reading).
-- **Threshold %** — 1 to 100, fractions allowed; a window strictly above it
-  makes launches wait. Empty, 0, 101 and non-numbers are refused inline and
-  nothing is sent; a 400 `invalid_quota_settings` from the hub is shown inline
-  too. **Save** writes both through `PUT /api/settings/quota` (needs
-  `client.workflows.execute` or `client.workflows.manage`).
+- **Enabled** — the global switch: usage protection on (launches are checked
+  against the selected account's quota) or off (every launch goes ahead without
+  a reading; each harness keeps its own settings for when it is back on).
+- **Default threshold %** — a whole number from 1 to 100, used by every
+  harness that inherits it; a window strictly above it makes launches wait.
+- **Per harness** (milestone 6, K3) — one row each for Claude, Codex and
+  GitHub Copilot:
+  - **Protection**: `Inherit (on|off)` (the global switch), `On` or `Off`;
+  - **Threshold %**: a whole number from 1 to 100, or empty to inherit the
+    default (the placeholder says which, e.g. "Inherit (90)");
+  - **In force**: the effective value the hub reports for the harness ("On ·
+    85%" or "Off", with why: global protection off, or switched off for this
+    harness) and its source as a badge, **Inherited** or **Overridden**, with
+    the detail field by field ("protection inherited · threshold overridden
+    (85%)"). It shows the saved values — what launches are checked with now —
+    and follows the hub's answer after Save.
+- Validation: an empty or out-of-range default, or a harness threshold of 0,
+  101, 90.5 or a non-number, is refused inline under its own field (a harness
+  row's message names the harness) and **nothing is sent**; a 400
+  `invalid_quota_settings` from the hub is shown inline too, with the hub's
+  message. **Save** writes the whole form through `PUT /api/settings/quota` —
+  K3 only (`{ enabled, threshold, harnesses }`) — and needs
+  `client.workflows.execute` or `client.workflows.manage`.
 - A help line: launches wait while a usage window is above the threshold and
-  resume by themselves; an unavailable reading never blocks a launch.
+  resume by themselves; a stale or unavailable reading never blocks a launch.
 - **Usage** table from `GET /api/quota`, one row per runner (Claude, Codex,
   Copilot; what the Copilot row adds is in [Copilot](#copilot)):
   the status (`ok`, `stale` in amber, `unavailable` in neutral grey — unknown
   is not a limit), the reason code with a short explanation when not `ok`
   (e.g. `timeout`), the plan and the shortened account key only when the API
   returns them, each window (kind, scope, used %, local reset time; a window
-  above the saved threshold and not yet reset is highlighted "above
-  threshold"), when the reading was fetched and its age ("42 s ago", counting
+  of an `ok` reading above its harness's saved effective threshold and not yet
+  reset is highlighted "above threshold"; a `stale` reading's windows never
+  are), when the reading was fetched and its age ("42 s ago", counting
   on between reads), and "simulated" for a reading from
   `quota-simulation.json`. **Refresh** reads them all again past the 60 s cache
   (`?refresh=1`) and shows "Refreshing…" meanwhile; the table is read once when
   the page opens, never polled.
 
 Both screens fit a phone: at 390 px the panel's facts drop to two columns
-with the buttons side by side, and the usage table becomes one labelled block
-per runner.
+with the buttons side by side, and the usage table and the per-harness rows
+become one labelled block per runner / harness.
 
 Code: `hub/ui/src/views/QuotaWaitPanel.tsx` and `hub/ui/src/lib/quotaWait.ts`
 (panel, step label, list badge, Targets hint),
-`hub/ui/src/components/QuotaSection.tsx` and `hub/ui/src/lib/quotaUsage.ts`
-(Settings → Quota). Tests: `hub/ui-quota-wait-panel.test.ts` and
-`hub/ui-quota-settings.test.ts`. QA: `QA/usage-protection-m3/` — the browser
+`hub/ui/src/components/QuotaSection.tsx`, `hub/ui/src/lib/quotaUsage.ts` and
+`hub/ui/src/lib/quotaSettings.ts` (Settings → Quota; the per-harness rows
+since milestone 6). Tests: `hub/ui-quota-wait-panel.test.ts` and
+`hub/ui-quota-settings.test.ts`. QA of milestone 6 (per-harness settings, K3):
+`QA/usage-protection-m6/api-cases.mjs` (the API side of cases C1–C8) and its
+report. QA: `QA/usage-protection-m3/` — the browser
 cases at 390 px and 1440 px in `report.html`, and the API side (settings round
 trip, wait/recheck/renewal/pause, queued report events, advertised commands,
 the MCP tool) in `api-cases.mjs`, run against the throwaway hub only.

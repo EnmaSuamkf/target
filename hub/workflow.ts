@@ -211,6 +211,7 @@ import {
 	insertQuotaWait,
 	isPendingGate,
 	listActiveQuotaWaits,
+	markQuotaWaitDue,
 	publicQuotaWait,
 	quotaUnknownLine,
 	quotaWaitEventData,
@@ -224,6 +225,15 @@ import {
 	type QuotaWait,
 	type QuotaWaitReplay,
 } from "./quota-wait.ts";
+import {
+	getQuotaSettings,
+	quotaHarnessesToRecheck,
+	saveQuotaSettings,
+	type QuotaHarness,
+	type QuotaSettingsUpdate,
+	type QuotaSettingsView,
+} from "./quota-settings.ts";
+import { getStoredQuotaSettings } from "./db.ts";
 import { lockStepResults, stepResultsDir, unlockStepResults, writeStepResults } from "./step-results.ts";
 
 export class WorkflowError extends Error {}
@@ -695,8 +705,12 @@ export interface QuotaRecheckResult {
 	quotaWait: PublicQuotaWait | null;
 }
 
-/** Who asked for a recheck (for the log line): `remote` is target-server's `workflow.quota_recheck` (sync.ts). */
-export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume" | "remote";
+/**
+ * Who asked for a recheck (for the log line): `remote` is target-server's
+ * `workflow.quota_recheck` (sync.ts); `settings` is a change of the
+ * usage-protection settings (PUT /api/settings/quota, `applyQuotaSettingsUpdate`).
+ */
+export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume" | "remote" | "settings";
 
 /**
  * The hub's engine context for the paths that clear a wait and must let the
@@ -1094,8 +1108,15 @@ function continueDeferredPhase(wait: QuotaWait, why: string): void {
  * (or is unreadable). Compares the clock with the stored time on every tick, so
  * nothing depends on a long timer surviving a sleep. Returns how many waits it
  * rechecked.
+ *
+ * While usage protection is off globally it rechecks nothing (milestone 6, QA
+ * case C8): a pending wait does not resume by itself then. Switching
+ * protection back on re-evaluates every pending wait once
+ * (`applyQuotaSettingsUpdate`); the operator's own Recheck now or Resume still
+ * works meanwhile.
  */
 export async function runQuotaWaitTick(cfg: HubConfig, log: Logger, trigger: QuotaRecheckTrigger = "tick"): Promise<number> {
+	if (!getQuotaSettings().enabled) return 0;
 	const now = _quotaLaunchImpl.clock();
 	const due = listActiveQuotaWaits().filter(
 		(w) => !w.pausedByOperator && w.claimedAt === null && !(Date.parse(w.nextCheckAt) > now),
@@ -1109,6 +1130,99 @@ export async function runQuotaWaitTick(cfg: HubConfig, log: Logger, trigger: Quo
 		),
 	);
 	return due.length;
+}
+
+/** What a settings change re-evaluates (`applyQuotaSettingsUpdate`). */
+export interface QuotaSettingsRecheck {
+	/** The harnesses whose effective values changed (all of them when global protection came back on). */
+	harnesses: QuotaHarness[];
+	/** The pending waits re-evaluated, by workflow. */
+	workflowIds: string[];
+	/** How many of them resumed (each once). */
+	resumed: number;
+}
+
+/** The persisted half of a settings change (`saveQuotaSettingsMarkingWaits`). */
+export interface QuotaSettingsChange {
+	settings: QuotaSettingsView;
+	harnesses: QuotaHarness[];
+	/** The pending waits made due now, to be re-evaluated. */
+	waits: QuotaWait[];
+}
+
+/**
+ * Saves a validated settings update and, in the same transaction, makes the
+ * pending quota waits it affects due now (`markQuotaWaitDue`): the waits of
+ * every harness whose EFFECTIVE enabled flag or threshold changed
+ * (`quotaHarnessesToRecheck`: none while global protection is off, all of them
+ * when it comes back on). Persisted together, so a hub that stops right after
+ * this finds those waits due at boot and its boot tick rechecks them, once.
+ * Throws what `saveQuotaSettings` throws (a RangeError) with nothing saved or
+ * marked.
+ */
+export function saveQuotaSettingsMarkingWaits(update: QuotaSettingsUpdate): QuotaSettingsChange {
+	const at = new Date(_quotaLaunchImpl.clock()).toISOString();
+	return atomically(() => {
+		const before = getStoredQuotaSettings();
+		const settings = saveQuotaSettings(update);
+		const harnesses = quotaHarnessesToRecheck(before, getStoredQuotaSettings());
+		const waits = listActiveQuotaWaits()
+			.filter((wait) => wait.claimedAt === null && (harnesses as string[]).includes(wait.runner))
+			.map((wait) => markQuotaWaitDue(wait.id, at) ?? wait);
+		return { settings, harnesses, waits };
+	});
+}
+
+/**
+ * Re-evaluates, once each, the waits a settings change made due: through
+ * `recheckQuotaWait` (trigger "settings") — the same read, decision and claim
+ * as any recheck, shared with a tick that runs at the same moment, so the
+ * deferred operation launches at most once. A recheck already in flight read
+ * the settings before the change: it is let finish, then the wait is rechecked
+ * afresh. A wait whose reading is now within the effective threshold (or whose
+ * harness is no longer checked) resumes; one still above keeps waiting with
+ * its new next check; one the operator paused is only recorded as checked
+ * (Resume launches it). Never rejects.
+ */
+export async function recheckQuotaWaitsAfterSettingsChange(change: QuotaSettingsChange, cfg: HubConfig, log: Logger): Promise<QuotaSettingsRecheck> {
+	const { harnesses, waits } = change;
+	if (waits.length === 0) return { harnesses, workflowIds: [], resumed: 0 };
+	log(
+		`quota settings changed for ${harnesses.join(", ")}: re-evaluating ${waits.length} pending quota wait${waits.length === 1 ? "" : "s"} (${waits
+			.map((wait) => `${wait.id} of workflow ${wait.workflowId}`)
+			.join(", ")})`,
+	);
+	const results = await Promise.all(
+		waits.map(async (wait) => {
+			try {
+				const running = rechecksInFlight.get(wait.id);
+				if (running) await running.catch(() => undefined);
+				return await recheckQuotaWait(wait.workflowId, cfg, log, "settings");
+			} catch (err) {
+				log(`quota wait ${wait.id} recheck after the settings change failed: ${String(err)}`, "error");
+				return { resumed: false, quotaWait: null };
+			}
+		}),
+	);
+	return { harnesses, workflowIds: waits.map((wait) => wait.workflowId), resumed: results.filter((result) => result.resumed).length };
+}
+
+/**
+ * PUT /api/settings/quota (milestone 6, D3; contract row K2's names
+ * unchanged): saves the update with its affected waits made due
+ * (`saveQuotaSettingsMarkingWaits`), then re-evaluates them
+ * (`recheckQuotaWaitsAfterSettingsChange`). Waits of harnesses whose effective
+ * values did not change are not touched. `settings` is the saved object (K3);
+ * `recheck` settles when the re-evaluation is done (the route answers without
+ * waiting for it).
+ */
+export function applyQuotaSettingsUpdate(
+	update: QuotaSettingsUpdate,
+	cfg: HubConfig,
+	log: Logger,
+): { settings: QuotaSettingsView; recheck: Promise<QuotaSettingsRecheck> } {
+	const change = saveQuotaSettingsMarkingWaits(update);
+	return { settings: change.settings, recheck: recheckQuotaWaitsAfterSettingsChange(change, cfg, log) };
 }
 
 /**
