@@ -723,6 +723,11 @@ export function setQuotaWaitRuntime(runtime: { cfg: HubConfig; log: Logger } | n
 	quotaRuntime = runtime;
 }
 
+/** The rechecks nobody asked for (the tick, the boot pass, a settings change): they never resume a wait while protection is off globally. */
+function isAutomaticQuotaRecheck(trigger: QuotaRecheckTrigger): boolean {
+	return trigger === "tick" || trigger === "boot" || trigger === "settings";
+}
+
 /** Rechecks in flight, per wait: a second caller joins the first instead of reading again. */
 const rechecksInFlight = new Map<string, Promise<QuotaRecheckResult>>();
 
@@ -783,6 +788,11 @@ export async function performQuotaRecheck(
 	const current = (): PublicQuotaWait | null => publicQuotaWait(getActiveQuotaWait(workflowId));
 	// Cleared, or being launched by another recheck's claim right now.
 	if (wait.clearedAt !== null || wait.claimedAt !== null) return { resumed: false, quotaWait: current() };
+	// While usage protection is off globally nothing resumes by itself (QA case
+	// C8): an automatic recheck does nothing, not even read. The operator's own
+	// Recheck now or Resume still goes ahead.
+	const automatic = isAutomaticQuotaRecheck(trigger);
+	if (automatic && !getQuotaSettings().enabled) return { resumed: false, quotaWait: current() };
 	const workflow = getWorkflow(workflowId);
 	const step = getStep(wait.stepId);
 	const problem = !workflow ? "its workflow is gone" : !step ? "its step is gone" : replayProblem(wait, step);
@@ -851,8 +861,14 @@ export async function performQuotaRecheck(
 		return { resumed: false, quotaWait: current() };
 	}
 
-	// The quota allows it. A wait the operator paused is only recorded as
-	// checked: nothing resumes until the operator's Resume.
+	// The quota allows it. Global protection switched off while the reading was
+	// in flight: an automatic recheck still does not resume it (C8).
+	if (automatic && !getQuotaSettings().enabled) {
+		log(`${where}: usage protection was switched off meanwhile; not resuming by itself`);
+		return { resumed: false, quotaWait: current() };
+	}
+	// A wait the operator paused is only recorded as checked: nothing resumes
+	// until the operator's Resume.
 	const latest = getQuotaWait(wait.id);
 	if (latest?.pausedByOperator) {
 		const kept = recordQuotaRecheck(wait.id, {

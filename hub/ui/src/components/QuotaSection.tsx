@@ -140,15 +140,20 @@ export function QuotaSection({ disabled = false }: { disabled?: boolean }): Reac
 
 	const save = async (ev: React.FormEvent): Promise<void> => {
 		ev.preventDefault();
-		if (!draft) return;
+		if (!draft || !saved) return;
 		setSaveError(null);
 		// Invalid input is refused here, under its own field: nothing is sent.
-		const built = buildQuotaSettingsInput(draft);
+		// Only the fields changed against the saved settings are sent.
+		const built = buildQuotaSettingsInput(draft, saved);
 		if (!built.ok) {
 			setErrors(built.errors);
 			return;
 		}
 		setErrors(NO_ERRORS);
+		if (!built.changed) {
+			toast.info("Nothing to save: the quota settings are as saved.");
+			return;
+		}
 		setSaving(true);
 		try {
 			const next = await saveQuotaSettings(built.input);

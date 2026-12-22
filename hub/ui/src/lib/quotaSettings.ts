@@ -73,30 +73,44 @@ export function parseHarnessThreshold(text: string): { ok: true; value: number |
 
 /**
  * The PUT body (K3) for the form, or the errors to show inline instead (and
- * nothing is sent). The body always carries the global values and every
- * harness, so what is saved is exactly what the form shows.
+ * nothing is sent). Only what the operator CHANGED against `saved` (the
+ * settings last read or saved) is sent, field by field: what another operator
+ * saved meanwhile for a field this form did not touch is never overwritten,
+ * and a default threshold left as it was is not re-validated (a fractional
+ * one saved before thresholds became integers, e.g. 85.5, stays as it is
+ * while other fields are changed). `changed` is false when there is nothing
+ * to send.
  */
 export function buildQuotaSettingsInput(
 	draft: QuotaSettingsDraft,
-): { ok: true; input: Required<QuotaSettingsInput> } | { ok: false; errors: QuotaSettingsErrors } {
+	saved: QuotaSettings,
+): { ok: true; input: QuotaSettingsInput; changed: boolean } | { ok: false; errors: QuotaSettingsErrors } {
 	const errors: QuotaSettingsErrors = { harnesses: {} };
-	const threshold = parseThresholdInput(draft.threshold);
-	if (!threshold.ok) errors.threshold = threshold.error;
+	const input: QuotaSettingsInput = {};
+	if (draft.enabled !== saved.enabled) input.enabled = draft.enabled;
+	if (draft.threshold.trim() !== String(saved.threshold)) {
+		const threshold = parseThresholdInput(draft.threshold);
+		if (!threshold.ok) errors.threshold = threshold.error;
+		else if (threshold.value !== saved.threshold) input.threshold = threshold.value;
+	}
 	const harnesses: NonNullable<QuotaSettingsInput["harnesses"]> = {};
 	for (const harness of QUOTA_HARNESSES) {
 		const row = draft.harnesses[harness];
+		const was = saved.harnesses[harness];
 		const parsed = parseHarnessThreshold(row.threshold);
 		if (!parsed.ok) {
 			errors.harnesses[harness] = parsed.error;
 			continue;
 		}
-		harnesses[harness] = {
-			enabled: row.protection === "inherit" ? null : row.protection === "on",
-			threshold: parsed.value,
-		};
+		const enabled = row.protection === "inherit" ? null : row.protection === "on";
+		const change: { enabled?: boolean | null; threshold?: number | null } = {};
+		if (enabled !== was.enabled) change.enabled = enabled;
+		if (parsed.value !== was.threshold) change.threshold = parsed.value;
+		if (Object.keys(change).length > 0) harnesses[harness] = change;
 	}
-	if (!threshold.ok || Object.keys(errors.harnesses).length > 0) return { ok: false, errors };
-	return { ok: true, input: { enabled: draft.enabled, threshold: threshold.value, harnesses } };
+	if (errors.threshold !== undefined || Object.keys(errors.harnesses).length > 0) return { ok: false, errors };
+	if (Object.keys(harnesses).length > 0) input.harnesses = harnesses;
+	return { ok: true, input, changed: Object.keys(input).length > 0 };
 }
 
 /** Whether the form has any error to show. */
@@ -136,8 +150,8 @@ export function inheritProtectionLabel(globalEnabled: boolean): string {
 	return `Inherit (${globalEnabled ? "on" : "off"})`;
 }
 
-/** The Threshold % field's placeholder: the default it inherits when left empty. */
+/** The Threshold % field's placeholder: the default it inherits when left empty (a saved fractional one included). */
 export function inheritThresholdPlaceholder(globalThreshold: string): string {
-	const parsed = parseThresholdInput(globalThreshold);
-	return parsed.ok ? `Inherit (${parsed.value})` : "Inherit";
+	const value = Number(globalThreshold.trim());
+	return globalThreshold.trim() !== "" && Number.isFinite(value) && value >= 1 && value <= 100 ? `Inherit (${value})` : "Inherit";
 }

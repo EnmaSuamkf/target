@@ -19,8 +19,12 @@
  *  - a hub restart between the saved change and its recheck: the waits were
  *    made due with the save, so the boot tick resumes them, once;
  *  - no duplicate launch: the settings recheck racing ticks, API rechecks and
- *    an uncoalesced recheck launches once and records one resume; a recheck
- *    already in flight with the old settings does not hide the change;
+ *    an uncoalesced recheck launches once and records one resume;
+ *  - a reading in flight while the settings change is decided with the
+ *    settings in force when it ARRIVES: a recheck neither resumes nor keeps a
+ *    wait on a superseded threshold, and an initial launch never enters a wait
+ *    on one (code review findings, PR #157);
+ *  - a manual-review gate stays in force after a settings-triggered resume;
  *  - global off (QA case C8): a pending wait does not resume by itself (the
  *    tick and the boot tick do nothing); switching it back on re-evaluates it
  *    once.
@@ -70,6 +74,7 @@ const { getStoredQuotaSettings } = await import("./db.ts");
 const {
 	addStep,
 	applyQuotaSettingsUpdate,
+	continueStep,
 	createWorkflow,
 	onStepResult,
 	performQuotaRecheck,
@@ -476,27 +481,125 @@ test("the same resume is not run twice: the settings recheck racing ticks, API r
 	assert.equal(getQuotaWait(wait.id)?.outcome, "resumed");
 });
 
-test("a recheck already in flight with the old settings does not hide the change: the wait is rechecked afresh and resumes once", async () => {
+test("a recheck already in flight when the threshold is raised decides with the new one: the wait resumes once", async () => {
 	const { workflow, wait, hook } = await pendingWait("copilot", 95);
 	let release!: () => void;
 	readGate = new Promise<void>((resolve) => {
 		release = resolve;
 	});
-	// A tick-style recheck starts with the old threshold (90) and waits for its reading.
+	// A tick-style recheck starts while the threshold is still 90 and waits for its reading.
 	const early = recheckQuotaWait(workflow.id, cfg, log, "tick");
 	await until(() => reads.length === 1, "the early reading started");
-	// The change lands while that reading is in flight.
+	// The change lands while that reading is in flight; its own recheck waits for the early one.
 	const { recheck } = applyQuotaSettingsUpdate({ harnesses: { copilot: { threshold: 96 } } }, cfg, log);
 	readGate = null;
 	release();
 	const first = await early;
-	assert.equal(first.resumed, false, "the early recheck decided on the old 90: still over");
+	assert.equal(first.resumed, true, "the early recheck decided with the 96 in force when its reading arrived");
 	const result = await recheck;
-	assert.equal(result.resumed, 1, "then rechecked afresh with 96: resumed");
-	assert.equal(launches(hook), 1);
+	assert.equal(result.resumed, 0, "the settings recheck found nothing left to resume");
+	assert.equal(launches(hook), 1, "launched once");
 	assert.equal(resumes(workflow.id).length, 1);
 	assert.equal(getQuotaWait(wait.id)?.outcome, "resumed");
-	assert.deepEqual(reads, ["copilot", "copilot"]);
+});
+
+test("a recheck in flight when the threshold is LOWERED does not resume the wait on the superseded one", async () => {
+	const { workflow, wait, hook } = await pendingWait("copilot", 95);
+	used.copilot = 85; // within the old 90, above the new 80
+	let release!: () => void;
+	readGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const early = recheckQuotaWait(workflow.id, cfg, log, "tick");
+	await until(() => reads.length === 1, "the early reading started");
+	const { recheck } = applyQuotaSettingsUpdate({ harnesses: { copilot: { threshold: 80 } } }, cfg, log);
+	readGate = null;
+	release();
+	assert.equal((await early).resumed, false, "85 is over the 80 in force when the reading arrived");
+	assert.equal((await recheck).resumed, 0);
+	assert.equal(launches(hook), 0, "nothing launched on the superseded 90");
+	const kept = getActiveQuotaWait(workflow.id);
+	assert.ok(kept);
+	assert.equal(kept.id, wait.id);
+	assert.equal(kept.thresholdPercent, 80);
+	assert.equal(kept.reason, "copilot premium_requests 85% > 80%");
+	assert.equal(getWorkflow(workflow.id)?.status, "quota_wait");
+});
+
+test("an initial launch whose reading is in flight when the threshold is raised does not enter a wait on the old threshold", async () => {
+	used.copilot = 95;
+	const workflow = claudeWorkflow();
+	const step = addStep(workflow.id, "Reply exactly QA-OK", { kind: "standalone", standaloneRunner: "copilot" });
+	let release!: () => void;
+	readGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const starting = startWorkflow(workflow.id, cfg, log, [step.id]);
+	await until(() => reads.length === 1, "the launch's reading started");
+	// The change finds no wait to re-evaluate: the launch has not decided yet.
+	const change = applyQuotaSettingsUpdate({ harnesses: { copilot: { threshold: 96 } } }, cfg, log);
+	assert.deepEqual((await change.recheck).workflowIds, []);
+	readGate = null;
+	release();
+	await starting;
+	assert.equal(getActiveQuotaWait(workflow.id), null, "no wait on the superseded 90");
+	assert.equal(launches(hookOf(workflow, step)), 1, "launched: 95 is within the 96 in force when the reading arrived");
+	assert.equal(events(workflow.id, "workflow.quota_wait").length, 0);
+});
+
+test("global protection switched off while a recheck is in flight: neither it nor the queued settings recheck resumes the wait (C8)", async () => {
+	const { workflow, wait, hook } = await pendingWait("copilot", 95);
+	let release!: () => void;
+	readGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const early = recheckQuotaWait(workflow.id, cfg, log, "tick");
+	await until(() => reads.length === 1, "the early reading started");
+	// Copilot raised (its recheck queued behind the early one), then global protection off.
+	const raised = applyQuotaSettingsUpdate({ harnesses: { copilot: { threshold: 96 } } }, cfg, log);
+	const off = applyQuotaSettingsUpdate({ enabled: false }, cfg, log);
+	assert.deepEqual((await off.recheck).workflowIds, []);
+	readGate = null;
+	release();
+	assert.equal((await early).resumed, false, "the tick does not resume it with protection off");
+	assert.equal((await raised.recheck).resumed, 0, "nor does the queued settings recheck");
+	assert.equal(launches(hook), 0);
+	assert.equal(getActiveQuotaWait(workflow.id)?.id, wait.id, "still pending");
+	assert.equal(getWorkflow(workflow.id)?.status, "quota_wait");
+	// Back on: re-evaluated once against 96, resumed once.
+	const on = applyQuotaSettingsUpdate({ enabled: true }, cfg, log);
+	assert.equal((await on.recheck).resumed, 1);
+	assert.equal(launches(hook), 1);
+	assert.equal(resumes(workflow.id).length, 1);
+});
+
+test("a manual-review gate stays in force after a settings-triggered resume", async () => {
+	used.claude = 95;
+	const workflow = claudeWorkflow();
+	const gated = addStep(workflow.id, "Reply exactly QA-GATED", { manualReview: true });
+	const next = addStep(workflow.id, "Reply exactly QA-NEXT", {});
+	await startWorkflow(workflow.id, cfg, log, [gated.id, next.id]);
+	assert.equal(getActiveQuotaWait(workflow.id)?.stepId, gated.id, "the gated step waits for quota");
+
+	// The settings change resumes the gated step, once.
+	assert.equal((await applyQuotaSettingsUpdate({ harnesses: { claude: { threshold: 96 } } }, cfg, log).recheck).resumed, 1);
+	assert.equal(launches(workflow.agentName), 1);
+	await onStepResult(gated.id, { ok: true, result: "QA-GATED", sessionId: "s-gate" }, cfg, log);
+	assert.equal(getWorkflow(workflow.id)?.status, "waiting", "stopped at its manual review");
+	assert.equal(getStep(gated.id)?.status, "waiting");
+
+	// Another change and a tick never pass the review.
+	await applyQuotaSettingsUpdate({ harnesses: { claude: { threshold: 97 } } }, cfg, log).recheck;
+	await runQuotaWaitTick(cfg, log);
+	assert.equal(getWorkflow(workflow.id)?.status, "waiting");
+	assert.equal(getStep(next.id)?.status, "pending");
+	assert.equal(launches(workflow.agentName), 1, "the next step did not start");
+
+	// The operator's Continue does; the next step is checked against Claude's 97 and runs.
+	await continueStep(workflow.id, gated.id, cfg, log);
+	assert.equal(getStep(gated.id)?.status, "done");
+	assert.equal(launches(workflow.agentName), 2);
+	assert.equal(getActiveQuotaWait(workflow.id), null);
 });
 
 // ---------------------------------------------------------------------------------

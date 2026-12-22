@@ -346,7 +346,8 @@ test("Settings shows a Quota section: Enabled, the default threshold, one row pe
 	}
 	for (const column of ["Harness", "Protection", "Threshold %", "In force"]) assert.ok(section.includes(`<th scope="col">${column}</th>`), column);
 	// Invalid input is refused before anything is sent, under its own field.
-	assert.match(section, /const built = buildQuotaSettingsInput\(draft\);\s*if \(!built\.ok\) \{\s*setErrors\(built\.errors\);\s*return;\s*\}/);
+	assert.match(section, /const built = buildQuotaSettingsInput\(draft, saved\);\s*if \(!built\.ok\) \{\s*setErrors\(built\.errors\);\s*return;\s*\}/);
+	assert.match(section, /if \(!built\.changed\) \{\s*toast\.info\(/, "nothing changed: nothing is sent");
 	assert.match(section, /saveQuotaSettings\(built\.input\)/, "only the K3 body built from the form is sent");
 	assert.match(section, /setSaved\(next\);\s*setDraft\(quotaSettingsDraft\(next\)\);/, "the form follows what the hub saved");
 	assert.match(section, /errors\.threshold \? \{ error: errors\.threshold \}/);
@@ -426,41 +427,51 @@ test("a harness threshold: empty inherits (null); 1 and 100 accepted; 0, 101, 90
 	}
 });
 
-test("Save sends the whole K3 body; an invalid value anywhere is shown under its field and nothing is sent", () => {
-	const draft = quotaSettingsDraft(k3());
-	const built = buildQuotaSettingsInput({
-		...draft,
-		threshold: "88",
-		harnesses: {
-			claude: { protection: "inherit", threshold: "85" },
-			codex: { protection: "inherit", threshold: "" },
-			copilot: { protection: "off", threshold: "" },
-		},
-	});
-	assert.deepEqual(built, {
-		ok: true,
-		input: {
-			enabled: true,
-			threshold: 88,
+test("Save sends only what changed (K3); an invalid value anywhere is shown under its field and nothing is sent", () => {
+	const saved = k3();
+	const draft = quotaSettingsDraft(saved);
+	// Nothing changed: nothing to send.
+	assert.deepEqual(buildQuotaSettingsInput(draft, saved), { ok: true, input: {}, changed: false });
+	const built = buildQuotaSettingsInput(
+		{
+			...draft,
+			threshold: "88",
 			harnesses: {
-				claude: { enabled: null, threshold: 85 },
-				codex: { enabled: null, threshold: null },
-				copilot: { enabled: false, threshold: null },
+				claude: { protection: "inherit", threshold: "85" },
+				codex: { protection: "inherit", threshold: "" },
+				copilot: { protection: "off", threshold: "" },
 			},
 		},
+		saved,
+	);
+	assert.deepEqual(built, {
+		ok: true,
+		input: { threshold: 88, harnesses: { claude: { threshold: 85 }, copilot: { enabled: false } } },
+		changed: true,
 	});
 	assert.ok(built.ok && !("thresholdPercent" in built.input), "K3 names only");
-	// Explicit on with a threshold.
-	const on = buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, codex: { protection: "on", threshold: "95" } } });
+	// Explicit on with a threshold; back to inherit is sent as null.
+	const on = buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, codex: { protection: "on", threshold: "95" } } }, saved);
 	assert.ok(on.ok);
-	assert.deepEqual(on.input.harnesses.codex, { enabled: true, threshold: 95 });
+	assert.deepEqual(on.input, { harnesses: { codex: { enabled: true, threshold: 95 } } });
+	const overridden = k3({ harnesses: { claude: { enabled: false, threshold: 85 } } });
+	const cleared = buildQuotaSettingsInput(
+		{ ...quotaSettingsDraft(overridden), harnesses: { ...quotaSettingsDraft(overridden).harnesses, claude: { protection: "inherit", threshold: "" } } },
+		overridden,
+	);
+	assert.deepEqual(cleared, { ok: true, input: { harnesses: { claude: { enabled: null, threshold: null } } }, changed: true });
+	// The global switch alone.
+	assert.deepEqual(buildQuotaSettingsInput({ ...draft, enabled: false }, saved), { ok: true, input: { enabled: false }, changed: true });
 
 	// Invalid: every bad field gets its own message; nothing to send.
-	const bad = buildQuotaSettingsInput({
-		...draft,
-		threshold: "101",
-		harnesses: { ...draft.harnesses, claude: { protection: "inherit", threshold: "0" }, copilot: { protection: "on", threshold: "90.5" } },
-	});
+	const bad = buildQuotaSettingsInput(
+		{
+			...draft,
+			threshold: "101",
+			harnesses: { ...draft.harnesses, claude: { protection: "inherit", threshold: "0" }, copilot: { protection: "on", threshold: "90.5" } },
+		},
+		saved,
+	);
 	assert.equal(bad.ok, false);
 	assert.ok(!bad.ok);
 	assert.match(bad.errors.threshold ?? "", /from 1 to 100/);
@@ -470,8 +481,36 @@ test("Save sends the whole K3 body; an invalid value anywhere is shown under its
 	assert.equal(hasQuotaSettingsErrors(bad.errors), true);
 	assert.equal(hasQuotaSettingsErrors({ harnesses: {} }), false);
 	// One bad row alone blocks the save too.
-	const oneBad = buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, codex: { protection: "inherit", threshold: "101" } } });
+	const oneBad = buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, codex: { protection: "inherit", threshold: "101" } } }, saved);
 	assert.equal(oneBad.ok, false);
+});
+
+test("a fractional default saved before thresholds became integers (85.5) does not block other changes, and is not sent", () => {
+	const legacy = k3({ thresholdPercent: 85.5 });
+	const draft = quotaSettingsDraft(legacy);
+	assert.equal(draft.threshold, "85.5");
+	assert.equal(inheritThresholdPlaceholder(draft.threshold), "Inherit (85.5)");
+	// Global off, or Copilot alone: accepted, and the 85.5 stays as it is (not in the body).
+	assert.deepEqual(buildQuotaSettingsInput({ ...draft, enabled: false }, legacy), { ok: true, input: { enabled: false }, changed: true });
+	assert.deepEqual(
+		buildQuotaSettingsInput({ ...draft, harnesses: { ...draft.harnesses, copilot: { protection: "off", threshold: "" } } }, legacy),
+		{ ok: true, input: { harnesses: { copilot: { enabled: false } } }, changed: true },
+	);
+	// Changing the default itself must give a whole number.
+	const typed = buildQuotaSettingsInput({ ...draft, threshold: "87.5" }, legacy);
+	assert.equal(typed.ok, false);
+	assert.deepEqual(buildQuotaSettingsInput({ ...draft, threshold: "86" }, legacy), { ok: true, input: { threshold: 86 }, changed: true });
+});
+
+test("two operators: saving one harness never sends, so never overwrites, another harness's settings", () => {
+	// Both open Settings with every harness inheriting.
+	const opened = k3();
+	// Operator B changes only Claude's threshold, on a form opened before A switched Copilot off.
+	const formB = quotaSettingsDraft(opened);
+	const built = buildQuotaSettingsInput({ ...formB, harnesses: { ...formB.harnesses, claude: { protection: "inherit", threshold: "85" } } }, opened);
+	assert.deepEqual(built, { ok: true, input: { harnesses: { claude: { threshold: 85 } } }, changed: true });
+	assert.ok(built.ok && built.input.harnesses?.copilot === undefined, "Copilot is not in B's body: A's Copilot off survives B's save");
+	assert.ok(built.ok && built.input.enabled === undefined && built.input.threshold === undefined, "nor the global values B did not touch");
 });
 
 test("In force: each row's effective value and source, from the saved settings (K3)", () => {

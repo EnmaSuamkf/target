@@ -97,7 +97,27 @@ export function gateLaunch(
 			reading: null,
 		};
 	}
-	return checkQuotaGate({ runner: name, model, read, settings, clock: _quotaLaunchImpl.clock, refresh: options.refresh === true, dockerToken: options.dockerToken === true });
+	return checkQuotaGate({ runner: name, model, read, settings, clock: _quotaLaunchImpl.clock, refresh: options.refresh === true, dockerToken: options.dockerToken === true }).then(
+		(check) => decideWithCurrentSettings(check, name, model, settings),
+	);
+}
+
+/**
+ * A reading takes time, and the operator may change the usage-protection
+ * settings meanwhile (PUT /api/settings/quota). The decision is made with the
+ * settings in force when the reading ARRIVES, not when it was asked for: an
+ * initial launch then never enters a wait on a threshold the operator already
+ * raised, and a recheck never resumes (or keeps) a wait on one the operator
+ * already changed. The caller acts on the answer in the same turn of the event
+ * loop, so no further change can land in between.
+ */
+function decideWithCurrentSettings(check: QuotaGateCheck, runner: string, model: string | null, asked: QuotaSettings): QuotaGateCheck {
+	const launch = resolveLaunchQuotaSettings({ runner, model });
+	if (launch.effectiveEnabled === asked.enabled && launch.effectiveThreshold === asked.thresholdPercent) return check;
+	const current: QuotaSettings = { enabled: launch.effectiveEnabled, thresholdPercent: launch.effectiveThreshold };
+	const gate = evaluateQuotaGate({ runner, model, reading: check.reading, settings: current, now: _quotaLaunchImpl.clock() });
+	if (!current.enabled && !launch.globalOff) gate.reason = `usage protection is off for ${runner}`;
+	return { gate, reading: check.reading };
 }
 
 /** Whether `gateLaunch` answered with a promise (a reading is being made). */

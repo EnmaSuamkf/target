@@ -1051,9 +1051,15 @@ threshold it was last checked against (equal to `thresholdPercent`).
   hub that stops before the recheck rechecks them at boot, once. A recheck
   already in flight when the change lands is let finish, then the wait is
   rechecked afresh with the new values.
+- **A reading in flight while the settings change** is decided with the
+  settings in force when it *arrives*, not when it was asked for: an initial
+  launch never enters a wait on a threshold the operator already raised, and a
+  recheck never resumes (or keeps) a wait on one the operator already changed.
 - **Global protection off**: the tick and the boot pass recheck nothing, so a
-  pending wait does not resume by itself and no new wait is created; the
-  operator's Recheck now or Resume still launches it. Switching protection back
+  pending wait does not resume by itself and no new wait is created; an
+  automatic recheck (tick, boot, settings change) whose reading was in flight
+  when protection was switched off does not resume it either. The operator's
+  Recheck now or Resume still launches it. Switching protection back
   on re-evaluates every pending wait once.
 
 ### The operator
@@ -1236,9 +1242,14 @@ quota (paused)" while the operator has that wait paused.
   101, 90.5 or a non-number, is refused inline under its own field (a harness
   row's message names the harness) and **nothing is sent**; a 400
   `invalid_quota_settings` from the hub is shown inline too, with the hub's
-  message. **Save** writes the whole form through `PUT /api/settings/quota` —
-  K3 only (`{ enabled, threshold, harnesses }`) — and needs
-  `client.workflows.execute` or `client.workflows.manage`.
+  message. **Save** sends through `PUT /api/settings/quota` — K3 only
+  (`{ enabled, threshold, harnesses }`) — only the fields the operator changed
+  against the settings last read or saved, so what another operator saved
+  meanwhile for a field this form did not touch is never overwritten, and an
+  unchanged default threshold saved before thresholds became integers (e.g.
+  85.5) stays as it is while other fields change ("Nothing to save" when
+  nothing changed). It needs `client.workflows.execute` or
+  `client.workflows.manage`.
 - A help line: launches wait while a usage window is above the threshold and
   resume by themselves; a stale or unavailable reading never blocks a launch.
 - **Usage** table from `GET /api/quota`, one row per runner (Claude, Codex,
