@@ -882,6 +882,11 @@ export function open(): DatabaseSync {
 	// A column rather than `error === "aborted"` because Restart's `resetSteps`
 	// clears `error` before the step is re-dispatched, and the note must survive that.
 	addColumn("interrupted", "interrupted INTEGER NOT NULL DEFAULT 0");
+	// The last agent run dispatched for the step (quota-preflight.ts): the
+	// operation it is, a hash of its callback token, and what its dispatch
+	// consumed. NULL = none recorded (every row from before it existed): such a
+	// run is never deferred by the pre-start check.
+	addColumn("run_record", "run_record TEXT");
 	// DEFAULT 'task': every step that exists is one the operator wrote, so an
 	// upgraded row has to keep saying exactly that. This is a pure ADD COLUMN with
 	// a non-null default — no row is rewritten, no table is recreated, and a
@@ -1106,6 +1111,17 @@ export function open(): DatabaseSync {
 		)
 	) {
 		database.exec("ALTER TABLE quota_waits ADD COLUMN claimed_at TEXT;");
+	}
+	// `origin` (milestone M6 bridge, optional in the API): where the wait came
+	// from. NULL (every row written before it existed) reads as "launch": the gate
+	// before the dispatch. "queued": the pre-start check of a run that was
+	// already queued on the broker (quota-preflight.ts).
+	if (
+		!(database.prepare("PRAGMA table_info(quota_waits)").all() as Record<string, unknown>[]).some(
+			(c) => String(c.name) === "origin",
+		)
+	) {
+		database.exec("ALTER TABLE quota_waits ADD COLUMN origin TEXT;");
 	}
 	const existingTemplateColumns = new Set(
 		(database.prepare("PRAGMA table_info(templates)").all() as Record<string, unknown>[]).map((c) => String(c.name)),
@@ -2300,6 +2316,16 @@ export function markReportsDelivered(stepIds: readonly string[]): void {
 }
 
 /**
+ * Gives back reports a dispatch marked delivered when its run never started
+ * (its pre-start check deferred it, quota-preflight.ts): the run that does start
+ * carries them again. Only a report that is still there.
+ */
+export function unmarkReportsDelivered(stepIds: readonly string[]): void {
+	const statement = open().prepare("UPDATE steps SET pending_report_delivered = 0 WHERE id = ? AND pending_report IS NOT NULL");
+	for (const id of stepIds) statement.run(id);
+}
+
+/**
  * Ticks one step into the run selection and leaves every other step's flag as
  * it is — what appending a step to a run in flight needs (workflow.ts
  * `appendAndRun`), where `setStepSelection` would rewrite the whole list.
@@ -2638,6 +2664,36 @@ export function finishRecovery(id: string, status: Exclude<RecoveryStatus, "runn
 			.prepare("UPDATE recoveries SET status = ?, outcome_reason = ?, finished_at = ? WHERE id = ? AND status = 'running'")
 			.run(status, outcomeReason, new Date().toISOString(), id).changes > 0
 	);
+}
+
+/**
+ * A new run of the same recovery (rule H2: the continuation of a recovery the
+ * usage limit cut): a new callback credential, so a late callback of the cut
+ * run no longer matches, and its run start cleared, so the watchdog measures
+ * the new run from its own start. Only a `running` recovery. Returns the new
+ * callback token, or null.
+ */
+export function restartRecoveryRun(id: string): string | null {
+	const token = crypto.randomBytes(24).toString("hex");
+	const changed =
+		open().prepare("UPDATE recoveries SET callback_token = ?, run_started_at = NULL WHERE id = ? AND status = 'running'").run(token, id).changes > 0;
+	if (!changed) return null;
+	registerSecret(token);
+	return token;
+}
+
+/** Replaces a running recovery's token hash (a continuation in a new conversation gets a new recovery token). */
+export function setRecoveryTokenHash(id: string, tokenHash: string): void {
+	open().prepare("UPDATE recoveries SET token_hash = ? WHERE id = ? AND status = 'running'").run(tokenHash, id);
+}
+
+/**
+ * Gives one recovery back to a step's budget: a recovery whose run never
+ * started, held by a quota wait (its pre-start check deferred it). The relaunch
+ * takes it again (`incrementRecoveryCount`).
+ */
+export function releaseRecoveryCount(stepId: string): void {
+	open().prepare("UPDATE steps SET recovery_count = recovery_count - 1 WHERE id = ? AND recovery_count > 0").run(stepId);
 }
 
 export function setRecoveryNotification(id: string, notification: string): void {
@@ -3268,6 +3324,14 @@ export function failRunningStep(stepId: string, error: string): boolean {
  * ABORT_NOTE reaches exactly the first attempt after an abort — whether that is
  * a ▶ re-run, a Restart or a retry — and never a later one.
  */
+/**
+ * Re-arms the "interrupted by the operator" note a dispatch took
+ * (`takeStepInterrupted`) when its run never started (quota-preflight.ts).
+ */
+export function setStepInterrupted(stepId: string, value: boolean): void {
+	open().prepare("UPDATE steps SET interrupted = ? WHERE id = ?").run(value ? 1 : 0, stepId);
+}
+
 export function takeStepInterrupted(stepId: string): boolean {
 	const row = open().prepare("SELECT interrupted FROM steps WHERE id = ?").get(stepId) as { interrupted?: number } | undefined;
 	if (!row || Number(row.interrupted ?? 0) !== 1) return false;

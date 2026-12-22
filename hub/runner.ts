@@ -64,7 +64,15 @@ import { tcpCatalogPreamble } from "./tcp-catalog.ts";
 import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
 import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
-import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine } from "./quota-wait.ts";
+import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
+import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
+import {
+	clearDispatchInFlight,
+	getStepRunRecord,
+	hashRunToken,
+	markDispatchInFlight,
+	writeStepRunRecord,
+} from "./quota-preflight.ts";
 import { standaloneResultsNote, stepResultPath, stepResultsNote } from "./step-results.ts";
 
 export type Logger = (message: string, type?: "info" | "warning" | "error") => void;
@@ -147,6 +155,40 @@ const TIMEOUT_NOTE =
  */
 const ABORT_NOTE =
 	"\n\nNote: the previous attempt at this step was interrupted by the operator before it finished. Inspect the current state of the working directory and continue; do not assume earlier edits were completed or reverted.";
+
+/**
+ * Rule H2: the continuation of a run the provider's usage limit cut, in the SAME
+ * conversation (the session the cut run reported). A short prompt, never the
+ * step's task again: the agent still has it, and sending it again "as if
+ * nothing had happened" is exactly how side effects (commits, messages,
+ * workflows) get repeated.
+ */
+export const USAGE_LIMIT_CONTINUE_PROMPT =
+	"Your previous turn on this step was cut off by the provider's usage limit before it finished. The quota has renewed, so continue now — but do not start the step again from the beginning. First look at what you already did: the files and the git state of the working directory, the step's notes, and any workflows, steps or messages you already created or sent. Do not repeat any of it. Then finish only what is missing, and reply with the final result of the step.";
+
+/** Put before the catalogs a continuation re-sends: they carry THIS run's execution URL. */
+export const USAGE_LIMIT_TOOLS_NOTE =
+	"Your attached tools and resources follow again: this run has a new execution URL for the tools (the one in your earlier turn no longer works), so use the one below.";
+
+/**
+ * The input of a same-session continuation (rule H2): USAGE_LIMIT_CONTINUE_PROMPT,
+ * and — when the step has attached TCP tools or Resource Sets — those catalogs
+ * again, because each run rotates the step's credential: the execute URL the
+ * cut turn saw no longer works, and a continuation that still has a tool to
+ * run must be given the one that does.
+ */
+export function usageLimitContinueInput(tcpBlock: string, resourcesBlock: string): string {
+	const attachments = `${tcpBlock}${resourcesBlock}`;
+	return attachments.trim() === "" ? USAGE_LIMIT_CONTINUE_PROMPT : `${USAGE_LIMIT_CONTINUE_PROMPT}\n\n${USAGE_LIMIT_TOOLS_NOTE}\n\n${attachments}`;
+}
+
+/**
+ * Rule H2: the same warning for a run cut WITHOUT a known session, whose
+ * continuation is a new conversation: appended to the step's task, which that
+ * conversation has never seen.
+ */
+export const USAGE_LIMIT_NOTE =
+	"\n\nNote: a previous attempt at this step was cut off by the provider's usage limit before it finished, so part of the work may already be done. First look at what already exists — the files and the git state of the working directory, the step's notes, and any workflows, steps or messages already created or sent — and do not repeat any of it. Then finish only what is missing.";
 
 /**
  * Appends the acceptance criterion to the exec input so the agent aims for it
@@ -438,6 +480,11 @@ export function composeStepInput(
 		 * needs the step's task and result in the prompt.
 		 */
 		freshSession?: boolean;
+		/**
+		 * Rule H2: the step's previous run was cut by the usage limit and this is a
+		 * NEW conversation continuing it: the task gets USAGE_LIMIT_NOTE.
+		 */
+		usageLimitCut?: boolean;
 	} = {},
 ): string {
 	// The hub-owned context step: the background, and nothing else. Deliberately
@@ -516,7 +563,7 @@ export function composeStepInput(
 		// judged, so there is no criterion note, and the agent works inline.
 		return `${preamble}${tcpBlock}${resourcesBlock}${reportsBlock}${branchLead(options.branchTask.branch)}${options.branchTask.task}${priorResults}${
 			options.interrupted && !options.timedOut ? ABORT_NOTE : ""
-		}`;
+		}${options.usageLimitCut ? USAGE_LIMIT_NOTE : ""}`;
 	}
 	// Neither instruction fits a standalone step: there is no shared thread to keep
 	// light, and no conversation its work has to stay visible in.
@@ -530,7 +577,7 @@ export function composeStepInput(
 		subagentAttachmentsInstruction(delegated, tcpBlock !== "" || resourcesBlock !== "")
 	}${options.retryReason ? retryNote(options.retryReason) : ""}${options.timedOut ? TIMEOUT_NOTE : ""}${
 		options.interrupted && !options.timedOut && !options.retryReason ? ABORT_NOTE : ""
-	}${
+	}${options.usageLimitCut ? USAGE_LIMIT_NOTE : ""}${
 		// Every standalone run is a session that never saw the context step, and a
 		// retry resumes one that may not have been given the line either: so every
 		// exec prompt of a standalone step ends with it.
@@ -658,6 +705,16 @@ export async function dispatchStep(
 		 * evaluated again, so a resume can never loop back into a wait.
 		 */
 		quotaCleared?: boolean;
+		/**
+		 * Rule H2: this dispatch continues an operation the provider's usage limit
+		 * cut (workflow.ts `resumeCutOperation`). An exec-mode run continues the
+		 * session the cut run reported with USAGE_LIMIT_CONTINUE_PROMPT — never
+		 * the step's prompt again — or, without one, starts a new conversation
+		 * with the step's task and USAGE_LIMIT_NOTE (the background included). A
+		 * judge simply runs again. Carried into the run record, so a later cut of
+		 * the same operation counts on.
+		 */
+		cutResume?: QuotaCutResume;
 	} = {},
 ): Promise<DispatchOutcome> {
 	const mode = options.mode ?? "exec";
@@ -711,10 +768,14 @@ export async function dispatchStep(
 			return "deferred";
 		}
 	}
+	// What this launch is, as a quota wait would hold it, from the step as it is
+	// before its launch bookkeeping: the run record a pre-start check reads
+	// (quota-preflight.ts) to defer exactly this operation.
+	const launched = dispatchOperation(step, options);
 	if (options.onLaunch) {
-		const launched = options.onLaunch(step);
-		if (!launched) return "cancelled";
-		step = launched;
+		const started = options.onLaunch(step);
+		if (!started) return "cancelled";
+		step = started;
 	}
 	// A new run gets a new credential before any URL is built. The broker and
 	// the agent then see only this value; the previous run's token no longer
@@ -736,7 +797,7 @@ export async function dispatchStep(
 		// The first attempt of a run. Whatever session an earlier run left on the
 		// row is cleared rather than only ignored, so a run that reports none
 		// doesn't have its judge resume that older one.
-		if (mode === "exec" && step.retryCount === 0 && step.sessionId !== null) {
+		if (mode === "exec" && step.retryCount === 0 && step.sessionId !== null && !options.cutResume) {
 			setStepSession(step.id, null);
 			step = { ...step, sessionId: null };
 		}
@@ -749,13 +810,20 @@ export async function dispatchStep(
 	// session exists); an exec dispatch resumes the shared session unless the
 	// caller forces a fresh one with `resumeSession: false`.
 	// A standalone step is on its own session, or on none yet.
-	const sessionToResume = standalone
-		? step.sessionId
-		: mode === "judge"
-			? (step.sessionId ?? workflow.lastSessionId)
-			: (options.resumeSession ?? true)
-				? workflow.lastSessionId
-				: null;
+	// The continuation of a run cut by the usage limit (rule H2) resumes the
+	// session that run reported, or none: a new conversation.
+	const cut = mode === "exec" ? (options.cutResume ?? null) : null;
+	const sessionToResume = cut
+		? cut.sessionId
+		: standalone
+			? step.sessionId
+			: mode === "judge"
+				? (step.sessionId ?? workflow.lastSessionId)
+				: (options.resumeSession ?? true)
+					? workflow.lastSessionId
+					: null;
+	// Same conversation: a short "continue" prompt instead of the step's prompt.
+	const continueCut = cut !== null && cut.sessionId !== null;
 	// URLs handed to the agent inside a docker sandbox must name an address the
 	// container can reach (sandbox-net.ts). The broker's `started`/`result`
 	// callbacks are different: awb posts them from the host and only accepts
@@ -783,6 +851,13 @@ export async function dispatchStep(
 	// true run start, so a step queued behind another on the same workdir isn't
 	// timed out while still waiting its turn.
 	const startedCallbackUrl = `${brokerHubOrigin}/api/steps/${step.id}/started?token=${step.callbackToken}`;
+	// The pre-start check (quota-preflight.ts, rule H1, bridge contract row B1):
+	// the broker asks it once the run holds the workdir lock, before the agent
+	// executes, and the hub applies the quota gate again then. Only for a broker
+	// that advertises it (B3): an older bridge would leave the field in the
+	// rendered prompt, so it gets exactly the body it got before. Loopback, like
+	// the two callbacks, and authenticated by this run's own token.
+	const preflightCallbackUrl = `${brokerHubOrigin}/api/steps/${step.id}/preflight?token=${step.callbackToken}`;
 	// Inject the conversation context ONLY on the first dispatch of a fresh
 	// conversation: exec mode, no session to resume (awb starts a fresh
 	// `claude`), and the workflow's `context_injected` guard still false. Later
@@ -799,7 +874,7 @@ export async function dispatchStep(
 	// standalone step, whose session is not the conversation being tracked.
 	const observed =
 		mode === "exec" && sessionToResume && !standalone ? observeCompaction(workflow, sessionToResume, log) : workflow;
-	const afterCompaction = mode === "exec" && !standalone && needsContextReinjection(observed);
+	const afterCompaction = mode === "exec" && !standalone && !continueCut && needsContextReinjection(observed);
 	if (afterCompaction) {
 		log(
 			`step ${step.id} (workflow ${workflow.id}) resumes conversation ${sessionToResume}, which was compacted at ` +
@@ -816,9 +891,11 @@ export async function dispatchStep(
 	const hasContextStep = getContextStep(workflow.id) !== null;
 	// A standalone step's fresh session has been told nothing, whatever the main
 	// conversation already knows, so for it the first condition stands alone.
+	// A new conversation continuing a cut run (rule H2) knows nothing of the
+	// workflow either: it gets the background like a standalone step's.
 	const injectContext =
 		mode === "exec" &&
-		((freshConversation && (standalone || (!workflow.contextInjected && !hasContextStep))) || afterCompaction);
+		((freshConversation && (standalone || cut !== null || (!workflow.contextInjected && !hasContextStep))) || afterCompaction);
 	const injectAttachments = shouldInjectAttachmentCatalog(step, observed, { mode });
 	// The step's own callback token, reused as the execution credential. Same
 	// trust boundary as the two callbacks above — it identifies this running step
@@ -827,7 +904,7 @@ export async function dispatchStep(
 	const tcpExecuteUrl = `${agentHubOrigin}/api/tcps/execute?stepId=${step.id}&token=${step.callbackToken}`;
 	// Consumed on every exec dispatch so the marker never outlives the attempt
 	// that was meant to carry the note.
-	const interrupted = mode === "exec" && takeStepInterrupted(step.id);
+	const interrupted = mode === "exec" && !continueCut && takeStepInterrupted(step.id);
 	// Command and standalone steps that settled since the agent's last turn
 	// (docs/pipelines.md, "Prepended to the next prompt"). Exec only, and never for
 	// the context step: the judge grades one result and must not be handed a
@@ -835,8 +912,13 @@ export async function dispatchStep(
 	// the main conversation, which would otherwise never get them. Marked delivered
 	// below, only once the hook accepts the prompt.
 	const reports =
-		mode === "exec" && step.kind !== "context" && !standalone ? listUndeliveredReports(workflow.id) : [];
-	const input = composeStepInput(step, observed, {
+		mode === "exec" && step.kind !== "context" && !standalone && !continueCut ? listUndeliveredReports(workflow.id) : [];
+	const input = continueCut
+		? usageLimitContinueInput(
+				injectAttachments ? tcpCatalogPreamble(workflow.id, tcpExecuteUrl) : "",
+				injectAttachments ? resourcesCatalogPreamble(workflow.id) : "",
+			)
+		: composeStepInput(step, observed, {
 		mode,
 		pipelineReports: reports.map((r) => r.report),
 		standaloneReports: reports.some((r) => r.kind === "standalone"),
@@ -860,6 +942,7 @@ export async function dispatchStep(
 		hubOrigin: agentHubOrigin,
 		// Only bypassPermissions on the host can read TARGET_HOME/steps, outside the workdir.
 		judgeCannotReadResults: mode === "judge" && (target.runtime.permissionMode !== "bypassPermissions" || sandboxed),
+		usageLimitCut: cut !== null,
 	});
 	// A contained workflow can only run if its image exists on this machine. The
 	// broker's `docker run` would otherwise try to PULL it, and the default
@@ -890,6 +973,30 @@ export async function dispatchStep(
 			return "failed";
 		}
 	}
+	const pendingCapabilities = brokerCapabilities(target.hookUrl);
+	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
+	const preflight = capabilities.has(CAPABILITY_PREFLIGHT);
+	// The run record: which operation this run is and what this dispatch
+	// consumes, under a hash of the run's token. A pre-start check that defers the
+	// run reads it (also after a hub restart) to hold exactly this operation and
+	// to give back what the run never used.
+	const tokenHash = hashRunToken(runToken);
+	writeStepRunRecord(step.id, {
+		tokenHash,
+		operation: launched.operation,
+		replay: launched.replay,
+		undo: {
+			deliveredReports: reports.map((r) => r.stepId),
+			interrupted,
+			compaction: afterCompaction ? { before: observed.compactionHandledAt, after: observed.lastCompactionAt } : null,
+		},
+		preflight,
+		dispatchedAt: new Date().toISOString(),
+		started: false,
+		deferredWaitId: null,
+		startedAnyway: false,
+	});
+	markDispatchInFlight(step.id);
 	try {
 		const res = await fetch(target.hookUrl, {
 			method: "POST",
@@ -901,10 +1008,26 @@ export async function dispatchStep(
 				// after the first, and every judge pass.
 				...(sessionToResume ? { sessionid: sessionToResume } : {}),
 			},
-			body: JSON.stringify({ jobId: step.id, input, callbackUrl, startedCallbackUrl }),
+			body: JSON.stringify({
+				jobId: step.id,
+				input,
+				callbackUrl,
+				startedCallbackUrl,
+				...(preflight ? { preflightUrl: preflightCallbackUrl } : {}),
+			}),
 			signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
 		});
 		if (res.ok) {
+			clearDispatchInFlight(step.id);
+			// A broker that was not busy may have asked the pre-start check before
+			// this answer was handled, and the check may have deferred the run: the
+			// quota wait holds the step now. Nothing of the dispatch is recorded
+			// then (not queued, no report delivered): the run never starts.
+			const record = getStepRunRecord(step.id);
+			if (record?.tokenHash === tokenHash && record.deferredWaitId !== null && !record.startedAnyway) {
+				log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted, but its pre-start check already deferred it (quota wait ${record.deferredWaitId})`);
+				return "deferred";
+			}
 			// In judge mode the step is already `running` in its judge phase, so
 			// this is a no-op (it only acts on a `pending` step) — the exec dispatch
 			// is what it's really for. Mark the step `queued` (NOT `running`): the
@@ -923,10 +1046,12 @@ export async function dispatchStep(
 			log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted (queued)`);
 			return "dispatched";
 		}
+		clearDispatchInFlight(step.id);
 		completeStep(step.id, { ok: false, error: `hook answered ${res.status}` });
 		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' rejected (${res.status})`, "error");
 		return "failed";
 	} catch (err) {
+		clearDispatchInFlight(step.id);
 		completeStep(step.id, { ok: false, error: `hook unreachable: ${String(err)}` });
 		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' unreachable: ${String(err)}`, "error");
 		return "failed";

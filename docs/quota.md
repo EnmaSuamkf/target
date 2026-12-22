@@ -767,7 +767,10 @@ token, email, login or account id.
 Milestone 2: before any **agent** launch the hub checks the selected account's
 quota; above the threshold the launch is deferred into a persisted **quota
 wait**, the workflow shows `quota_wait`, and the hub launches the same
-operation exactly once when the quota allows it. Code: `hub/quota-gate.ts`
+operation exactly once when the quota allows it. Milestone 6 (the bridge part)
+closes the two holes this leaves — a run that waited in the broker's queue and
+a run the provider's usage limit cut while it was working: see [Queued runs and
+runs cut by the usage limit](#queued-runs-and-runs-cut-by-the-usage-limit). Code: `hub/quota-gate.ts`
 (settings and the decision), `hub/quota-wait.ts` (the gate at a launch, the
 stored waits, the API object, the report event), `hub/runner.ts` (`dispatchStep`)
 and `hub/workflow.ts` (entering, rechecking and resuming a wait, the operator
@@ -1000,6 +1003,14 @@ carries `quotaWait` (null when there is none), without the replay data:
 harness whose settings deferred the launch (its effective runner) and the
 threshold it was last checked against (equal to `thresholdPercent`).
 
+`origin` (optional, milestone 6 bridge) is present only on the two newer kinds
+of wait: `"queued"` — a run already sent to the broker was deferred when its
+turn came — and `"usage_limit"` — the provider's usage limit cut a run while it
+was working. An ordinary wait has no `origin` (it means the gate deferred the
+launch before it was sent), so its object is exactly the one above, and an
+older hub never sends it. See [Queued runs and runs cut by the usage
+limit](#queued-runs-and-runs-cut-by-the-usage-limit).
+
 ### Rechecks, the tick, boot and sleep
 
 - **A recheck** reads the effective runner again **with refresh** and
@@ -1102,7 +1113,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8893/api/work
 `workflow.quota_wait` (snake_case, like the other events) with data
 `{ state: "waiting" | "cleared", outcome: null | "resumed" | "cancelled", runner, harness, model, step_id, operation, reason, threshold_percent, effective_threshold, effectiveThreshold, blocking_windows: [{ kind, scope, used_percent, resets_at }], since, next_check_at, last_check_at, checks, paused_by_operator }`
 (`harness`, `effective_threshold` and `effectiveThreshold` since milestone 6, K3;
-the last two equal `threshold_percent`),
+the last two equal `threshold_percent`; plus the optional `origin`, `"queued"` or
+`"usage_limit"`, only on those waits — the same field as on the API object),
 queued when a wait starts, when a recheck changes it, when the operator pauses
 or resumes it, when boot re-arms it, and when it clears — exactly one per
 change, none for what changes nothing (contract row S1). The workflow's
@@ -1176,8 +1188,27 @@ opaque hash.
 **Workflow detail → "Quota wait" panel.** Shown while the workflow's
 `quotaWait` is set (also while the operator has it paused), below the Failure
 recovery banner and above the steps. A lead line names the deferred step and
-what of it waits ("Step 2: its judge waits until the account's quota is back
-under the threshold"), then:
+what of it waits, and says in plain words which kind of wait it is
+(`quotaWaitLead`, milestone 6 bridge):
+
+- an ordinary wait: "Step 2: its judge waits until the account's quota is back
+  under the threshold. The hub launches it once, by itself, when the quota
+  allows.";
+- a queued run deferred when its turn came (`origin: "queued"`): "Step 2: its
+  work was deferred when its turn came — it was queued behind another run, and
+  by then the account's quota was over the threshold, so it was not started.
+  The hub starts it once, by itself, when the quota allows.";
+- a run cut by the usage limit (`origin: "usage_limit"`): "Step 2: its work was
+  cut by the provider's usage limit while it was running. It will continue
+  where it stopped: the agent first checks what it already did and finishes
+  only what is missing. The step is not started over. The hub continues it
+  once, by itself, when the limit resets." (a judge "simply runs again"; a
+  branch agent's pipeline "is not run again"; a recovery continues as "the same
+  recovery").
+
+While the operator has it paused the last sentence reads "Nothing resumes on its
+own until Resume." The panel keeps its layout; the lead carries
+`data-quota-wait-origin` (`launch`, `queued` or `usage_limit`). Then:
 
 | Field | Meaning |
 | --- | --- |
@@ -1274,8 +1305,8 @@ Code: `hub/ui/src/views/QuotaWaitPanel.tsx` and `hub/ui/src/lib/quotaWait.ts`
 (panel, step label, list badge, Targets hint),
 `hub/ui/src/components/QuotaSection.tsx`, `hub/ui/src/lib/quotaUsage.ts` and
 `hub/ui/src/lib/quotaSettings.ts` (Settings → Quota; the per-harness rows
-since milestone 6). Tests: `hub/ui-quota-wait-panel.test.ts` and
-`hub/ui-quota-settings.test.ts`. QA of milestone 6 (per-harness settings, K3):
+since milestone 6). Tests: `hub/ui-quota-wait-panel.test.ts` (the lead of
+each kind of wait included) and `hub/ui-quota-settings.test.ts`. QA of milestone 6 (per-harness settings, K3):
 `QA/usage-protection-m6/api-cases.mjs` (the API side of cases C1–C8) and its
 report. QA: `QA/usage-protection-m3/` — the browser
 cases at 390 px and 1440 px in `report.html`, and the API side (settings round
@@ -1300,3 +1331,178 @@ the MCP tool) in `api-cases.mjs`, run against the throwaway hub only.
 - **G6** — entering a wait starts nothing; resume happens exactly once per
   wait; waits survive restarts and follow the wall clock; the operator
   interplay, milestones and scheduler as described above.
+
+## Queued runs and runs cut by the usage limit
+
+Milestone 6, the bridge part (rules H1 and H2; the agent-webhook-bridge's
+contract rows B1–B3). The dispatch gate above checks the quota before a run is
+sent to the awb broker. Two holes were left, and the hub now closes both
+without blindly repeating side effects:
+
+1. **Queued.** The broker serialises runs on one working folder: a run can wait
+   a long time for its turn after the check, and the quota may be used up by
+   then.
+2. **Running.** A run the provider's usage limit stops halfway used to be an
+   ordinary failure.
+
+Code: `hub/quota-preflight.ts` (the run record, the answer and its time budget),
+`hub/awb-capabilities.ts` (what the broker supports), `hub/runner.ts` (the
+`preflightUrl`, the continue prompt and the warning), `hub/workflow.ts`
+(`preflightStepRun`, `preflightRecoveryRun`, `holdRunCutByUsageLimit`,
+`resumeCutOperation`) and the routes in `hub/server.ts`. Tests:
+`hub/quota-preflight.test.ts` and `hub/quota-usage-limit.test.ts`. QA:
+`QA/usage-protection-bridge/hub-cases.mjs` (cases C1–C9).
+
+### What the bridge provides (B1–B3)
+
+- **B3 — capabilities.** The broker's `GET /health` lists
+  `"capabilities": ["preflight", "failure_kind"]`. The hub asks it before EVERY
+  run it sends (concurrent asks of one broker share one request; nothing is
+  cached), so a broker replaced at the same address — rolled back to an older
+  bridge — never gets a `preflightUrl` because of an earlier answer.
+- **B1 — the pre-start check.** An event may carry `preflightUrl` (loopback).
+  Once the run holds its workdir lock and before the agent executes, the broker
+  POSTs `{ "preflight": true, "jobId" }` to it and waits up to 20 s.
+  `{ "proceed": false, "reason": "<code>" }` (status 200) means the agent never
+  executes, no `started` callback is sent, and the result callback is
+  `{ "ok": false, "notStarted": true, "reason" }`. Any other answer, an error or
+  a timeout starts the run.
+- **B2 — the usage limit.** A failed run stopped by the provider's usage limit
+  carries `"failure": { "kind": "usage_limit", "resetsAt": <ISO or null> }`, with
+  its `session_id` when the CLI reported one (Claude Code and Codex today; a
+  transient 429, an authentication error or an ordinary error never carry it).
+
+### An older bridge
+
+A broker whose `/health` has no `capabilities` (or that cannot be asked) gets
+exactly the event body it got before — `jobId`, `input`, `callbackUrl`,
+`startedCallbackUrl`, no `preflightUrl` — and the hub behaves as before this
+milestone. This matters beyond the check itself: an older bridge renders every
+unknown body field into the agent's prompt (`{{payload}}`), so a `preflightUrl`
+(which carries the run's callback token) must never reach it. An older bridge
+never sends `failure` either, so a usage-limit cut there is an ordinary failure.
+
+### Deferred when its turn came (H1, `origin: "queued"`)
+
+Every agent run sent to a broker that supports it — a step, a judge, a retry
+(after a judge's rejection or a timeout), a branch agent, a ▶ run, a standalone
+step, a Target planner's step and a Failure recovery — carries
+`preflightUrl`: `POST /api/steps/:id/preflight?token=…` or
+`POST /api/recoveries/:id/preflight?token=…`, authenticated with **that run's
+own** callback token. The answer:
+
+- the same gate as before the dispatch — the run's effective harness and model,
+  that harness's effective enabled flag and threshold. A run whose turn comes
+  within 5 s of its dispatch is checked on the reading its dispatch took (no
+  second provider call); one that waited longer in the broker's queue on a
+  FRESH reading (the dispatch's may still be in the 60 s cache and say nothing
+  of now);
+- **above the threshold** (91 with the default 90): `{ "proceed": false,
+  "reason": "quota_wait" }`. Before answering, the hub stores ONE quota wait for
+  exactly that operation (`origin: "queued"`), as a deferral at the dispatch
+  would: the workflow is `quota_wait` (a paused one stays paused, its wait
+  paused by the operator), the step is taken out of flight (not started, not
+  failed), no retry or recovery is used, and session, phase, selection and
+  review gates are kept. What the dispatch consumed is given back so the resume
+  sends the same prompt: the pipeline / standalone reports it delivered, the
+  "interrupted by the operator" note and the compaction marker. A recovery is
+  KEPT, held by the wait (its watchdog skips it): one that never ran gives its
+  recovery back to the step's budget while it waits, and the resume relaunches
+  that same recovery (a new conversation, a new recovery token and run
+  credential), taking the recovery again;
+- **`{ "proceed": true }`** at or under the threshold, with an unavailable or
+  stale reading, with protection off for the harness or globally, on an internal
+  error, or when no decision is reached within the 12 s budget (the rule is 15
+  s; a reading that arrives later can no longer create a wait). A run the hub no
+  longer has in flight (aborted, restarted) proceeds without a wait too;
+- **a stale or unknown token** is a `401`, which the broker reads as "start the
+  run": it never defers anything.
+
+What the hub keeps for this is the **run record** of the step's last dispatch
+(`steps.run_record`: the operation, a hash of its token, what it consumed), so a
+hub restart between the dispatch and the check still defers exactly that
+operation. Callbacks:
+
+- the broker's later `notStarted` result is a no-op (`200 { ok: true, ignored:
+  "not_started" }`), whatever the order or repetition, also after a restart;
+- the same run asking again gets the same answer and never a second wait;
+- once the wait resumed, the resumed run has a new token: the cancelled run's
+  callbacks are `401`;
+- a run whose `started` callback already came is never deferred (its agent
+  executes);
+- a run whose `started` callback comes while its check is reading the quota is
+  never deferred either (the record is checked again after the reading);
+- should the broker start a run the hub deferred (its answer was lost: the hub
+  stopped right after storing the wait), that run's `started` or result callback
+  drops the wait and the hub follows that run, so it never runs twice — a
+  recovery too (it was kept, so its callbacks still authenticate).
+
+The resume is the ordinary one: when the quota allows, the operation launches
+once, with its original prompt and session.
+
+### Cut by the usage limit (H2, `origin: "usage_limit"`)
+
+A failed run whose result carries `failure.kind: "usage_limit"`, with usage
+protection on for its harness (a standalone step's own runner, the recovery
+model's for a recovery), puts the workflow in `quota_wait` instead of failing:
+**no retry, no Failure recovery, no on-failure agent**, no `step.failed`. The
+wait holds exactly the operation that was cut (`origin: "usage_limit"`); the cut
+run's `session_id` stays the step's (and, for the shared conversation, the
+workflow's). The wait is stored at once — before the broker's callback is
+answered, with no reading awaited — so a hub that stops right after keeps it and
+its session. Its next check:
+
+- the provider's `resetsAt` plus the usual 60 s margin;
+- else the reset of a window a fresh reading shows over the threshold (that
+  reading, taken right after the wait is stored, also adds the windows it shows
+  over the threshold, without counting as a check);
+- else the bounded recheck, 15 minutes later.
+
+At a recheck an unavailable reading lets it resume once that time has passed (the
+limit's own reset, or the 15 minutes), so a cut never waits forever for a
+reading. The **resume continues the cut work, it never repeats it blindly**:
+
+| What was cut | The resume |
+| --- | --- |
+| a step's work (engine, ▶ run, standalone), a retry, a timeout retry — `session_id` known | continues that SAME conversation with a short prompt: the previous turn was cut by the usage limit; look first at what you already did (files, git state, notes, workflows, messages); finish only what is missing. The step's prompt is never sent again. A step with attached TCP tools or Resource Sets gets their catalogs again after it, with this run's execution URL (each run has a new credential: the cut turn's URL no longer works). |
+| the same, no `session_id` | a NEW conversation gets the step's task, the workflow's background and the same warning |
+| a judge | runs again (it has no side effects), with the same prompt; the step's work is not re-run |
+| a branch agent | continues as above; its pipeline, which already ran, never runs again |
+| the Failure recovery agent | the same recovery continues: its row stays `running` while it waits (its watchdog skips it) and its conversation still holds its token; without a session, a new conversation gets the recovery prompt with a new recovery token and the warning |
+
+A retry that was cut stays the attempt it was: its continuation neither gives a
+retry back nor takes another. **The cut limit:** after **3** resumes of the same
+operation cut by a limit (`MAX_USAGE_LIMIT_RESUMES`), the fourth cut fails as
+any failed run does today, with the error "cut by the provider's usage limit
+again after 3 resumes of this run — not resumed again, so it cannot loop" (a
+recovery gives up with it). The count is per operation: the judge after a
+resumed exec starts from zero; a deferral of the continuation when its turn
+comes (H1) is not a cut.
+
+**As before:** with protection off for the harness or globally, a cut run fails
+exactly as today; an ordinary failure, a transient 429 and any other
+`failure.kind` are ordinary failures.
+
+### Both kinds of wait and the rest of the hub
+
+They are quota waits like the others: one per workflow, the same G3 object
+(plus `origin`), the same `workflow.quota_wait` events and plan, the same
+rechecks, tick and claim, and the same operator controls (Pause, Resume,
+Recheck now, Abort, Restart, Delete, Archive, a manual review, schedules and
+Targets milestones treat them as the existing ones). Clearing a wait that holds a
+recovery without launching it settles that recovery as gave up, so it is never
+left running.
+
+**A hub restart at any point neither loses the wait nor launches twice.** A
+resume records the step's run token when it claims the wait; its dispatch
+rotates that token before the run is sent. A hub that stops after the claim
+finds, at boot, either the same token — nothing went out: the wait is re-armed,
+due now — or another one — the run may have reached the broker: it is NOT
+launched again; the wait is cleared as resumed, and an exec-kind run whose
+acceptance was never recorded is put `queued` so its callbacks settle it (should
+the broker never have received it, the queued safety net fails it). A held
+recovery's relaunch is marked sent before its request, with the same effect.
+
+target-server needs no change: it reads `workflow.quota_wait` events, a plan's
+`quota_wait` and a recheck's `quota_wait` as JSON, by the fields it knows, and
+ignores `origin`; the operation kinds and every existing field are unchanged.

@@ -190,9 +190,62 @@ export interface QuotaWaitReplay {
 	 * takes it again just before the launch.
 	 */
 	retryReleased: boolean;
+	/**
+	 * Rule H2: the operation's run was cut by the provider's usage limit (bridge
+	 * contract row B2). Its resume continues the cut work instead of repeating
+	 * it (workflow.ts `resumeCutOperation`); null for anything else. Carried by
+	 * the resumed run too (its run record), so a later cut of the same operation
+	 * knows how many it already had. Optional: absent (older rows) is null.
+	 */
+	cut?: QuotaWaitCut | null;
+	/**
+	 * A hash of the step's run token when this wait was claimed for its resume
+	 * (workflow.ts `resumeClaimedQuotaWait`). The resume's dispatch rotates the
+	 * token before it sends the run, so a hub that stops after a claim can tell,
+	 * at boot, whether the run may already have reached the broker (the token
+	 * changed: it is not launched again) or not (re-armed).
+	 */
+	tokenBeforeLaunch?: string | null;
+	/**
+	 * The recovery (`recoveryId`) exists and this wait holds it: a recovery cut
+	 * by the usage limit, or one its pre-start check deferred. Its resume
+	 * relaunches that same recovery (workflow.ts `relaunchHeldRecovery`).
+	 */
+	recoveryHeld?: boolean;
+	/** The held recovery's relaunch was sent (set BEFORE the request): a hub stopping after it does not send it again. */
+	recoveryRelaunchSent?: boolean;
+	/** The held recovery gave its recovery back to the step's budget while it waits (a recovery that never started). */
+	recoveryCountReleased?: boolean;
 }
 
+/** Bridge contract row B2: a run cut by the provider's usage limit. */
+export interface QuotaWaitCut {
+	/** How many times this same operation has been cut so far (1 for the first cut). */
+	count: number;
+	/** The session the cut run reported: its resume continues it. Null: a new conversation. */
+	sessionId: string | null;
+	/** When the provider said the limit resets (ISO 8601), or null. */
+	resetsAt: string | null;
+}
+
+/**
+ * After this many resumes of the same operation cut by a usage limit, the next
+ * cut fails the step as an ordinary failure would (rule H2): it can never loop.
+ */
+export const MAX_USAGE_LIMIT_RESUMES = 3;
+
 export type QuotaWaitOutcome = "resumed" | "cancelled";
+
+/**
+ * Where a wait came from (optional in the API, contract rows G3/G5 unchanged):
+ *  - "launch": the gate before the dispatch (milestone 2; every row written
+ *    before this field existed reads as this);
+ *  - "queued": the pre-start check of a run already queued on the broker, when
+ *    its turn came (quota-preflight.ts, rule H1, bridge contract row B1);
+ *  - "usage_limit": a run the provider's usage limit cut while it was working
+ *    (rule H2, bridge contract row B2).
+ */
+export type QuotaWaitOrigin = "launch" | "queued" | "usage_limit";
 
 /** A quota wait as stored (internal: carries the replay data). */
 export interface QuotaWait {
@@ -213,6 +266,8 @@ export interface QuotaWait {
 	nextCheckAt: string;
 	checks: number;
 	pausedByOperator: boolean;
+	/** Where the wait came from: the gate before the dispatch, or the pre-start check of a queued run. */
+	origin: QuotaWaitOrigin;
 	replay: QuotaWaitReplay;
 	/** Set while a resume is launching the operation (claimed, not yet cleared). Internal. */
 	claimedAt: string | null;
@@ -241,6 +296,15 @@ export interface PublicQuotaWait {
 	nextCheckAt: string;
 	checks: number;
 	pausedByOperator: boolean;
+	/**
+	 * Optional, and only there when it is not "launch" (so every other wait keeps
+	 * exactly the G3 shape, and an older hub sends none): "queued" when a run
+	 * already queued on the broker was deferred when its turn came;
+	 * "usage_limit" when a run was cut by the provider's usage limit while it
+	 * was working. Absent means the gate deferred the launch before it was sent
+	 * to the broker.
+	 */
+	origin?: Exclude<QuotaWaitOrigin, "launch">;
 }
 
 /** The dispatch options a deferred agent launch was asked with (dispatchStep's). */
@@ -251,6 +315,17 @@ export interface DispatchReplayOptions {
 	timedOut?: boolean;
 	manual?: boolean;
 	branchTask?: { branch: QuotaWaitBranch; task: string };
+	/** The continuation of an operation cut by the usage limit (rule H2): its kind and its cut so far. */
+	cutResume?: QuotaCutResume;
+}
+
+/** What a dispatch continuing a cut operation carries (runner.ts `dispatchStep`). */
+export interface QuotaCutResume {
+	/** The kind of the operation that was cut: the continuation stays that operation. */
+	kind: QuotaWaitOperationKind;
+	count: number;
+	sessionId: string | null;
+	resetsAt: string | null;
 }
 
 /**
@@ -262,7 +337,11 @@ export function dispatchOperation(step: Step, options: DispatchReplayOptions): {
 	const mode = options.mode ?? "exec";
 	const manual = options.manual ?? (mode === "judge" || options.branchTask ? step.manualRun === true : false);
 	let operation: QuotaWaitOperation;
-	if (mode === "judge") operation = { kind: "judge", phase: "judge", manual, branch: null };
+	const cut = options.cutResume;
+	if (cut && mode !== "judge" && !options.branchTask && (cut.kind === "exec" || cut.kind === "retry" || cut.kind === "timeout_retry")) {
+		// A cut exec, retry or timeout retry continues as the same operation.
+		operation = { kind: cut.kind, phase: "exec", manual, branch: null };
+	} else if (mode === "judge") operation = { kind: "judge", phase: "judge", manual, branch: null };
 	else if (options.branchTask) operation = { kind: "branch", phase: options.branchTask.branch, manual, branch: options.branchTask.branch };
 	else if (options.timedOut) operation = { kind: "timeout_retry", phase: "exec", manual, branch: null };
 	else if (options.retryReason !== undefined) operation = { kind: "retry", phase: "exec", manual, branch: null };
@@ -281,6 +360,7 @@ export function dispatchOperation(step: Step, options: DispatchReplayOptions): {
 			stepStatus: step.status,
 			workflowStatus: null,
 			retryReleased: false,
+			cut: cut ? { count: cut.count, sessionId: cut.sessionId, resetsAt: cut.resetsAt } : null,
 		},
 	};
 }
@@ -299,6 +379,15 @@ export interface QuotaDeferral {
 	where: string;
 	/** The caller's logger. */
 	log: (message: string, type?: "info" | "warning" | "error") => void;
+	/** "launch" (default): the gate before the dispatch; "queued": the pre-start check of a queued run. */
+	origin?: QuotaWaitOrigin;
+	/**
+	 * Called inside the transaction that stores a NEW wait, before anything is
+	 * reported: what else the deferral must undo or record atomically with it
+	 * (the pre-start check: the run record, a never-started recovery). Throwing
+	 * rolls the whole deferral back.
+	 */
+	onHeld?: (wait: QuotaWait) => void;
 }
 
 /** Enters the wait for a deferred launch. Returns whether a wait now holds the operation. */
@@ -347,6 +436,7 @@ function emptyReplay(): QuotaWaitReplay {
 		stepStatus: null,
 		workflowStatus: null,
 		retryReleased: false,
+		cut: null,
 	};
 }
 
@@ -373,6 +463,7 @@ function rowToQuotaWait(row: Record<string, unknown>): QuotaWait {
 		nextCheckAt: String(row.next_check_at),
 		checks: Number(row.checks ?? 0),
 		pausedByOperator: Number(row.paused_by_operator ?? 0) === 1,
+		origin: row.origin === "queued" || row.origin === "usage_limit" ? row.origin : "launch",
 		replay: { ...emptyReplay(), ...parseJson<Partial<QuotaWaitReplay>>(row.replay, {}) },
 		claimedAt: row.claimed_at == null ? null : String(row.claimed_at),
 		outcome: row.outcome === "resumed" || row.outcome === "cancelled" ? row.outcome : null,
@@ -418,6 +509,8 @@ export interface NewQuotaWait {
 	nextCheckAt: string;
 	pausedByOperator: boolean;
 	replay: QuotaWaitReplay;
+	/** Defaults to "launch". */
+	origin?: QuotaWaitOrigin;
 	/** When the gate decided; defaults to now. Also the first check. */
 	at?: string;
 }
@@ -438,8 +531,8 @@ export function insertQuotaWait(input: NewQuotaWait): { wait: QuotaWait; created
 				`INSERT INTO quota_waits (id, workflow_id, step_id, runner, model, account_key,
 				 operation_kind, operation_phase, operation_manual, operation_branch,
 				 reason, threshold_percent, blocking_windows, since, last_check_at, next_check_at, checks,
-				 paused_by_operator, replay, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+				 paused_by_operator, replay, origin, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
 			)
 			.run(
 				id,
@@ -460,6 +553,7 @@ export function insertQuotaWait(input: NewQuotaWait): { wait: QuotaWait; created
 				input.nextCheckAt,
 				input.pausedByOperator ? 1 : 0,
 				JSON.stringify(input.replay),
+				input.origin ?? "launch",
 				at,
 			);
 	} catch (err) {
@@ -583,6 +677,26 @@ export function unclaimQuotaWait(id: string, at: string, replay: QuotaWaitReplay
 	return changed > 0 ? getQuotaWait(id) : null;
 }
 
+/**
+ * What a reading taken after a usage-limit cut adds to its wait (rule H2): the
+ * windows it shows over the threshold, and — when the provider gave no reset
+ * time — when to check next. Not a check of its own (`checks` unchanged). Only
+ * an active, unclaimed wait; null otherwise.
+ */
+export function refineQuotaWait(
+	id: string,
+	update: { blockingWindows: QuotaBlockingWindow[]; nextCheckAt: string; accountKey: string | null },
+	at = new Date().toISOString(),
+): QuotaWait | null {
+	const changed = open()
+		.prepare(
+			`UPDATE quota_waits SET blocking_windows = ?, next_check_at = ?, account_key = COALESCE(?, account_key), updated_at = ?
+			 WHERE id = ? AND cleared_at IS NULL AND claimed_at IS NULL`,
+		)
+		.run(JSON.stringify(update.blockingWindows), update.nextCheckAt, update.accountKey, at, id).changes;
+	return changed > 0 ? getQuotaWait(id) : null;
+}
+
 /** Marks an active wait paused (or no longer paused) by the operator. Null when it is not active. */
 export function setQuotaWaitPaused(id: string, paused: boolean, at = new Date().toISOString()): QuotaWait | null {
 	const changed = open()
@@ -624,6 +738,7 @@ export function publicQuotaWait(wait: QuotaWait | null): PublicQuotaWait | null 
 		nextCheckAt: wait.nextCheckAt,
 		checks: wait.checks,
 		pausedByOperator: wait.pausedByOperator,
+		...(wait.origin !== "launch" ? { origin: wait.origin } : {}),
 	};
 }
 
@@ -662,6 +777,8 @@ export function quotaWaitEventData(
 		last_check_at: wait.lastCheckAt,
 		checks: wait.checks,
 		paused_by_operator: wait.pausedByOperator,
+		// Optional (added with the pre-start check), only when not "launch": "queued".
+		...(wait.origin !== "launch" ? { origin: wait.origin } : {}),
 	};
 }
 

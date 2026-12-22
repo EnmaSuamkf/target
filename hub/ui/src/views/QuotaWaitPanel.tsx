@@ -6,8 +6,8 @@ import {
 	formatUsedPercent,
 	quotaCountdownLabel,
 	quotaDateTime,
-	quotaOperationLabel,
 	quotaReasonNote,
+	quotaWaitLead,
 	quotaWindowName,
 	quotaWindowReset,
 	recheckOutcomeMessage,
@@ -109,10 +109,11 @@ export function QuotaWaitPanel({
 				)}
 			</div>
 
-			<p className={styles.lead}>
-				{stepNumber !== null ? `Step ${stepNumber}` : "A step"}: {quotaOperationLabel(wait.operation)} waits until the
-				account&rsquo;s quota is back under the threshold.{" "}
-				{paused ? "Nothing resumes on its own until Resume." : "The hub launches it once, by itself, when the quota allows."}
+			{/* Which kind of wait, in plain words: held before it was sent, deferred
+			    when its queued turn came, or cut by the usage limit and continued
+			    after the reset (quotaWaitLead). Same place and style for all three. */}
+			<p className={styles.lead} data-quota-wait-lead data-quota-wait-origin={wait.origin ?? "launch"}>
+				{quotaWaitLead(wait, stepNumber)}
 			</p>
 
 			<p className={`mono ${styles.reason}`} data-quota-wait-reason title="Why the launch waits">

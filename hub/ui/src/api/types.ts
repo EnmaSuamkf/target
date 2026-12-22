@@ -443,7 +443,17 @@ export interface QuotaWait {
 	nextCheckAt: string;
 	checks: number;
 	pausedByOperator: boolean;
+	/**
+	 * Where the wait came from (optional; absent on an ordinary wait and from an
+	 * older hub): "queued" — a run already sent to the bridge was deferred when
+	 * its turn came; "usage_limit" — the provider's usage limit cut a run while
+	 * it was working, and the hub continues it after the reset.
+	 */
+	origin?: QuotaWaitOrigin;
 }
+
+/** `QuotaWait.origin`: a deferred queued run, or a run cut by the usage limit. */
+export type QuotaWaitOrigin = "queued" | "usage_limit";
 
 /** A harness with its own usage-protection settings: the runners with quota readings (K3). */
 export type QuotaHarness = QuotaRunner;
