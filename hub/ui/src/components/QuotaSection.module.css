@@ -218,11 +218,16 @@
 	color: var(--text-muted);
 }
 
+/* Wide enough for "Inherit (off)" in the select and "Inherit (90)" in the
+   field without clipping, in the Settings column at 1440 px. */
 .harnessTable thead th:nth-child(1) {
-	width: 20%;
+	width: 15%;
 }
 
-.harnessTable thead th:nth-child(2),
+.harnessTable thead th:nth-child(2) {
+	width: 26%;
+}
+
 .harnessTable thead th:nth-child(3) {
 	width: 22%;
 }
