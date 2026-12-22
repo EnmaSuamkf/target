@@ -192,6 +192,10 @@ export function modelSettingsView(allowlist: ModelAllowlist, home: string = os.h
 	for (const runner of MODEL_RUNNERS) {
 		const entry = allowlist[runner] ?? { enabled: null, custom: [], windows: {} };
 		const enabled = entry.enabled ? new Set(entry.enabled) : null;
+		// A custom id stays enabled even once a seed or live source also lists it
+		// (the catalog then reports that source, first wins): an operator who added
+		// a new model by hand must not lose it when the hub's table catches up.
+		const custom = new Set(entry.custom);
 		const catalog = runnerCatalog(runner, entry.custom, home);
 		view[runner] = {
 			models: catalog.map((m) => {
@@ -201,7 +205,7 @@ export function modelSettingsView(allowlist: ModelAllowlist, home: string = os.h
 				const override = entry.windows[m.id];
 				return {
 					...m,
-					enabled: m.source === "custom" || enabled === null || enabled.has(m.id),
+					enabled: m.source === "custom" || custom.has(m.id) || enabled === null || enabled.has(m.id),
 					contextWindow: override ?? defaultWindow,
 					defaultWindow,
 					windowOverridden: override !== undefined,

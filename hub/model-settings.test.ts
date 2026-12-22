@@ -161,3 +161,37 @@ test("cursor: the default window shown is the size the Cursor CLI is configured 
 	assert.equal(sol.defaultWindow, 272_000);
 	assert.equal(sol.contextWindow, 272_000);
 });
+
+test("claude: Opus 5.6 and Sonnet 5.6 are seeded, enabled by default and measured against 1M", async () => {
+	const { modelSettingsView } = await import("./model-catalog.ts");
+	const { contextWindowForModel } = await import("./models.ts");
+	const claude = modelSettingsView({}, tmpHome).claude!.models;
+	for (const id of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+		const model = claude.find((m) => m.id === id);
+		assert.ok(model, `${id} is in the claude catalog`);
+		assert.equal(model.source, "seed");
+		assert.equal(model.enabled, true);
+		assert.equal(model.defaultWindow, 1_000_000);
+		assert.equal(contextWindowForModel(id), 1_000_000);
+		assert.equal(contextWindowForModel(`${id}-20261222`), 1_000_000, "a dated id follows its entry");
+	}
+	// Seeded for claude only: no other runner's picker grows a Claude Code id.
+	const view = modelSettingsView({}, tmpHome);
+	for (const runner of ["cursor", "free-code", "codex", "copilot"]) {
+		assert.equal(view[runner]!.models.some((m) => m.id === "claude-opus-5-6"), false, runner);
+	}
+});
+
+test("a custom id stays enabled when the seed later lists it too", async () => {
+	const { modelSettingsView, enabledModels, modelProblem } = await import("./model-catalog.ts");
+	// The operator added the model by hand while the table did not have it, with
+	// an explicit enabled list that therefore never named it.
+	const allowlist = { claude: { enabled: ["sonnet"], custom: ["claude-opus-5-6"], windows: {} } };
+	const model = modelSettingsView(allowlist, tmpHome).claude!.models.find((m) => m.id === "claude-opus-5-6");
+	assert.equal(model?.source, "seed", "first source wins: the seed now owns the id");
+	assert.equal(model?.enabled, true, "still enabled: adding a custom id is the act of enabling it");
+	assert.deepEqual(enabledModels("claude", allowlist, tmpHome).map((m) => m.id).sort(), ["claude-opus-5-6", "sonnet"]);
+	assert.equal(modelProblem("claude", "claude-opus-5-6", allowlist, tmpHome), null);
+	// A seed id the operator neither enabled nor added stays off.
+	assert.notEqual(modelProblem("claude", "claude-sonnet-5-6", allowlist, tmpHome), null);
+});

@@ -200,6 +200,8 @@ Merge these keys into the existing `~/.target/config.json` next to `port`,
 | `claude-fable-5` | 1,000,000 | Measured 415,362, the largest single turn on this machine |
 | `claude-opus-4-8` | 1,000,000 | Measured 236,715 |
 | `claude-haiku-5` | 200,000 | Published small-model window; no local transcript |
+| `claude-opus-5-6` | 1,000,000 | Published (models overview, 1M context / 128K output, read 2026-12-22); no local transcript yet |
+| `claude-sonnet-5-6` | 1,000,000 | Same |
 | `accounts/fireworks/models/glm-5p2` | 256,000 | Measured 219,145; published 256k tier |
 | `accounts/fireworks/models/kimi-k3` | 1,048,576 | Fireworks: "1,048,576 tokens, which Moonshot describes as a 1-million-token window"; measured 191,734 |
 | `composer-2.5` | 200,000 | Cursor's `/context` bar reads Composer against 200k |
