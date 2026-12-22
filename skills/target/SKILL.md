@@ -11,7 +11,7 @@ description: >-
   and pauses or resumes it. Use when the user types /target, asks to "crear un
   target", "perseguir un objetivo", or to reach a goal across several
   milestones.
-TARGET_SKILL_VERSION: "15"
+TARGET_SKILL_VERSION: "16"
 managedBy: target
 ---
 
@@ -51,8 +51,12 @@ and abandoned Targets never wake anybody.
    finds its Target by name (`list_targets`), never by a stored id.
 6. **Autonomy.** A Target is fully autonomous: the planner creates, starts,
    replans and releases without asking. The only brakes are the operator's
-   memory, the Target's instructions (for example "merge only after my
-   approval") and the Pause button. Say this to the operator before creating.
+   memory, the Target's instructions and the Pause button. Merges are automatic:
+   the last workflow of each milestone has no manual review on its PR and merge
+   steps, and it merges the earlier workflows' PRs and then its own. A review
+   step of its own is added only when the operator must load or check something
+   before a merge, or when they ask for approval ("merge only after my
+   approval"). Say this to the operator before creating.
 7. **This skill never writes the memory.** When the operator decides something
    reusable (an agent setting, a pipeline for a role, a project rule), propose
    one line in the memory's format, in English (`- <rule> (YYYY-MM-DD; why:
@@ -194,7 +198,12 @@ On every step:
    review, QA with its report) and ends the milestone's last workflow with
    the release step (merges in order, the tag through the tag pipeline,
    record_target_release). Start only the first workflow; its chain task
-   starts the rest.
+   starts the rest. The last workflow's PR and merge steps have manualReview
+   false: once its review, CI and QA pass, it releases the merges of the
+   earlier workflows, in execution order, and then does its own. Only when the
+   operator must load or check something first (for example a production
+   setting), or the instructions ask for their approval, add one agent step
+   with manualReview true, before the release step, that says what to check.
 5. add_target_note with kind "decision": one or two sentences on what you
    decided and why.
 Never use run-command. Never send acceptBypassRisk. Never write the memory.

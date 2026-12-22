@@ -319,7 +319,7 @@ never do. An archived planner refuses the wake (it stays queued).
 
 ### The /target skill
 
-[`skills/target/SKILL.md`](../skills/target/SKILL.md) (skills version 15)
+[`skills/target/SKILL.md`](../skills/target/SKILL.md) (skills version 16)
 creates a Target with the operator, one question at a time: goal, done
 criteria, workdirs, instructions, the planner's agent and model, the release
 tag pattern and the first milestones. Then it creates the Target, its
