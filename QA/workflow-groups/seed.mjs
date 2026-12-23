@@ -16,6 +16,8 @@
  *   planner, paused before anything is linked so no wake is ever delivered.
  * - Target QA-Atlas: 16 milestones, one completed workflow each, achieved.
  * - Target QA-Grid: workflows named like a program ("QA-Grid 1/2 · …").
+ * - Target QA-Harbor: one workflow, QA-Dock, whose name does not contain the
+ *   Target's: a search by "Harbor" matches it through the group's name only.
  * - Programs: QA-Alpha (3, open work, created in reverse order, one name in
  *   another case and with double spaces), QA-Longnames (8, long names),
  *   QA-Beacon (3, one archived, one remote-origin), QA-Dune (finished 3 days
@@ -115,6 +117,9 @@ const GRID = "QA-Grid";
 const LANTERN_MILESTONES = ["QA groundwork", "QA live view", "QA stage 3", "QA stage 4", "QA stage 5", "QA stage 6"];
 const ATLAS_MILESTONES = Array.from({ length: 16 }, (_, i) => `QA atlas leg ${i + 1}`);
 const GRID_MILESTONES = ["QA grid stage"];
+/** A Target whose name is in none of its workflows' names: a search by it matches through the group's name only. */
+const HARBOR = "QA-Harbor";
+const HARBOR_MILESTONES = ["QA harbor stage"];
 
 /**
  * Every workflow: name, the status to end in, how many hours ago it was last
@@ -137,6 +142,7 @@ export const WORKFLOWS = [
 	})),
 	{ name: "QA-Grid 1/2 · api (named like a program)", status: "completed", hours: 6, target: GRID, milestone: 1 },
 	{ name: "QA-Grid 2/2 · ui (named like a program)", status: "draft", hours: 4, target: GRID, milestone: 1 },
+	{ name: "QA-Dock 1/1 · crane", status: "draft", hours: 1.4, target: HARBOR, milestone: 1 },
 	{ name: "QA-Alpha 3/3 · docs", status: "draft", hours: 1.5 },
 	{ name: "QA-ALPHA  2/3 · client (reads the field)", status: "waiting", hours: 0.7 },
 	{ name: "QA-Alpha 1/3 · server (stores the field)", status: "completed", hours: 9 },
@@ -275,6 +281,7 @@ async function main() {
 		[LANTERN]: await ensureTarget(LANTERN, LANTERN_MILESTONES, "active"),
 		[ATLAS]: await ensureTarget(ATLAS, ATLAS_MILESTONES, null),
 		[GRID]: await ensureTarget(GRID, GRID_MILESTONES, "active"),
+		[HARBOR]: await ensureTarget(HARBOR, HARBOR_MILESTONES, "active"),
 	};
 
 	// Workflows, each with one step that is never run.
@@ -357,7 +364,7 @@ async function main() {
 	for (const r of rows) {
 		process.stdout.write(`  ${r.ok ? "ok " : "BAD"} ${r.status.padEnd(9)} ${String(r.ageHours).padStart(5)}h${r.archived ? " archived" : ""}${r.origin === "remote" ? " remote" : ""}  ${r.name}\n`);
 	}
-	process.stdout.write(`  Targets: ${LANTERN} (6 milestones, planner paused), ${ATLAS} (16, achieved), ${GRID} (1)\n`);
+	process.stdout.write(`  Targets: ${LANTERN} (6 milestones, planner paused), ${ATLAS} (16, achieved), ${GRID} (1), ${HARBOR} (1)\n`);
 	if (wrong.length > 0) throw new Error(`${wrong.length} workflows are not in the state seeded: ${wrong.map((r) => r.name).join(", ")}`);
 }
 

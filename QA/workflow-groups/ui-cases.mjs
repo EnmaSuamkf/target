@@ -195,12 +195,22 @@ async function stopOwnHub() {
 // The browser: one session, one window
 
 function fb(args, timeoutMs = 45_000) {
-	return execFileSync(FREE_BROWSER, args, {
-		env: { ...process.env, FREE_BROWSER_SESSION: SESSION, AGENT_BROWSER_ARGS: "--no-sandbox" },
-		encoding: "utf8",
-		timeout: timeoutMs,
-		stdio: ["ignore", "pipe", "pipe"],
-	});
+	const run = () =>
+		execFileSync(FREE_BROWSER, args, {
+			env: { ...process.env, FREE_BROWSER_SESSION: SESSION, AGENT_BROWSER_ARGS: "--no-sandbox" },
+			encoding: "utf8",
+			timeout: timeoutMs,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+	try {
+		return run();
+	} catch (err) {
+		// Opening a page right after the session was closed can fail while the
+		// old browser is still going away: one retry after a pause.
+		if (args[0] !== "open") throw err;
+		execFileSync("sleep", ["2"]);
+		return run();
+	}
 }
 let browserOpen = false;
 function closeBrowser() {
@@ -232,6 +242,7 @@ const cards = (root = document) => $$("[data-workflow-card]", root).map((c) => (
 const expandedMap = () => Object.fromEntries(groups().map((g) => [g.key, g.expanded]));
 const statusTab = async (label) => { const b = $$("[data-status-tabs] button").find((x) => x.textContent.trim().startsWith(label)); if (b) b.click(); await sleep(300); return Boolean(b); };
 const filterPick = async (section, label) => { const btn = $("[data-filters-button]"); if (!btn) return false; btn.click(); await until(() => $("[data-filters-popover]")); const opt = $$('[data-filter-section="' + section + '"] [role="radio"]').find((o) => o.textContent.trim().startsWith(label)); if (opt) opt.click(); await sleep(250); const done = $$("[data-filters-popover] button").find((b) => b.textContent.trim() === "Done"); if (done) done.click(); await sleep(300); return Boolean(opt); };
+const unfold = async (group) => { const t = group?.querySelector("[data-group-toggle]"); if (t && t.getAttribute("aria-expanded") !== "true") { t.click(); await sleep(250); } }; // unfold state is kept across filters: only click a folded one
 const showAllFinished = async () => { for (let i = 0; i < 10; i++) { const b = $("[data-show-more]"); if (!b) return; b.click(); await sleep(250); } };
 const fetchLog = () => { if (!window.__qaFetch) { const orig = window.fetch.bind(window); const f = { log: [], answers: [], orig }; window.__qaFetch = f; window.fetch = async (input, init) => { const url = typeof input === "string" ? input : input.url; f.log.push({ url, at: Date.now() }); for (const a of f.answers) { if (new RegExp(a.pattern).test(url)) return new Response(JSON.stringify(a.body), { status: a.status, headers: { "content-type": "application/json" } }); } return orig(input, init); }; } return window.__qaFetch; };
 const errorsShown = () => $$('[role="log"] > *').length + $$('[role="alert"]').length + $$(".msg--error").length;
@@ -563,15 +574,24 @@ async function c6(vp, c) {
 		const byModule = { keys: groups().map((g) => g.key).concat(cards($('[data-section="singles"]') || document.createElement("div")).map((x) => "single:" + x.id)).sort(), cards: cards(pageEl()).map((x) => [x.name, x.dimmed]) };
 		await search("QA-Longnames"); await showAllFinished();
 		const byGroup = { keys: groups().map((g) => g.key), cards: cards(pageEl()).map((x) => [x.name, x.dimmed]) };
+		await search("harbor"); await showAllFinished();
+		const tab = (label) => $$("[data-status-tabs] button").find((b) => b.textContent.trim().startsWith(label));
+		const count = (b) => (b ? Number(b.lastElementChild?.textContent) : null);
+		const byTargetName = { keys: groups().map((g) => g.key), cards: cards(pageEl()).map((x) => [x.name, x.dimmed]), all: count(tab("All")), draft: tab("Draft") ? { count: count(tab("Draft")), disabled: tab("Draft").disabled } : null };
 		await search("zzz-qa-no-such-workflow");
 		const none = { text: pageEl()?.innerText ?? "", keys: groups().length };
-		return { byModule, byGroup, none };`);
+		return { byModule, byGroup, byTargetName, none };`);
 	c.equal(r.byModule.keys, expectedGroups, "search by module: the groups with a match");
 	const matchIds = new Set(matches.map((w) => w.name));
 	for (const [name, dimmed] of r.byModule.cards) c.equal(dimmed, !matchIds.has(name), `${name} ${matchIds.has(name) ? "matches" : "is dimmed"}`);
 	c.equal(r.byGroup.keys, ["program:qa-longnames/8"], "search by the program's name: that group");
 	c.equal(r.byGroup.cards.length, 8, "with its 8 workflows");
 	c.check(r.byGroup.cards.every(([, d]) => !d), "all of them match through the group's name");
+	// "harbor" is only the Target's name: its workflow matches through the group, and the counts follow.
+	c.equal(r.byTargetName.keys, [`target:${targetId("QA-Harbor")}`], "search by a Target's name only: that Target");
+	c.equal(r.byTargetName.cards, [["QA-Dock 1/1 · crane", false]], "its workflow matches through the group's name");
+	c.equal(r.byTargetName.all, 1, "the status counts follow the same search (All 1)");
+	c.equal(r.byTargetName.draft, { count: 1, disabled: false }, "and its status stays selectable (Draft 1)");
 	c.check(r.none.keys === 0 && r.none.text.includes("No matches"), "no match: the empty state");
 }
 
@@ -741,7 +761,7 @@ async function c11(vp, c) {
 	const r = page(`
 		await openAll(); await until(() => $("[data-workflow-groups]"));
 		const line = $('[data-group-key="program:qa-dune/2"]');
-		line?.querySelector("[data-group-toggle]")?.click(); await sleep(250);
+		await unfold(line);
 		const card = line ? $$("[data-workflow-card]", line).find((el) => idOf(el) === ARGS.id) : null;
 		card?.click();
 		await until(() => !pageEl(), 5000);
@@ -762,6 +782,24 @@ async function c11(vp, c) {
 		c.equal(r.hash, `#/w/${dune?.id}`, "it is the selected workflow");
 		const section = (r.sections ?? []).find((s) => s.label === "Program · QA-Dune");
 		c.equal(section?.cards ?? null, [["QA-Dune 1/2 · plan", true], ["QA-Dune 2/2 · build", false]], "in the rail with its program, marked selected");
+		// An archived one too: opened from Show: Archived, the rail (active side) keeps it, selected, with its group.
+		const beacon = byName("QA-Beacon 3/3 · docs");
+		const a = page(`
+			await openAll(); await until(() => $("[data-workflow-groups]"));
+			await filterPick("show", "Archived");
+			const line = $('[data-group-key="program:qa-beacon/3"]');
+			await unfold(line);
+			const card = line ? $$("[data-workflow-card]", line).find((el) => idOf(el) === ARGS.id) : null;
+			card?.click();
+			await until(() => !pageEl() && railEl(), 5000);
+			await sleep(400);
+			const s = $$("[data-rail-section]").find((x) => x.getAttribute("aria-label") === "Program · QA-Beacon");
+			return { hash: location.hash, cards: s ? cards(s).map((x) => [x.name, x.selected]) : null };`, { id: beacon?.id });
+		c.equal(a.hash, `#/w/${beacon?.id}`, "the archived workflow is selected");
+		c.check(
+			Array.isArray(a.cards) && a.cards.some(([n, sel]) => n === "QA-Beacon 3/3 · docs" && sel) && a.cards.some(([n]) => n === "QA-Beacon 1/3 · server"),
+			`the archived workflow is in the rail, selected, with its program (${JSON.stringify(a.cards)})`,
+		);
 	} else {
 		// A phone shows the detail alone while a workflow is open (unchanged
 		// layout); its Back deselects, and the rail is back to open and recent work.
@@ -794,6 +832,22 @@ async function c12(vp, c) {
 		const input = $("[data-workflow-search]");
 		return { seen: Boolean(seen), search: input.value, focus: document.activeElement === input, scrollY: window.scrollY, panels: expandedMap() };`, { id: target.id });
 	await api("POST", `/api/workflows/${target.id}/steps/${step.id}/status`, { status: "pending" });
+	// The focused workflow completes: a poll moves it from Open single workflows to Finished; the focus follows it.
+	const f1 = page(`
+		await until(() => $$('[data-section="singles"] [data-workflow-id]').find((el) => el.getAttribute("data-workflow-id") === ARGS.id), 8000);
+		const card = $$('[data-section="singles"] [data-workflow-id]').find((el) => el.getAttribute("data-workflow-id") === ARGS.id);
+		card?.focus();
+		return { focused: Boolean(card) && document.activeElement === card };`, { id: target.id });
+	await api("POST", `/api/workflows/${target.id}/steps/${step.id}/status`, { status: "done" });
+	const f2 = page(`
+		const moved = await until(() => $$('[data-section="finished"] [data-workflow-id]').find((el) => el.getAttribute("data-workflow-id") === ARGS.id), 8000);
+		await sleep(300);
+		const a = document.activeElement;
+		return { moved: Boolean(moved), focusOn: a?.getAttribute("data-workflow-id") ?? (a === document.body ? "body" : a?.tagName), inFinished: Boolean(a?.closest('[data-section="finished"]')) };`, { id: target.id });
+	await api("POST", `/api/workflows/${target.id}/steps/${step.id}/status`, { status: "pending" });
+	c.check(f1.focused, "the workflow's card has the focus");
+	c.check(f2.moved, "a poll moves it to Finished");
+	c.check(f2.focusOn === target.id && f2.inFinished, `the focus follows it to its Finished line (${JSON.stringify(f2)})`);
 	c.check(r2.seen, "the change shows up within a few seconds");
 	c.equal(r2.search, "QA-", "the search is kept");
 	c.check(r2.focus, "the focus is kept");
@@ -987,7 +1041,7 @@ async function setup() {
 	ADMIN_TOKEN = JSON.parse(fs.readFileSync(HUB_CONFIG, "utf8")).adminToken ?? "";
 	if (!ADMIN_TOKEN) throw new Error("no admin token in the hub's config");
 	const names = new Set(((await api("GET", "/api/workflows?archived=include")).json?.workflows ?? []).map((w) => w.name));
-	const there = ["QA-Lantern planner", "QA-Atlas M16 1/1 · part-16 (finishes part 16)", "QA-Old single 8", "QA-Beacon 3/3 · docs"].every((n) => names.has(n));
+	const there = ["QA-Lantern planner", "QA-Atlas M16 1/1 · part-16 (finishes part 16)", "QA-Old single 8", "QA-Beacon 3/3 · docs", "QA-Dock 1/1 · crane"].every((n) => names.has(n));
 	runSeed(there ? "data there: ages and states measured from now" : "data missing: seeding");
 	await refresh();
 	const pw = await password();

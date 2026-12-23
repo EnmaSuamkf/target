@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-23T21:55:01.740Z",
-  "mode": "own hub",
-  "hubPort": "36925",
+  "generatedAt": "2026-12-23T22:26:42.143Z",
+  "mode": "qa-stack",
+  "hubPort": "8993",
   "viewports": [
     "1440x900",
     "390x844"
   ],
   "browser": "free-browser session qa-workflow-groups (one window, closed at the end)",
-  "seconds": 108,
+  "seconds": 106,
   "setupError": null,
   "planned": 15,
   "passed": 15,
@@ -20,12 +20,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.1
+          "seconds": 1.2
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.2
+          "seconds": 0.9
         }
       },
       "result": "pass"
@@ -42,7 +42,7 @@
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1
+          "seconds": 0.7
         }
       },
       "result": "pass"
@@ -54,12 +54,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.3
+          "seconds": 1.1
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.3
+          "seconds": 1.2
         }
       },
       "result": "pass"
@@ -76,7 +76,7 @@
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.3
+          "seconds": 1.2
         }
       },
       "result": "pass"
@@ -93,7 +93,7 @@
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 2
+          "seconds": 1.9
         }
       },
       "result": "pass"
@@ -105,12 +105,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.5
+          "seconds": 1.8
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.5
+          "seconds": 1.8
         }
       },
       "result": "pass"
@@ -139,12 +139,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 3.9
+          "seconds": 3.8
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 3.8
+          "seconds": 3.9
         }
       },
       "result": "pass"
@@ -156,12 +156,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 3.3
+          "seconds": 3.5
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 3.4
+          "seconds": 3.2
         }
       },
       "result": "pass"
@@ -178,7 +178,7 @@
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.5
+          "seconds": 1.2
         }
       },
       "result": "pass"
@@ -190,12 +190,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.6
+          "seconds": 1.5
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.5
+          "seconds": 2.8
         }
       },
       "result": "pass"
@@ -207,12 +207,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 18.1
+          "seconds": 18
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 18.1
+          "seconds": 17.9
         }
       },
       "result": "pass"
@@ -241,12 +241,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 8.2
+          "seconds": 8.1
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 8.4
+          "seconds": 8.1
         }
       },
       "result": "pass"
@@ -258,12 +258,12 @@
         "390": {
           "result": "pass",
           "problems": [],
-          "seconds": 2.1
+          "seconds": 2
         },
         "1440": {
           "result": "pass",
           "problems": [],
-          "seconds": 1.9
+          "seconds": 2
         }
       },
       "result": "pass"
