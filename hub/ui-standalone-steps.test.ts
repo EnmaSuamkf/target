@@ -670,7 +670,10 @@ test("the workflow page keeps showing the main conversation while a standalone s
 	assert.match(panel, /standaloneStep=\{/);
 	assert.match(read("views/SessionPanel.tsx"), /This panel keeps showing the\s+main conversation/);
 	// And its pickers aren't rebuilt by the poll.
-	assert.match(detail, /useMemo<StandaloneWorkflow>\(\s*\(\) => \(\{ harness, model, permissionMode, sandbox \}\)/);
+	assert.match(
+		detail,
+		/useMemo<StandaloneWorkflow>\(\s*\(\) => \(\{ harness, model, permissionMode, sandbox, \.\.\.\(effort !== undefined \? \{ effort \} : \{\}\) \}\),\s*\[harness, model, permissionMode, sandbox, effort\],/,
+	);
 	assert.equal((detail.match(/workflow=\{standaloneWorkflow\}/g) ?? []).length, 3, "both step lists and the add-step form");
 });
 

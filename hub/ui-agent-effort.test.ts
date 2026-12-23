@@ -365,6 +365,14 @@ test("the workflow page: an Effort beside the Model and a Recovery effort beside
 	assert.match(fact, /setEffortDraft\(effortStored\);\s*\}, \[workflow\.id, effortStored\]\);/);
 	assert.match(fact, /\{effort\.kind === "explain" && \(/, "Cursor and free-code: the explanation");
 	const detail = read("views/WorkflowDetail.tsx");
+	// What a standalone step inherits carries the workflow's effort (QA C13 found
+	// it left out, so the add and edit forms said "CLI default (inherited)" for a
+	// workflow at "high"); absent on an older hub, so no key then.
+	assert.match(detail, /const \{ harness, model, permissionMode, sandbox, effort \} = workflow;/);
+	assert.match(
+		detail,
+		/\(\) => \(\{ harness, model, permissionMode, sandbox, \.\.\.\(effort !== undefined \? \{ effort \} : \{\}\) \}\),\s*\[harness, model, permissionMode, sandbox, effort\],/,
+	);
 	assert.match(detail, /onSave=\{onSaveModel\}\s*onSaveEffort=\{onSaveEffort\}/);
 	assert.match(detail, /onSave=\{onSaveRecoveryModel\}\s*onSaveEffort=\{onSaveRecoveryEffort\}/);
 	const app = read("App.tsx");
