@@ -114,7 +114,11 @@ test("the control for an agent: a picker with its levels, or for Cursor and free
 	assert.equal(CURSOR_EFFORT_EXAMPLE, "claude-opus-4-8[effort=high]");
 	const freeCode = effortControl(effortLevels(RUNNERS, "free-code"), "free-code");
 	assert.equal(freeCode.kind, "explain");
-	assert.match(effortInModelIdText("free-code"), /^free-code takes the effort inside the model id, in the form each model expects\. Add such an id as a custom model in Settings > Agent models/);
+	assert.match(
+		effortInModelIdText("free-code"),
+		/^free-code takes the effort inside the model id, in the form each model expects, for example <model-id>\[effort=high\]\. Add such an id as a custom model in Settings > Agent models/,
+		"free-code's line has an example too",
+	);
 	assert.deepEqual(effortControl(null, "claude"), { kind: "none" }, "no levels known: nothing");
 	assert.equal(CLI_DEFAULT_EFFORT, "CLI default");
 });

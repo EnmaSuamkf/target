@@ -274,6 +274,7 @@ test("effortProblem: Cursor and free-code take any level only inside the model i
 		assert.match(cursor, /custom model in Settings > Agent models/, "and where to add such an id");
 		const freeCode = effortProblem("free-code", level, "standaloneEffort") ?? "";
 		assert.match(freeCode, /^invalid standaloneEffort: free-code has no effort levels: its effort goes in the model id/);
+		assert.match(freeCode, /for example <model-id>\[effort=high\]/, "with an example");
 		assert.match(freeCode, /custom model in Settings > Agent models/);
 	}
 	assert.equal(CURSOR_EFFORT_MODEL_EXAMPLE, "claude-opus-4-8[effort=high]");

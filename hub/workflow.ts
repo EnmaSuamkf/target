@@ -3650,12 +3650,11 @@ export function cloneWorkflow(
 		runner === (sourceRunner ?? "claude") ? (source.recoveryModel ?? undefined) : undefined,
 	);
 	// And for both efforts: a level belongs to one agent (Copilot has levels
-	// Claude has not, Cursor none at all), so another agent drops them.
-	const effort = pick(overrides.effort, runner === (sourceRunner ?? "claude") ? (runtime.effort ?? undefined) : undefined);
-	const recoveryEffort = pick(
-		overrides.recoveryEffort,
-		runner === (sourceRunner ?? "claude") ? (source.recoveryEffort ?? undefined) : undefined,
-	);
+	// Claude has not, Cursor none at all), so another agent drops them. The agent
+	// is compared as it will run: an empty runner is the default agent, Claude.
+	const sameAgent = (runner ?? "claude") === (sourceRunner ?? "claude");
+	const effort = pick(overrides.effort, sameAgent ? (runtime.effort ?? undefined) : undefined);
+	const recoveryEffort = pick(overrides.recoveryEffort, sameAgent ? (source.recoveryEffort ?? undefined) : undefined);
 	// The image only means anything to a docker sandbox: a clone moved onto the
 	// host must not carry the original's image into a hook that won't use it.
 	// A default image belongs to the runner it was derived for: moving the clone to

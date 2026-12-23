@@ -79,7 +79,7 @@ function modelIdHint(runner: string): string {
 	const example =
 		runner === "cursor"
 			? `for example ${CURSOR_EFFORT_MODEL_EXAMPLE}`
-			: "in the form the model expects (check it with your free-code install)";
+			: "in the form the model expects, for example <model-id>[effort=high] (check the exact form with your free-code install)";
 	return `${runner} has no effort levels: its effort goes in the model id, ${example}. Add such an id as a custom model in Settings > Agent models and pick it as the model.`;
 }
 

@@ -27,6 +27,13 @@ export const CLI_DEFAULT_EFFORT = "CLI default";
 /** The Cursor model id the explanation shows: Cursor takes the effort inside the id. */
 export const CURSOR_EFFORT_EXAMPLE = "claude-opus-4-8[effort=high]";
 
+/**
+ * The example for an agent whose effort form changes from model to model
+ * (free-code): the shape the bridge's own `awb add` suggests, with the id left
+ * to fill in.
+ */
+export const GENERIC_EFFORT_MODEL_EXAMPLE = "<model-id>[effort=high]";
+
 type RunnerEfforts = Pick<RunnerAvailability, "id" | "efforts">;
 
 /** Whether the hub sent `efforts` at all. An older hub does not, and then nothing about effort is shown or sent. */
@@ -67,7 +74,7 @@ export function effortInModelIdText(runner: string | null | undefined): string {
 	if (runner === "cursor") {
 		return `${runnerLabel(runner)} takes the effort inside the model id, for example ${CURSOR_EFFORT_EXAMPLE}. ${where}`;
 	}
-	return `${runnerLabel(runner)} takes the effort inside the model id, in the form each model expects. ${where}`;
+	return `${runnerLabel(runner)} takes the effort inside the model id, in the form each model expects, for example ${GENERIC_EFFORT_MODEL_EXAMPLE}. ${where}`;
 }
 
 /** A picker's value for a stored effort: "" is the first option (CLI default, or inherited). */

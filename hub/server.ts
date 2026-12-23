@@ -5390,12 +5390,15 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				}
 			}
 			// An explicit level must be one of the clone's runner's. An inherited one
-			// only comes across while the agent is the same (cloneWorkflow).
+			// only comes across while the agent is the same (cloneWorkflow). The
+			// clone's runner as cloneWorkflow resolves it: absent = the source's,
+			// empty (null) = the default agent, Claude.
 			for (const field of ["effort", "recoveryEffort"] as const) {
 				if (!overrides[field]) continue;
 				const sourceHarness = hookRuntime(getWorkflow(workflowId)!.hookUrl).harness;
 				const sourceRunner = PUBLISHABLE_RUNNERS.includes(sourceHarness as PublishableRunner) ? sourceHarness : "claude";
-				const problem = effortProblem(overrides.runner ?? sourceRunner ?? "claude", overrides[field], field);
+				const cloneRunner = overrides.runner === undefined ? sourceRunner : (overrides.runner ?? "claude");
+				const problem = effortProblem(cloneRunner, overrides[field], field);
 				if (problem) {
 					sendJson(res, 400, { error: problem });
 					return;

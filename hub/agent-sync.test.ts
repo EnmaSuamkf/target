@@ -121,8 +121,9 @@ test("skills: the effort is asked right after the model with the live levels, sk
 
 	const build = skill("build-workflow");
 	assert.match(build, /agent → model → \*\*effort\*\* →/, "build-workflow: in its agent questions");
-	assert.match(build, /4\. \*\*Effort\*\*, right after the model: `CLI default` or one of that runner's live `efforts\[\]`/, "build-workflow: in the PR review");
-	assert.match(build, /sent as `standaloneEffort` on the R1 step/);
+	assert.match(build, /4\. \*\*Effort\*\*, right after the model: the first option is `Inherited from the workflow \(<its effort, or CLI default>\)` when R1 runs the workflow's agent, otherwise `CLI default`; then that runner's live `efforts\[\]`/, "build-workflow: in the PR review");
+	assert.match(build, /a chosen level is sent as `standaloneEffort` on the R1 step/);
+	assert.match(build, /Leaving `standaloneEffort` out does \*\*not\*\* always mean the CLI default: on the workflow's agent R1 then inherits the workflow's effort/, "build-workflow: what leaving it out means for R1");
 	assert.match(build, /otherwise the \*\*CLI default\*\* \(no `effort` \/ `recoveryEffort` sent\)/, "build-workflow: autonomous mode");
 	assert.doesNotMatch(build, /not applied|no se pudo aplicar|passes `--model` but no `--effort`/, "build-workflow no longer says the effort cannot be applied");
 

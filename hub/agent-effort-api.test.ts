@@ -614,3 +614,25 @@ test("the CLI sends --effort where it sends --model, and prints it", async () =>
 	assert.equal("effort" in plainPost.body, false, "no --effort, no field: the CLI default");
 	assert.doesNotMatch(without.stdout, /Effort:/);
 });
+
+test("the clone route: an empty runner is the default agent, Claude, for the levels it checks and the ones it keeps", async () => {
+	// Validated against the agent the clone will run, not the source's.
+	const copilot = await created({ runner: "copilot", effort: "minimal" });
+	const before = listWorkflows().length;
+	const refused = await api("POST", `/api/workflows/${copilot.id}/clone`, { name: "QA- empty runner", runner: "", effort: "minimal" });
+	assert.equal(refused.status, 400, JSON.stringify(refused.json));
+	assert.match(String(refused.json.error), new RegExp(`^invalid effort "minimal" for claude \\(${CLAUDE_ALLOWED}\\)$`));
+	assert.equal(listWorkflows().length, before, "no clone was created");
+	const accepted = await api("POST", `/api/workflows/${copilot.id}/clone`, { name: "QA- empty runner high", runner: "", effort: "high" });
+	assert.equal(accepted.status, 200, JSON.stringify(accepted.json));
+	assert.equal((accepted.json.workflow as Json).harness, "claude");
+	assert.equal((accepted.json.workflow as Json).effort, "high");
+
+	// The same agent keeps its efforts, whether the runner is left out or sent empty.
+	const claude = await created({ effort: "high", recoveryEffort: "low" });
+	const kept = await api("POST", `/api/workflows/${claude.id}/clone`, { name: "QA- empty runner kept", runner: "" });
+	assert.equal(kept.status, 200, JSON.stringify(kept.json));
+	assert.equal((kept.json.workflow as Json).harness, "claude");
+	assert.equal((kept.json.workflow as Json).effort, "high");
+	assert.equal((kept.json.workflow as Json).recoveryEffort, "low");
+});

@@ -307,3 +307,17 @@ test("an older bridge: a recovery with its own effort notes the failed step once
 		}
 	});
 });
+
+test("an older bridge: the workflow's effort and then its recovery's at another level still leave one note on the step", async () => {
+	await withProbing(["preflight", "failure_kind"], async () => {
+		const workflow = workflowOn({ effort: "high", recoveryEffort: "max" });
+		const step = addStep(workflow.id, "Write hello into out.txt", { acceptanceCriteria: "out.txt contains goodbye", maxRetries: 0, recoverOnFailure: true });
+		await startWorkflow(workflow.id, cfg, log, [step.id]);
+		await until(() => runsTo(workflow.agentName).length === 1);
+		await onStepResult(step.id, { ok: true, result: "wrote hello", sessionId: "qa-main" }, cfg, log);
+		await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "hello, not goodbye" }), sessionId: "qa-main" }, cfg, log);
+		await until(() => runsTo(`${workflow.agentName}-recovery`).length === 1);
+		// The step's run at high wrote it; the recovery at max finds it and adds none.
+		assert.deepEqual(effortNotes(step.id), [effortNotAppliedNote("high")]);
+	});
+});
