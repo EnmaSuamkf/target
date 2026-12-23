@@ -1,0 +1,272 @@
+{
+  "generatedAt": "2026-12-23T22:26:42.143Z",
+  "mode": "qa-stack",
+  "hubPort": "8993",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "browser": "free-browser session qa-workflow-groups (one window, closed at the end)",
+  "seconds": 106,
+  "setupError": null,
+  "planned": 15,
+  "passed": 15,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "First visit: Grouped, with Open, Open single workflows and Finished in that order; every visible workflow in exactly one group",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.2
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 0.9
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C2",
+      "title": "The rule: the Target wins over the name; a program reads 1, 2, 3; 1/1, 24/7 and a lone 2/5 are single",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 0.8
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 0.7
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C3",
+      "title": "Target panel: track and x of y milestones, the milestone in progress in order, Next, finished milestones fold, the planner opens",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.1
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.2
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C4",
+      "title": "Finished: one line per group, unfolds in place; a single one opens; Show more shows the rest",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.2
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.2
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C5",
+      "title": "Status filter: matching groups whole, the rest dimmed and still open; groups without a match go; clearing gives the panels back",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.8
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.9
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C6",
+      "title": "Search by module and by group name; no match shows the empty state",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.8
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.8
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C7",
+      "title": "Kind filter: right groups and numbers, alone and with a status",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.4
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.4
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C8",
+      "title": "Filters: Archived as finished lines; archived count; Origin and Target in Grouped",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 3.8
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 3.9
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C9",
+      "title": "Flat: same cards, order and 12 per page; the choice survives a reload and a round trip; an unknown value opens Grouped",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 3.5
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 3.2
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C10",
+      "title": "Rail: nothing from 3 days ago, groups under their name by urgency, N more in All workflows, the search finds old ones",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.4
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.2
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C11",
+      "title": "A workflow finished 3 days ago, opened from All workflows, is in the rail with its group, selected",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 1.5
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 2.8
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C12",
+      "title": "Live: a status change shows up with panels, search, scroll and focus kept; GET /api/targets at most every 10 s, never in Flat or the rail",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 18
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 17.9
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C13",
+      "title": "Keyboard: the focus shortcut lands on the first card; panels open with Enter, say aria-expanded and show the focus",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 2.7
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 2.8
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C14",
+      "title": "GET /api/targets failing (403, 500): Target panels from the workflows, no error; an empty list shows No workflows yet",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 8.1
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 8.1
+        }
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C15",
+      "title": "Long names, 8 cards, 16 milestones: nothing overflows, overlaps or is cut without a tooltip; no sideways scroll",
+      "viewports": {
+        "390": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 2
+        },
+        "1440": {
+          "result": "pass",
+          "problems": [],
+          "seconds": 2
+        }
+      },
+      "result": "pass"
+    }
+  ]
+}

@@ -208,6 +208,62 @@ Both flags default to **`false`** (catalogs hidden) until the operator turns the
 on in Settings. Saved preferences override that default. Hiding a catalog does
 not remove stored selections on workflows or templates — it only hides the UI.
 
+### The Workflows view: the rail and All workflows
+
+The Workflows tab shows a **rail** of cards across the top and the selected
+workflow underneath; **All workflows** opens every workflow on a page of its
+own. Both group the workflows the same way (`hub/ui/src/lib/workflowGroups.ts`;
+UI only, nothing is stored):
+
+- **Target.** A workflow in a Target's milestone, or its planner, belongs to
+  that Target, whatever its name says. Inside, the workflows go by milestone
+  and then by their place in it.
+- **Program.** Several workflows made together, read from their names:
+  `<label> i/n · module (detail)`, for example
+  `Docs revamp 2/3 · ui (adds the page)`. Workflows with the same label (case
+  and repeated spaces ignored) and the same n form one program, numbered by i.
+  A program needs at least two of them, archived ones included, so a lone
+  `Docs revamp 2/5` is single. The link lives only in the names: **renaming a
+  workflow can take it out of its program**.
+- **Single.** Everything else, `1/1` included (and names such as
+  `Fix 24/7 support`).
+
+Inside a group a card shows its number, the module as its title and the detail
+as a second line, without the Target line; the full name is its tooltip.
+
+**The rail.** With no search and no filter it keeps to what needs you: Target
+milestones and programs with open work (with all their workflows), single
+workflows with open work, the planner while it is open, what finished in the
+last 24 hours (for a milestone or a program, its last workflow), and the
+workflow you have open. Open means any status but completed, so failed and
+draft count. The cards sit in sections under a line with the kind and the
+name (`Target · <name> · M2`, `Program · <name>`, `Single`), the most urgent
+first; the rest is behind the last tile, **N more in All workflows**. A search
+or a filter looks through everything and shows every match, still by group.
+The heading counts every workflow on its side of the archive.
+
+**All workflows** has a **Grouped / Flat** switch in its header. The browser
+remembers the choice (`localStorage` key `targetWorkflowsView`); Grouped is the
+default.
+
+- **Grouped.** **Open**: a panel per Target or program with open work, with how
+  many workflows are in each status, a track (one segment per milestone, or per
+  workflow), `x of y milestones` or `k of n workflows`, how many are archived
+  and, for a Target, the planner's status. A Target panel lists the milestones
+  still going, then `Next: M<n> title`, the planner as a card, and its finished
+  milestones folded. **Open single workflows** follow as cards, then
+  **Finished**: one line per group or single workflow, latest first (10, then
+  **Show 20 more**); a group unfolds in place. A row of chips picks
+  **Everything**, **Targets**, **Programs** or **Single workflows**. The search
+  and the filters keep a group whole: it shows when one of its workflows
+  matches, and the others are dimmed. With **Show: Archived** everything is
+  under Finished. The milestones come from `GET /api/targets` (at most every
+  10 s, only while the page is Grouped and visible) and `GET /api/targets/:id`
+  (an unfolded Target with planned milestones); without them the panels are
+  built from the workflows alone.
+- **Flat.** The page as it was: every card with its Target line, the most
+  urgent first, 12 per page.
+
 ### Archiving workflows
 
 Archiving is a flag (`archivedAt`), not a status: only a **completed** or
@@ -224,7 +280,8 @@ waiting, paused and draft workflows are never archived.
 - **Listing.** `GET /api/workflows` hides archived workflows by default
   (`?archived=exclude`); `?archived=include` returns everything and
   `?archived=only` just the archive (anything else is a 400). The UI rail and
-  All workflows page have an **Archived** filter.
+  All workflows page have an **Archived** filter; in the Grouped view it puts
+  everything under Finished.
 - **Refusals.** An archived workflow answers 409 `{"error":"archived"}` to
   start/resume/restart/step run until unarchived (enforced in the engine, so
   sync commands and MCP get the same refusal).
@@ -716,7 +773,8 @@ after Workflows) lists them with their progress and opens one to edit its goal,
 add, reorder or skip milestones, link workflows that are in no Target yet, and
 read its releases and log. A milestone's status is derived from its workflows,
 never stored. Each workflow shows its Target and milestone in its header and on
-its card, and the Filters popover narrows the list by Target. A Target can name
+its card (in the rail and the Grouped page the card sits inside its Target's
+section instead), and the Filters popover narrows the list by Target. A Target can name
 a planner workflow; it is never in a milestone. The same operations are MCP
 tools (`list_targets`, `create_target`, `add_milestone`,
 `set_workflow_milestone`, …), and writes need `client.targets.manage` on a

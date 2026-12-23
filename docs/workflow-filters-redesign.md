@@ -109,9 +109,30 @@ Notes:
 | "Showing:" row | Same behaviour (non-default filters incl. status/search) | Same |
 | Autofocus | No | Search is autofocused (as today, `autoFocus`) |
 | Phone width | Search full width, Filters button next to it; popover is a bottom sheet | Search full width; status tabs scroll horizontally on one row; Filters button; bottom sheet |
+| What it lists, nothing filtered | Open work, what finished in the last 24 hours and the selected workflow; the rest behind an "N more in All workflows" tile | Everything |
+| Grouping | Sections by Target milestone, program and "Single", most urgent first | Grouped (default) or Flat, switched in the header and remembered in `localStorage` (`targetWorkflowsView`) |
+| Kind filter | None | Grouped only: Everything / Targets / Programs / Single workflows, with counts |
 
-The rail keeps its `New` and `All workflows` buttons in `toolbarTools`. Each surface still owns its own
-`useWorkflowFilters` state, so narrowing one never narrows the other.
+The rail keeps its `New` and `All workflows` buttons in `toolbarTools`, on a phone too (they share the row
+under the search). Each surface still owns its own `useWorkflowFilters` state, so narrowing one never narrows
+the other.
+
+### Filters in the grouped views
+
+The groups (`hub/ui/src/lib/workflowGroups.ts`) are a Target (a workflow in one of its milestones, or its
+planner), a program (names `<label> i/n · module (detail)` sharing label and n, at least two of them; renaming a
+workflow can take it out of its program) or a single workflow. The filter controls above are unchanged, but in
+the grouped views they act as a **match**, not a cut:
+
+- **Show** (the archive side) still decides which workflows exist on the surface. On the page, with Archived
+  everything is under Finished.
+- Search, status, origin, schedule and Target: a group shows when at least one of its workflows matches, and
+  keeps all of them; the ones that do not match are dimmed but stay clickable, and a group with a match is
+  unfolded while the filter is on. A single workflow shows only when it matches. The search also looks at the
+  group's name: when it matches, all its workflows do.
+- On the rail, any search or filter turns off the "open and last 24 hours" limit: every match shows, by group,
+  and only the matching workflows (no dimming).
+- **Flat** is the page as described in the rest of this note: the filters cut the list, 12 cards per page.
 
 ## Existing tests and files to update
 

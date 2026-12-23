@@ -107,7 +107,8 @@ test("isArchived / isArchivable mirror the hub's rules", () => {
 
 test("the rail and the All workflows page both go through the archive-aware filter hook", () => {
 	const list = read("src/views/WorkflowList.tsx");
-	const hookCalls = list.match(/useWorkflowFilters\(workflows\)/g) ?? [];
+	// Each surface passes its own options (the group-aware search of the counts), never another's state.
+	const hookCalls = list.match(/useWorkflowFilters\(workflows(?:, \{[^}]*\})?\)/g) ?? [];
 	assert.equal(hookCalls.length, 2, "rail and page should each own their filter state");
 	// The Target filter (Targets) rides as filterAndSort's last argument; the schedule one is applied outside.
 	assert.match(list, /filterAndSort\(workflows, query, filter, originFilter, archive, "all", targetFilter\)/);

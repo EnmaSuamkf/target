@@ -1,0 +1,640 @@
+/* The Grouped "All workflows" page (views/WorkflowGroups.tsx). App tokens only;
+   kinds read by icon and word, the colour only backs them up. */
+
+/* --- header switch and kind filter --- */
+
+.viewSwitch {
+	display: inline-flex;
+	flex: none;
+	padding: 2px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--surface-sunken);
+}
+
+.viewSwitch button {
+	min-height: 1.875rem;
+	padding: 0 var(--space-3);
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: var(--text-muted);
+	font-family: inherit;
+	font-size: var(--text-sm);
+	cursor: pointer;
+}
+
+.viewSwitch button[aria-pressed="true"] {
+	background: var(--surface);
+	color: var(--text);
+	font-weight: 600;
+	box-shadow: var(--shadow-sm);
+}
+
+.kindBar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-8);
+	border-bottom: 1px solid var(--border);
+	background: var(--gray-50);
+}
+
+.kindTab {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	min-height: 1.75rem;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-full);
+	background: var(--surface);
+	color: var(--gray-600);
+	font-family: inherit;
+	font-size: var(--text-sm);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.kindTab:hover {
+	border-color: var(--border-strong);
+	color: var(--text);
+}
+
+.kindTabSelected,
+.kindTabSelected:hover {
+	border-color: var(--accent-500);
+	background: var(--accent-50);
+	color: var(--accent-700);
+	font-weight: 600;
+}
+
+.kindCount {
+	font-variant-numeric: tabular-nums;
+	opacity: 0.75;
+}
+
+/* --- kinds --- */
+
+.kind {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-1);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.kind_target {
+	color: var(--accent-700);
+}
+
+.kind_program {
+	color: var(--gray-700);
+}
+
+.kind_single {
+	color: var(--text-muted);
+}
+
+.kindIcon {
+	flex: none;
+	display: block;
+}
+
+/* --- sections --- */
+
+.grouped {
+	display: grid;
+	gap: var(--space-5);
+	min-width: 0;
+}
+
+.section {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.sectionTitle {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	margin: 0;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--gray-600);
+}
+
+.sectionCount {
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--surface-sunken);
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+	font-weight: 500;
+}
+
+.grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+	gap: var(--space-3);
+}
+
+/* A grid cell: lets the card take its column, never more. */
+.cell {
+	display: flex;
+	min-width: 0;
+}
+
+.link {
+	justify-self: start;
+	padding: var(--space-1) 0;
+	border: 0;
+	background: none;
+	color: var(--accent-700);
+	font-family: inherit;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.link:hover {
+	text-decoration: underline;
+}
+
+/* --- Open panels --- */
+
+.panel {
+	min-width: 0;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-lg);
+	background: var(--gray-50);
+}
+
+.panelTarget {
+	border-color: var(--accent-200);
+	background: var(--accent-50);
+}
+
+.panelHead {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--space-1) var(--space-3);
+	width: 100%;
+	padding: var(--space-3) var(--space-4);
+	border: 0;
+	border-radius: var(--radius-lg);
+	background: none;
+	color: var(--text);
+	font-family: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.panelHead:focus-visible {
+	outline-offset: -2px;
+	border-radius: var(--radius-lg);
+}
+
+.panelName {
+	font-size: var(--text-md);
+	font-weight: 650;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+}
+
+.panelStatus {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--space-1);
+}
+
+.panelSub {
+	grid-column: 2 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-4);
+	font-size: var(--text-sm);
+	color: var(--gray-600);
+}
+
+.chevron {
+	flex: none;
+	color: var(--text-muted);
+	transition: transform var(--transition);
+}
+
+[aria-expanded="true"] .chevron,
+[aria-expanded="true"] > .chevron {
+	transform: rotate(90deg);
+}
+
+.panelBody {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+	padding: 0 var(--space-4) var(--space-4);
+}
+
+.track {
+	display: flex;
+	gap: 3px;
+	width: min(13.75rem, 100%);
+}
+
+.track > i {
+	flex: 1;
+	min-width: 3px;
+	height: 7px;
+	border-radius: 3px;
+	background: var(--gray-300);
+}
+
+.track > [data-s="done"],
+.track > [data-s="completed"] {
+	background: var(--success-500);
+}
+
+.track > [data-s="running"],
+.track > [data-s="ready"] {
+	background: var(--info-500);
+}
+
+.track > [data-s="waiting"] {
+	background: var(--attention-500);
+}
+
+.track > [data-s="failed"] {
+	background: var(--danger-500);
+}
+
+.track > [data-s="paused"] {
+	background: var(--warn-500);
+}
+
+.track > [data-s="recovering"] {
+	background: var(--recovery-500);
+}
+
+/* --- inside a group --- */
+
+.milestone {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.milestoneHead {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	min-width: 0;
+	font-size: var(--text-sm);
+	color: var(--gray-700);
+}
+
+.milestoneHead b {
+	flex: none;
+	color: var(--accent-700);
+}
+
+.milestoneHead span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chain {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+	gap: var(--space-3) 1.375rem;
+	min-width: 0;
+}
+
+.step {
+	position: relative;
+}
+
+/* An arrow from each card to the next one. */
+.step:not(:last-child)::after {
+	content: "";
+	position: absolute;
+	top: 1.375rem;
+	right: -0.95rem;
+	width: 7px;
+	height: 7px;
+	border: solid var(--gray-400);
+	border-width: 2px 2px 0 0;
+	transform: rotate(45deg);
+	pointer-events: none;
+}
+
+.next {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+
+.plannerRow {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+
+.past {
+	display: grid;
+	gap: var(--space-3);
+	padding-left: var(--space-3);
+	border-left: 2px solid var(--accent-200);
+}
+
+/* --- Finished lines --- */
+
+.rows {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
+}
+
+.row + .row {
+	border-top: 1px solid var(--border);
+}
+
+.rowHead {
+	display: grid;
+	grid-template-columns: 5.5rem minmax(0, 1.3fr) minmax(0, 1.4fr) 9rem 4.5rem 14px;
+	align-items: center;
+	gap: var(--space-3);
+	width: 100%;
+	padding: 0.5625rem var(--space-4);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: none;
+	color: var(--text);
+	font-family: inherit;
+	font-size: var(--text-base);
+	text-align: left;
+	cursor: pointer;
+}
+
+.rowHead:hover {
+	background: var(--gray-50);
+}
+
+.rowHead:focus-visible {
+	outline-offset: -2px;
+}
+
+.rowDim {
+	opacity: 0.45;
+}
+
+.rowName {
+	min-width: 0;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rowHint {
+	min-width: 0;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rowStatus {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--space-1);
+}
+
+.rowAge {
+	font-size: var(--text-xs);
+	color: var(--text-muted);
+	text-align: right;
+	white-space: nowrap;
+}
+
+.rowEnd {
+	width: 14px;
+}
+
+.rowBody {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+	padding: var(--space-1) var(--space-4) var(--space-4);
+	background: var(--gray-50);
+}
+
+.rowNote {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+
+/* --- the rail: one section per group, under a line with its kind and name --- */
+
+.railSection {
+	flex: none;
+	display: grid;
+	align-content: start;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+/* `width: 0; min-width: 100%`: the line takes the width of the cards under
+   it and never widens the section; a long name ends in an ellipsis (its full
+   text is the tooltip). */
+.railLabel {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	width: 0;
+	min-width: 100%;
+	padding-bottom: var(--space-2);
+	border-bottom: 3px solid var(--gray-700);
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--text);
+}
+
+.railLabel > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.railSection_target .railLabel {
+	border-bottom-color: var(--accent-500);
+	color: var(--accent-700);
+}
+
+.railSection_single .railLabel {
+	border-bottom: 2px dashed var(--gray-300);
+	color: var(--gray-600);
+}
+
+.railCards {
+	display: flex;
+	gap: var(--space-3);
+}
+
+/* "N more in All workflows": a quiet tile after the last section. */
+.railMore {
+	flex: 0 0 11rem;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2);
+	min-height: 8rem;
+	padding: var(--space-4);
+	border: 1px dashed var(--accent-200);
+	border-radius: var(--radius-md);
+	background: var(--accent-50);
+	color: var(--accent-700);
+	font-family: inherit;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	text-align: center;
+	cursor: pointer;
+}
+
+.railMore:hover {
+	border-color: var(--accent-500);
+}
+
+/* --- phone (keep in sync with MOBILE_QUERY in hooks/useIsMobile.ts) --- */
+
+@media (max-width: 768px) {
+	/* The rail stacks on the phone: each section takes the width, its cards one under the other. */
+	.railSection {
+		width: 100%;
+	}
+
+	.railCards {
+		flex-direction: column;
+	}
+
+	.railMore {
+		flex: none;
+		flex-direction: row;
+		width: 100%;
+		min-height: var(--tap-target);
+		padding: var(--space-3);
+	}
+
+	.viewSwitch {
+		flex: 1 0 100%;
+	}
+
+	.viewSwitch button {
+		flex: 1;
+		min-height: 2.25rem;
+	}
+
+	.kindBar {
+		padding-left: var(--space-4);
+		padding-right: var(--space-4);
+	}
+
+	.panelHead {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		padding: var(--space-3);
+	}
+
+	.panelName {
+		grid-column: 1 / -1;
+		grid-row: 2;
+	}
+
+	.panelStatus {
+		grid-column: 2 / -1;
+		grid-row: 1;
+	}
+
+	.panelSub {
+		grid-column: 1 / -1;
+	}
+
+	.panelBody {
+		padding: 0 var(--space-3) var(--space-3);
+	}
+
+	.chain,
+	.plannerRow,
+	.grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.step::after {
+		display: none;
+	}
+
+	.rowHead {
+		grid-template-columns: minmax(0, 1fr) auto 14px;
+		gap: 2px var(--space-3);
+		padding: var(--space-3);
+	}
+
+	.rowHead > .kind {
+		grid-column: 1;
+		grid-row: 1;
+	}
+
+	.rowName {
+		grid-column: 1;
+		grid-row: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.rowHint {
+		grid-column: 1;
+		grid-row: 3;
+	}
+
+	.rowStatus {
+		grid-column: 2;
+		grid-row: 1 / 3;
+		align-self: end;
+	}
+
+	/* The age stays on a phone too: under the status, on the right. */
+	.rowAge {
+		grid-column: 2;
+		grid-row: 3;
+		align-self: start;
+	}
+
+	.rowHead > .chevron,
+	.rowEnd {
+		grid-column: 3;
+		grid-row: 1 / 4;
+	}
+
+	.rowBody {
+		padding: var(--space-1) var(--space-3) var(--space-3);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.chevron {
+		transition: none;
+	}
+}

@@ -5,6 +5,7 @@ import {
 	filterAndSort,
 	matchesTarget,
 	type OriginFilter,
+	type QueryMatcher,
 	STATUS_ORDER,
 	type StatusFilter,
 	TARGET_FILTER_ALL,
@@ -68,13 +69,18 @@ export interface FilterOptionCounts {
  * because switching archive side resets status (see `setArchive`), so a
  * status-scoped number would not match the list the click produces.
  */
-export function countFilterOptions(workflows: Workflow[], state: WorkflowFilterState): FilterOptionCounts {
+export function countFilterOptions(
+	workflows: Workflow[],
+	state: WorkflowFilterState,
+	/** The grouped views' search also matches a workflow by its group's name; the counts follow it. */
+	queryAlsoMatches?: QueryMatcher,
+): FilterOptionCounts {
 	const { query, status, origin, archive, schedule, target } = state;
 	const count = (s: StatusFilter, o: OriginFilter, a: ArchiveFilter, sch: ScheduleFilter): number =>
-		filterAndSort(workflows, query, s, o, a, sch, target).length;
+		filterAndSort(workflows, query, s, o, a, sch, target, queryAlsoMatches).length;
 
 	const byStatus = {} as Record<StatusFilter, number>;
-	const base = filterAndSort(workflows, query, "all", origin, archive, schedule, target);
+	const base = filterAndSort(workflows, query, "all", origin, archive, schedule, target, queryAlsoMatches);
 	byStatus.all = base.length;
 	for (const s of Object.keys(STATUS_ORDER) as WorkflowStatus[]) {
 		byStatus[s] = base.filter((w) => w.status === s).length;
@@ -96,7 +102,7 @@ export function countFilterOptions(workflows: Workflow[], state: WorkflowFilterS
 			scheduled: count(status, origin, archive, "scheduled"),
 			runs: count(status, origin, archive, "runs"),
 		},
-		target: countTargets(filterAndSort(workflows, query, status, origin, archive, schedule, TARGET_FILTER_ALL)),
+		target: countTargets(filterAndSort(workflows, query, status, origin, archive, schedule, TARGET_FILTER_ALL, queryAlsoMatches)),
 	};
 }
 
