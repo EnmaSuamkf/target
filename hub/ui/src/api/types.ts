@@ -338,7 +338,14 @@ export interface Workflow {
 	/** The Failure recovery running right now (status `recovering`), or null. */
 	recovery?: Recovery | null;
 	progress: Progress;
-	conversationContext: string | null;
+	/**
+	 * The conversation context text; null when there is none. Absent on a row that
+	 * only came from the listing (`GET /api/workflows` leaves it out): not loaded
+	 * yet, which is not the same as empty. See `mergeWorkflowList`.
+	 */
+	conversationContext?: string | null;
+	/** Whether there is a conversation context, on every row, loaded or not. */
+	hasConversationContext: boolean;
 	contextInjected: boolean;
 	/** TCP packs attached to this workflow's conversation. */
 	tcpIds: string[];

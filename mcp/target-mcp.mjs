@@ -477,7 +477,7 @@ const TOOLS = [
 	},
 	{
 		name: "list_workflows",
-		description: "List workflows with progress (archived ones are hidden unless archived=include|only)",
+		description: "List workflows with progress (archived ones are hidden unless archived=include|only). The conversation context text is left out: hasConversationContext says whether there is one and get_workflow returns it",
 		inputSchema: {
 			type: "object",
 			properties: {

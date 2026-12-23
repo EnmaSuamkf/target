@@ -3604,6 +3604,55 @@ export function stepProgress(workflowId: string): Progress {
 	return { total, done, failed, pct: total === 0 ? 0 : Math.round((done / total) * 100) };
 }
 
+/** One workflow's status beside what its steps add up to (see `listStepTallies`). */
+export interface StepTally {
+	workflowId: string;
+	status: WorkflowStatus;
+	/** Steps `running`, `queued` or `waiting`, the context step included. */
+	inFlight: number;
+	/** Steps `pending`, the context step included. */
+	pending: number;
+	/** The `pending` ones that already consumed a retry (mid-retry-wait). */
+	pendingRetry: number;
+	/** The same three counts as `stepProgress`: the context step left out. */
+	total: number;
+	done: number;
+	failed: number;
+}
+
+/**
+ * Every workflow with the counts of its steps, in one query. For the status heal
+ * (workflow.ts `healSettledStatuses`), which runs on every workflow GET: loading
+ * each workflow's steps, with their descriptions and results, only to count
+ * their statuses cost hundreds of milliseconds once there were thousands.
+ */
+export function listStepTallies(): StepTally[] {
+	const rows = open()
+		.prepare(
+			`SELECT w.id, w.status,
+			        COALESCE(SUM(s.status IN ('running', 'queued', 'waiting')), 0) AS in_flight,
+			        COALESCE(SUM(s.status = 'pending'), 0) AS pending,
+			        COALESCE(SUM(s.status = 'pending' AND s.retry_count > 0), 0) AS pending_retry,
+			        COALESCE(SUM(s.kind != 'context'), 0) AS total,
+			        COALESCE(SUM(s.kind != 'context' AND s.status = 'done'), 0) AS done,
+			        COALESCE(SUM(s.kind != 'context' AND s.status = 'failed'), 0) AS failed
+			 FROM workflows w LEFT JOIN steps s ON s.workflow_id = w.id
+			 GROUP BY w.id
+			 ORDER BY w.created_at DESC, w.rowid DESC`,
+		)
+		.all() as Record<string, unknown>[];
+	return rows.map((r) => ({
+		workflowId: String(r.id),
+		status: String(r.status) as WorkflowStatus,
+		inFlight: Number(r.in_flight),
+		pending: Number(r.pending),
+		pendingRetry: Number(r.pending_retry),
+		total: Number(r.total),
+		done: Number(r.done),
+		failed: Number(r.failed),
+	}));
+}
+
 // --- Templates --------------------------------------------------------
 //
 // A template is a saved (name, tags, ordered step list) triple that seeds the

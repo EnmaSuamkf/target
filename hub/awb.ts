@@ -47,14 +47,74 @@ function awbConfigFile(): string {
 	return path.join(awbDir(), "hooks.json");
 }
 
-function loadAwbConfig(): AwbConfig {
+/** Reads and parses hooks.json; `ok` is false when it is missing or invalid and `cfg` holds the defaults alone. */
+function parseAwbConfig(): { cfg: AwbConfig; ok: boolean } {
 	let fileCfg: Partial<AwbConfig> = {};
+	let ok = false;
 	try {
-		fileCfg = JSON.parse(fs.readFileSync(awbConfigFile(), "utf8")) as Partial<AwbConfig>;
+		fileCfg = JSON.parse(_awbConfigImpl.readFile(awbConfigFile())) as Partial<AwbConfig>;
+		ok = true;
 	} catch {
 		// Missing/invalid config file → fall back to defaults.
 	}
-	return { ...AWB_DEFAULTS, ...fileCfg, hooks: { ...(fileCfg.hooks ?? {}) } };
+	return { cfg: { ...AWB_DEFAULTS, ...fileCfg, hooks: { ...(fileCfg.hooks ?? {}) } }, ok };
+}
+
+/**
+ * A fresh copy of awb's config, for the callers that change it and write it
+ * back: the object is theirs to mutate. Callers that only look something up use
+ * `readAwbConfig`.
+ */
+function loadAwbConfig(): AwbConfig {
+	return parseAwbConfig().cfg;
+}
+
+/** Seams for tests: how hooks.json is read (counted there) and the clock behind `AWB_CONFIG_SETTLE_MS`. */
+export const _awbConfigImpl = {
+	readFile: (file: string): string => fs.readFileSync(file, "utf8"),
+	now: (): number => Date.now(),
+};
+
+/**
+ * How long hooks.json must have been left alone before a parse of it is kept.
+ * Two writes within one tick of the filesystem clock can leave the same mtime
+ * and size, so a parse taken right after a write could go stale unnoticed.
+ */
+const AWB_CONFIG_SETTLE_MS = 100;
+
+let awbConfigCache: { file: string; stamp: string; cfg: AwbConfig } | null = null;
+
+/**
+ * awb's config for looking things up, parsed again only when hooks.json changed.
+ *
+ * `GET /api/workflows` asks for two lookups per workflow and the UI polls it
+ * every 2s, so with hundreds of workflows (and a hooks.json of hundreds of KB)
+ * a parse per lookup kept the event loop busy for seconds. The broker and
+ * `awb add` write the same file, so every call still stats it: a change made by
+ * anyone is seen by the next lookup.
+ *
+ * The object is shared between callers. Never mutate it; use `loadAwbConfig`.
+ */
+function readAwbConfig(): Readonly<AwbConfig> {
+	const file = awbConfigFile();
+	let stamp: string;
+	let changedMs: number;
+	try {
+		// Before the read: a write landing in between leaves an older stamp here,
+		// which the next call finds out of date.
+		const stat = fs.statSync(file, { bigint: true });
+		stamp = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+		changedMs = Number(stat.ctimeMs);
+	} catch {
+		awbConfigCache = null;
+		return loadAwbConfig();
+	}
+	if (awbConfigCache?.file === file && awbConfigCache.stamp === stamp) return awbConfigCache.cfg;
+	const { cfg, ok } = parseAwbConfig();
+	// An unparsable file may be one caught halfway through a write: not kept.
+	const settled = _awbConfigImpl.now() - changedMs > AWB_CONFIG_SETTLE_MS;
+	awbConfigCache = ok && settled ? { file, stamp, cfg } : null;
+	return cfg;
 }
 
 export class HookExistsError extends Error {}
@@ -82,7 +142,7 @@ export function inspectLocalHook(hookUrl: string): LocalHookInfo {
 	} catch {
 		return { local: false };
 	}
-	const cfg = loadAwbConfig();
+	const cfg = readAwbConfig();
 	const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
 	if (!loopback.has(url.hostname) || Number(url.port || 80) !== cfg.port) return { local: false };
 	const parts = url.pathname.split("/").filter(Boolean);
@@ -142,7 +202,7 @@ export interface HookRuntime {
 export function hookRuntime(hookUrl: string): HookRuntime {
 	const info = inspectLocalHook(hookUrl);
 	if (!info.local || !info.found || !info.name) return { harness: null, workdir: null, sandbox: null, permissionMode: null, model: null };
-	const hook = loadAwbConfig().hooks[info.name];
+	const hook = readAwbConfig().hooks[info.name];
 	const consumers = Array.isArray(hook?.consumers) ? (hook.consumers as unknown[]) : [];
 	let harness: string | null = null;
 	for (const consumer of consumers) {
