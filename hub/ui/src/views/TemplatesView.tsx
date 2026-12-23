@@ -351,9 +351,10 @@ export function TemplatesView({
 }
 
 /**
- * A template step's standalone pickers. Memoised on the four values rather than
- * on the step, which is a new object on every keystroke anywhere in its row —
- * see `StandaloneStepFields` for what a needless re-render costs.
+ * A template step's standalone pickers. Memoised on the values rather than on
+ * the step, which is a new object on every keystroke anywhere in its row — see
+ * `StandaloneStepFields` for what a needless re-render costs. The effort is
+ * passed on only when the step has one (a hub that predates it returns none).
  */
 const TemplateStandaloneFields = memo(function TemplateStandaloneFields({
 	index,
@@ -361,6 +362,7 @@ const TemplateStandaloneFields = memo(function TemplateStandaloneFields({
 	standaloneModel,
 	standalonePermissionMode,
 	standaloneSandbox,
+	standaloneEffort,
 	onPatch,
 	disabled,
 }: StandaloneSettings & {
@@ -369,8 +371,14 @@ const TemplateStandaloneFields = memo(function TemplateStandaloneFields({
 	disabled: boolean;
 }): React.JSX.Element {
 	const value = useMemo<StandaloneSettings>(
-		() => ({ standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox }),
-		[standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox],
+		() => ({
+			standaloneRunner,
+			standaloneModel,
+			standalonePermissionMode,
+			standaloneSandbox,
+			...(standaloneEffort !== undefined ? { standaloneEffort } : {}),
+		}),
+		[standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox, standaloneEffort],
 	);
 	const onChange = useCallback((next: StandaloneSettings) => onPatch(index, next), [index, onPatch]);
 	return <StandaloneStepFields value={value} onChange={onChange} workflow={null} disabled={disabled} />;
@@ -610,7 +618,7 @@ function TemplateForm({
 									onChange={(ev) =>
 										updateStep(
 											index,
-											templateKindPatch(ev.target.value as "task" | "command" | "standalone", step.kind),
+											templateKindPatch(ev.target.value as "task" | "command" | "standalone", step.kind, step),
 										)
 									}
 									disabled={readOnly}

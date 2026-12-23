@@ -177,7 +177,9 @@ permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#
   Target is and a New target button.
 - **Target detail**: Pause or Resume planner (or the hint "Create the planner
   with /target" when there is none), Add milestone, Edit goal, Archive and
-  Delete; the facts Planner, Agent, Progress and Release tags; Goal, Done when
+  Delete; the facts Planner, Agent (the planner's agent, model and reasoning
+  effort, e.g. "claude · claude-opus-5-5 · high effort"), Progress and Release
+  tags; Goal, Done when
   and Instructions; the milestones with their number, derived status, release,
   "n/m workflows · created by …" and, expanded, their workflows (status and
   steps), Link workflow (only workflows in no Target are offered), Move up, Move
@@ -203,8 +205,18 @@ permission, with the permission as its tooltip.
 
 ## Planner
 
-A Target's **planner** is a normal workflow (any agent and model) whose
-conversation context is the Target's charter. It is never in a milestone. It
+A Target's **planner** is a normal workflow (any agent, model and reasoning
+effort) whose conversation context is the Target's charter. Its effort is its
+workflow's `effort` (set at creation, then with the workflow page's Effort or
+`set_workflow_effort`); left empty it is the CLI default, so the planner reasons
+as much as the CLI on that machine is configured to, and changing that
+configuration changes it. The levels depend on the planner's agent: `claude`
+and `codex` take `low`, `medium`, `high`, `xhigh`, `max`; `copilot` takes
+`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; `cursor` and
+`free-code` take none, because their effort goes inside the model id (Cursor:
+`claude-opus-4-8[effort=high]`, added as a custom model). See
+[runners](runners.md#choosing-the-reasoning-effort) for the flag each one gets.
+It is never in a milestone. It
 plans: it creates the workflows of the next milestone (with the
 `build-workflow` skill in autonomous mode, every workflow created with
 `milestoneId`), starts them, adds, reorders or skips later milestones, records
@@ -319,10 +331,11 @@ never do. An archived planner refuses the wake (it stays queued).
 
 ### The /target skill
 
-[`skills/target/SKILL.md`](../skills/target/SKILL.md) (skills version 16)
+[`skills/target/SKILL.md`](../skills/target/SKILL.md) (skills version 17)
 creates a Target with the operator, one question at a time: goal, done
-criteria, workdirs, instructions, the planner's agent and model, the release
-tag pattern and the first milestones. Then it creates the Target, its
+criteria, workdirs, instructions, the planner's agent, model and effort (the
+live levels of that agent, skipped for Cursor and free-code), the release tag
+pattern and the first milestones. Then it creates the Target, its
 milestones and the planner workflow (with the planner context), sets the
 planner, makes the Target `active` and starts the planner's first step, "Plan
 and launch milestone 1.". From then on the hub wakes the planner and the
@@ -426,7 +439,8 @@ off is not announced later; the server keeps its last snapshot.
 ### workflow.updated
 
 `workflowReportMeta` (`hub/workflow.ts`) adds two fields to the existing ones
-(`name`, `agent_name`, `agent`, `sandbox`, `image`, `recovery_model`):
+(`name`, `agent_name`, `agent`, `sandbox`, `image`, `recovery_model`,
+`recovery_effort`):
 
 | Field | Value |
 | --- | --- |

@@ -358,11 +358,18 @@ test("changing the kind or a field clears the step's session; changing only its 
 });
 
 test("effective settings: each field is the step's own, or the workflow's", () => {
-	const inherit: StandaloneFields = { standaloneRunner: null, standaloneModel: null, standalonePermissionMode: null, standaloneSandbox: null };
+	const inherit: StandaloneFields = {
+		standaloneRunner: null,
+		standaloneModel: null,
+		standalonePermissionMode: null,
+		standaloneSandbox: null,
+		standaloneEffort: null,
+	};
 	const { workflow } = threeSteps();
 	assert.deepEqual(standaloneRuntime(inherit, workflow), {
 		runner: "claude",
 		model: "haiku",
+		effort: null,
 		permissionMode: "acceptEdits",
 		sandbox: "host",
 		image: null,
@@ -1175,7 +1182,7 @@ test("API: a step is created standalone with its four settings, and every payloa
 	assert.deepEqual(fieldsOf(bare), [null, null, null, null]);
 	assert.equal(bare.useSubagent, false);
 	assert.equal(bare.outputDelivered, null);
-	assert.deepEqual(bare.standaloneEffective, { runner: "claude", model: "haiku", permissionMode: "acceptEdits", sandbox: "host" });
+	assert.deepEqual(bare.standaloneEffective, { runner: "claude", model: "haiku", effort: null, permissionMode: "acceptEdits", sandbox: "host" });
 
 	const full = await apiStep("POST", url, {
 		description: "settings of its own",
@@ -1190,7 +1197,7 @@ test("API: a step is created standalone with its four settings, and every payloa
 		standaloneSandbox: "docker",
 	});
 	assert.deepEqual(fieldsOf(full), ["cursor", CURSOR_MODEL, "plan", "docker"]);
-	assert.deepEqual(full.standaloneEffective, { runner: "cursor", model: CURSOR_MODEL, permissionMode: "plan", sandbox: "docker" });
+	assert.deepEqual(full.standaloneEffective, { runner: "cursor", model: CURSOR_MODEL, effort: null, permissionMode: "plan", sandbox: "docker" });
 	assert.equal(full.acceptanceCriteria, "it works");
 	assert.equal(full.maxRetries, 2);
 	assert.equal(full.recoverOnFailure, true);
@@ -1235,7 +1242,7 @@ test("API: each setting is edited on its own, null or blank inherits again, and 
 	assert.deepEqual(fieldsOf(await edit({ standaloneSandbox: "docker" })), [null, "opus", "readOnly", "docker"]);
 	const own2 = await edit({ standaloneRunner: "copilot", standaloneModel: null });
 	assert.deepEqual(fieldsOf(own2), ["copilot", null, "readOnly", "docker"]);
-	assert.deepEqual(own2.standaloneEffective, { runner: "copilot", model: null, permissionMode: "readOnly", sandbox: "docker" });
+	assert.deepEqual(own2.standaloneEffective, { runner: "copilot", model: null, effort: null, permissionMode: "readOnly", sandbox: "docker" });
 	assert.deepEqual(fieldsOf(await edit({ description: "only the text" })), ["copilot", null, "readOnly", "docker"]);
 	assert.deepEqual(
 		fieldsOf(await edit({ standaloneRunner: "", standalonePermissionMode: "  ", standaloneSandbox: null })),

@@ -14,6 +14,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as cp from "node:child_process";
+import { normalizeEffort } from "./effort.ts";
 import { classifyToken, copilotTokenStatus, resolveCopilotToken, type CopilotTokenStatus } from "./copilot-token.ts";
 import { registerSecret } from "./redact.ts";
 
@@ -192,6 +193,12 @@ export interface HookRuntime {
 	 * (the CLI's own default applies). Stored on the hook like `permissionMode`.
 	 */
 	model: string | null;
+	/**
+	 * Reasoning effort the hook spawns its runs with (one of the runner's levels,
+	 * effort.ts), or null when it doesn't set one (the CLI's own default). Stored
+	 * on the hook next to `model`; the bridge turns it into the CLI's flag (E1).
+	 */
+	effort: string | null;
 }
 
 /**
@@ -201,7 +208,9 @@ export interface HookRuntime {
  */
 export function hookRuntime(hookUrl: string): HookRuntime {
 	const info = inspectLocalHook(hookUrl);
-	if (!info.local || !info.found || !info.name) return { harness: null, workdir: null, sandbox: null, permissionMode: null, model: null };
+	if (!info.local || !info.found || !info.name) {
+		return { harness: null, workdir: null, sandbox: null, permissionMode: null, model: null, effort: null };
+	}
 	const hook = readAwbConfig().hooks[info.name];
 	const consumers = Array.isArray(hook?.consumers) ? (hook.consumers as unknown[]) : [];
 	let harness: string | null = null;
@@ -245,7 +254,11 @@ export function hookRuntime(hookUrl: string): HookRuntime {
 			: null;
 	const storedModel = hook?.model;
 	const model = typeof storedModel === "string" && storedModel !== "" ? storedModel : null;
-	return { harness, workdir, sandbox, permissionMode, model };
+	// Read back as written: a hook from before efforts existed has none (null).
+	// A value the runner does not take is still reported, as the model is; the
+	// bridge drops it at spawn time and says so in the run log.
+	const effort = normalizeEffort(hook?.effort);
+	return { harness, workdir, sandbox, permissionMode, model, effort };
 }
 
 /**
@@ -1176,6 +1189,11 @@ export interface HookOptions {
 	permissionMode?: PublishablePermissionMode;
 	/** Model id passed to the CLI as `--model`; omitted from the hook when unset (CLI default). */
 	model?: string;
+	/**
+	 * Reasoning effort, one of the runner's levels (validated by the caller, see
+	 * effort.ts); omitted from the hook when unset or empty (CLI default).
+	 */
+	effort?: string | null;
 	/** Which CLI the hook spawns. Defaults to `"claude"`. */
 	runner?: PublishableRunner;
 	/** Where that CLI runs. Defaults to `"host"`, which writes no sandbox block at all. */
@@ -1201,6 +1219,7 @@ export function createAwbHook(
 
 	const secret = options.secret ?? crypto.randomBytes(24).toString("hex");
 	const runner = options.runner ?? "claude";
+	const effort = normalizeEffort(options.effort);
 	fs.mkdirSync(workdir, { recursive: true });
 	cfg.hooks[name] = {
 		mode: "trigger",
@@ -1210,6 +1229,7 @@ export function createAwbHook(
 		workdir,
 		...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
 		...(options.model ? { model: options.model } : {}),
+		...(effort ? { effort } : {}),
 		// No block at all for the host default: an unsandboxed hook stays
 		// byte-for-byte the hook the hub has always written, so nothing about
 		// the existing spawn path is even re-read.
@@ -1286,6 +1306,45 @@ export function setHookModel(hookUrl: string, model: string | null): boolean {
 	}
 }
 
+/**
+ * Sets (or, with null or empty, clears) the reasoning effort a hook spawns with.
+ * Like `setHookModel`: the next spawn reads hooks.json afresh, so this applies
+ * from then on and never touches a run already in flight. Returns whether
+ * hooks.json changed; a missing or remote hook, or an unwritable file, comes
+ * back false. The level is validated by the caller (effort.ts).
+ */
+export function setHookEffort(hookUrl: string, effort: string | null): boolean {
+	try {
+		const info = inspectLocalHook(hookUrl);
+		if (!info.local || !info.found || !info.name) return false;
+		const cfg = loadAwbConfig();
+		const hook = cfg.hooks[info.name];
+		if (!hook) return false;
+		const level = normalizeEffort(effort);
+		if (level) {
+			if (hook.effort === level) return false;
+			hook.effort = level;
+		} else {
+			if (!("effort" in hook)) return false;
+			delete hook.effort;
+		}
+		return writeAwbConfig(cfg);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Writes `effort` onto a COPY of a hook (the recovery and standalone hooks,
+ * below), or removes the one the copy carried over from its source: a copy
+ * never keeps the workflow's effort by accident.
+ */
+function applyCopyEffort(copy: Record<string, unknown>, effort: string | null): void {
+	const level = normalizeEffort(effort);
+	if (level) copy.effort = level;
+	else delete copy.effort;
+}
+
 /** The name of a workflow's Failure recovery hook: its own hook's name plus `-recovery`. */
 export function recoveryHookName(hookName: string): string {
 	return `${hookName}-recovery`;
@@ -1310,7 +1369,11 @@ export const RECOVERY_PROMPT_TEMPLATE = "{{payload}}";
  * is not on this machine's broker (a remote hook is not ours to copy) or
  * hooks.json could not be written. Never throws.
  */
-export function upsertRecoveryHook(hookUrl: string, model: string | null): { hookUrl: string; secret: string; name: string } | null {
+export function upsertRecoveryHook(
+	hookUrl: string,
+	model: string | null,
+	effort: string | null,
+): { hookUrl: string; secret: string; name: string } | null {
 	try {
 		const info = inspectLocalHook(hookUrl);
 		if (!info.local || !info.found || !info.name) return null;
@@ -1322,6 +1385,7 @@ export function upsertRecoveryHook(hookUrl: string, model: string | null): { hoo
 		copy.promptTemplate = RECOVERY_PROMPT_TEMPLATE;
 		if (model) copy.model = model;
 		else delete copy.model;
+		applyCopyEffort(copy, effort);
 		const current = cfg.hooks[name];
 		if (!current || JSON.stringify(current) !== JSON.stringify(copy)) {
 			cfg.hooks[name] = copy;
@@ -1349,6 +1413,12 @@ export interface StandaloneHookOptions {
 	runner: string;
 	/** The step's effective model; null = the CLI's default. */
 	model: string | null;
+	/**
+	 * The step's effective effort (its own, or the workflow's when it runs the
+	 * workflow's agent; see `standaloneRuntime`); null = the CLI's default. Never
+	 * left to the copy: the workflow's hook may carry a level of another agent.
+	 */
+	effort: string | null;
 	/** Absent = the workflow hook's own mode; null = none (read-only). */
 	permissionMode?: PublishablePermissionMode | null;
 	/** The container the step runs in; null = the host. */
@@ -1358,7 +1428,7 @@ export interface StandaloneHookOptions {
 /**
  * Creates or refreshes a standalone step's hook, `name` (see
  * `standaloneHookName`): a COPY of its workflow's hook (`hookUrl`) — same workdir, secret and prompt template — with the step's own
- * runner, model, permission mode and sandbox. Like `upsertRecoveryHook` it is
+ * runner, model, effort, permission mode and sandbox. Like `upsertRecoveryHook` it is
  * copied afresh every time, so a change to the workflow's hook reaches the
  * step's next run.
  *
@@ -1380,6 +1450,7 @@ export function upsertStandaloneHook(
 		copy.consumers = [`spawn:${options.runner}`];
 		if (options.model) copy.model = options.model;
 		else delete copy.model;
+		applyCopyEffort(copy, options.effort);
 		if (options.permissionMode) copy.permissionMode = options.permissionMode;
 		else if (options.permissionMode === null) delete copy.permissionMode;
 		if (options.sandbox) {

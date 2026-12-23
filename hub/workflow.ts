@@ -27,6 +27,7 @@ import {
 	defaultSandboxImage,
 	hookRuntime,
 	recoveryHookName,
+	setHookEffort,
 	setHookModel,
 	standaloneHookName,
 	upsertRecoveryHook,
@@ -37,6 +38,7 @@ import {
 	type PublishableSandbox,
 } from "./awb.ts";
 import { effectiveDockerMounts, syncWorkflowDockerMounts } from "./docker-mounts.ts";
+import { normalizeEffort } from "./effort.ts";
 import { parseJudgeVerdict } from "./judge-verdict.ts";
 import { targetDir, type HubConfig, type ReportConfig } from "./config.ts";
 import { readConversationPreview, type ConversationSummary } from "./conversations.ts";
@@ -167,6 +169,7 @@ import {
 	recordRecoveryResult,
 	reopenStepRow,
 	setRecoveryNotification,
+	setWorkflowRecoveryEffort,
 	setWorkflowRecoveryModel,
 	updateStepRecoveryConfig,
 	type Recovery,
@@ -201,6 +204,7 @@ import {
 	unmarkReportsDelivered,
 } from "./db.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
+import { noteEffortNotApplied } from "./effort-note.ts";
 import {
 	DEFER,
 	PREFLIGHT_CACHED_READING_MS,
@@ -1349,7 +1353,7 @@ async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger
 		log(`quota wait ${wait.id}: its recovery is no longer running — nothing to relaunch`, "warning");
 		return;
 	}
-	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel);
+	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort);
 	if (!hook) {
 		await settleRecoveryGaveUp(recovery.id, "the recovery hook could not be prepared (the workflow's hook is not on this machine)", log);
 		return;
@@ -1400,6 +1404,7 @@ async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger
 			await settleRecoveryGaveUp(recovery.id, `the recovery could not be relaunched (hook answered ${res.status})`, log);
 			return;
 		}
+		noteEffortNotApplied(recovery.stepId, workflow.id, hookRuntime(hook.hookUrl).effort, capabilities);
 		log(`recovery ${recovery.id} (workflow ${workflow.id}) relaunched after its quota wait -> '${hook.name}' accepted`);
 	} catch (err) {
 		await settleRecoveryGaveUp(recovery.id, `the recovery could not be relaunched (hook unreachable: ${String(err)})`, log);
@@ -1847,7 +1852,8 @@ function sameStepWork(before: Step, after: Step): boolean {
 		before.standaloneRunner === after.standaloneRunner &&
 		before.standaloneModel === after.standaloneModel &&
 		before.standalonePermissionMode === after.standalonePermissionMode &&
-		before.standaloneSandbox === after.standaloneSandbox
+		before.standaloneSandbox === after.standaloneSandbox &&
+		before.standaloneEffort === after.standaloneEffort
 	);
 }
 
@@ -3056,6 +3062,8 @@ export function createWorkflow(
 		workdir?: string;
 		permissionMode?: HookOptions["permissionMode"];
 		model?: HookOptions["model"];
+		/** The workflow's reasoning effort, written on its hook (validated by the caller, effort.ts); omitted/null/empty = the CLI default. */
+		effort?: string | null;
 		runner?: HookOptions["runner"];
 		sandbox?: HookOptions["sandbox"];
 		image?: HookOptions["image"];
@@ -3064,6 +3072,11 @@ export function createWorkflow(
 		adoptedSessionId?: string | null;
 		/** Failure recovery model (validated by the caller); omitted/null = the CLI default. */
 		recoveryModel?: string | null;
+		/**
+		 * Failure recovery's reasoning effort (validated by the caller); omitted/null
+		 * = the CLI default. Never taken from `effort`: recovery does not inherit it.
+		 */
+		recoveryEffort?: string | null;
 		/**
 		 * The Targets milestone the new workflow joins (targets-store.ts), last
 		 * in it unless `milestoneOrder` says where. Checked before anything is
@@ -3087,6 +3100,7 @@ export function createWorkflow(
 	const hook = createAwbHook(agentName, workdir, promptTemplate, {
 		permissionMode: options.permissionMode,
 		model: options.model,
+		effort: options.effort,
 		runner: options.runner,
 		sandbox: options.sandbox,
 		image: options.image,
@@ -3105,9 +3119,11 @@ export function createWorkflow(
 		dockerMounts,
 	});
 	syncWorkflowDockerMounts(workflow);
-	if (options.recoveryModel) {
-		setWorkflowRecoveryModel(workflow.id, options.recoveryModel);
-		upsertRecoveryHook(workflow.hookUrl, options.recoveryModel);
+	const recoveryEffort = normalizeEffort(options.recoveryEffort);
+	if (options.recoveryModel) setWorkflowRecoveryModel(workflow.id, options.recoveryModel);
+	if (recoveryEffort) setWorkflowRecoveryEffort(workflow.id, recoveryEffort);
+	if (options.recoveryModel || recoveryEffort) {
+		upsertRecoveryHook(workflow.hookUrl, options.recoveryModel ?? null, recoveryEffort);
 	}
 	if (options.milestoneId) setWorkflowMilestone(workflow.id, options.milestoneId, options.milestoneOrder);
 	// Before writeStatusMd, so a workflow created with a context has that step in
@@ -3121,6 +3137,7 @@ export function createWorkflow(
 			agent_name: workflow.agentName,
 			...workflowRuntimeMeta(workflow.hookUrl),
 			recovery_model: options.recoveryModel ?? null,
+			recovery_effort: recoveryEffort,
 		},
 	});
 	// Created into a milestone: the server learns its Target right away.
@@ -3149,6 +3166,28 @@ export function updateWorkflowModel(workflowId: string, model: string | null): W
 	return getWorkflow(workflowId) ?? workflow;
 }
 
+/**
+ * Changes the reasoning effort a workflow's hook spawns with (null or empty =
+ * the CLI's default). The same rules as `updateWorkflowModel`, with the same
+ * answers: only from the next spawn on, so a step that is running or about to
+ * be dispatched blocks it, and never a run already in flight. The level is
+ * validated by the caller against the workflow's agent (effort.ts); the model is
+ * left as it is.
+ */
+export function updateWorkflowEffort(workflowId: string, effort: string | null): Workflow {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	if (listSteps(workflowId).some((step) => step.status === "running" || step.status === "queued")) {
+		throw new WorkflowError("a step is running — change the effort once it finishes");
+	}
+	if (!hookRuntime(workflow.hookUrl).harness) throw new WorkflowError("this workflow's hook is not on this machine");
+	const level = normalizeEffort(effort);
+	setHookEffort(workflow.hookUrl, level);
+	if (hookRuntime(workflow.hookUrl).effort !== level) throw new WorkflowError("could not write the effort onto the hook");
+	writeStatusMd(workflowId);
+	return getWorkflow(workflowId) ?? workflow;
+}
+
 export function updateWorkflowDockerMounts(workflowId: string, mounts: string[]): Workflow {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
@@ -3164,7 +3203,8 @@ export function updateWorkflowDockerMounts(workflowId: string, mounts: string[])
 
 /**
  * The metadata a `workflow.updated` reports (and its digest is taken over):
- * name, agent, runtime, Failure recovery's model (null = the CLI default), and
+ * name, agent, runtime, Failure recovery's model and effort (null = the CLI
+ * default; contract row E5), and
  * the Targets milestone it is in with that milestone's Target (both null when
  * it is in none; docs/targets.md, "Reporting"). A Target's planner sits in no
  * milestone, so it reports both null: the snapshot names it.
@@ -3176,9 +3216,15 @@ function workflowReportMeta(workflow: Workflow): Record<string, unknown> {
 		agent_name: workflow.agentName,
 		...workflowRuntimeMeta(workflow.hookUrl),
 		recovery_model: workflow.recoveryModel ?? null,
+		recovery_effort: workflow.recoveryEffort ?? null,
 		target_id: milestone?.targetId ?? null,
 		milestone_id: milestone?.id ?? null,
 	};
+}
+
+/** The digest a `workflow.updated` is deduplicated by: its metadata, without a null recovery effort (see `withoutNullEfforts`). */
+function metaDigestOf(meta: Record<string, unknown>): string {
+	return JSON.stringify(withoutNullEfforts(meta));
 }
 
 /**
@@ -3190,7 +3236,7 @@ function workflowReportMeta(workflow: Workflow): Record<string, unknown> {
  */
 function announceWorkflowMeta(workflow: Workflow, rc: ReportConfig): void {
 	const data = workflowReportMeta(workflow);
-	const digest = JSON.stringify(data);
+	const digest = metaDigestOf(data);
 	if (getReportedDigests(workflow.id).meta === digest) return;
 	reportEmit("workflow.updated", { workflowId: workflow.id, data }, rc);
 	setReportedDigests(workflow.id, { meta: digest });
@@ -3247,7 +3293,7 @@ function backfillLegacyReportDigests(): void {
 		try {
 			const workflow = getWorkflow(id);
 			if (!workflow) continue;
-			const metaDigest = JSON.stringify(workflowReportMeta(workflow));
+			const metaDigest = metaDigestOf(workflowReportMeta(workflow));
 			const plan = planDigest(planPayload(workflow, listSteps(workflow.id)));
 			setReportedDigests(id, { meta: metaDigest, plan });
 		} catch {
@@ -3491,6 +3537,14 @@ export interface CloneOverrides {
 	model?: string | null;
 	/** Failure recovery's model, by the same rule as `model`. */
 	recoveryModel?: string | null;
+	/**
+	 * The workflow's reasoning effort, by the same rule as `model`: absent inherits
+	 * the source's while the agent is the same (a level belongs to one agent);
+	 * empty/null = the CLI default.
+	 */
+	effort?: string | null;
+	/** Failure recovery's reasoning effort, by the same rule. */
+	recoveryEffort?: string | null;
 	runner?: PublishableRunner | null;
 	sandbox?: PublishableSandbox | null;
 	image?: string | null;
@@ -3595,6 +3649,12 @@ export function cloneWorkflow(
 		overrides.recoveryModel,
 		runner === (sourceRunner ?? "claude") ? (source.recoveryModel ?? undefined) : undefined,
 	);
+	// And for both efforts: a level belongs to one agent (Copilot has levels
+	// Claude has not, Cursor none at all), so another agent drops them. The agent
+	// is compared as it will run: an empty runner is the default agent, Claude.
+	const sameAgent = (runner ?? "claude") === (sourceRunner ?? "claude");
+	const effort = pick(overrides.effort, sameAgent ? (runtime.effort ?? undefined) : undefined);
+	const recoveryEffort = pick(overrides.recoveryEffort, sameAgent ? (source.recoveryEffort ?? undefined) : undefined);
 	// The image only means anything to a docker sandbox: a clone moved onto the
 	// host must not carry the original's image into a hook that won't use it.
 	// A default image belongs to the runner it was derived for: moving the clone to
@@ -3608,14 +3668,15 @@ export function cloneWorkflow(
 	const image = sandbox === "docker" ? pick(overrides.image, inheritedImage) : undefined;
 	const dockerMounts =
 		overrides.dockerMounts === undefined ? source.dockerMounts : overrides.dockerMounts === null ? [] : overrides.dockerMounts;
-	// A standalone step's settings in the clone. Its own model, like the workflow's
-	// above, does not follow the workflow to another agent.
+	// A standalone step's settings in the clone. Its own model and effort, like the
+	// workflow's above, do not follow the workflow to another agent.
 	const sameRunner = (runner ?? "claude") === (sourceRunner ?? "claude");
 	const standaloneFields = (step: Step): StandaloneFields => ({
 		standaloneRunner: step.standaloneRunner,
 		standaloneModel: step.standaloneRunner !== null || sameRunner ? step.standaloneModel : null,
 		standalonePermissionMode: step.standalonePermissionMode,
 		standaloneSandbox: step.standaloneSandbox,
+		standaloneEffort: step.standaloneRunner !== null || sameRunner ? step.standaloneEffort : null,
 	});
 	// Before anything is created: a refusal must not leave half a clone behind.
 	const cloneRuntime: InheritedRuntime = {
@@ -3634,6 +3695,8 @@ export function cloneWorkflow(
 		...(permissionMode ? { permissionMode } : {}),
 		...(model ? { model } : {}),
 		...(recoveryModel ? { recoveryModel } : {}),
+		...(effort ? { effort } : {}),
+		...(recoveryEffort ? { recoveryEffort } : {}),
 		...(sandbox ? { sandbox } : {}),
 		...(image ? { image } : {}),
 		...(sandbox === "docker" ? { dockerMounts } : {}),
@@ -4001,7 +4064,13 @@ function refuseBranchTasks(options: { onSuccessTask?: string | null; onFailureTa
 	}
 }
 
-const STANDALONE_FIELDS = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"] as const;
+const STANDALONE_FIELDS = [
+	"standaloneRunner",
+	"standaloneModel",
+	"standalonePermissionMode",
+	"standaloneSandbox",
+	"standaloneEffort",
+] as const;
 
 /** A standalone step is an agent step without a subagent; a setting of another kind is refused rather than silently dropped. */
 function refuseNonStandaloneSettings(options: {
@@ -4020,14 +4089,14 @@ function refuseNonStandaloneSettings(options: {
 	refuseBranchTasks(options);
 }
 
-/** And the other way round: only a standalone step has its own agent, model, permission mode and sandbox. */
+/** And the other way round: only a standalone step has its own agent, model, permission mode, sandbox and effort. */
 function refuseStandaloneFields(options: Partial<StandaloneFields>): void {
 	for (const field of STANDALONE_FIELDS) {
 		if (options[field] != null) throw new WorkflowError(`only a standalone step has ${field}`);
 	}
 }
 
-/** A standalone step's four settings after `options`: omitted = `current`'s value, null or blank = inherited. */
+/** A standalone step's settings after `options`: omitted = `current`'s value, null or blank = inherited. */
 function nextStandaloneFields(options: Partial<StandaloneFields>, current?: StandaloneFields): StandaloneFields {
 	const pick = (field: (typeof STANDALONE_FIELDS)[number]): string | null => {
 		const value = options[field];
@@ -4038,6 +4107,7 @@ function nextStandaloneFields(options: Partial<StandaloneFields>, current?: Stan
 		standaloneModel: pick("standaloneModel"),
 		standalonePermissionMode: pick("standalonePermissionMode"),
 		standaloneSandbox: pick("standaloneSandbox"),
+		standaloneEffort: pick("standaloneEffort"),
 	};
 }
 
@@ -5867,8 +5937,9 @@ export function resetPlanDigestCacheForTests(): void {
 
 /**
  * The `workflow.plan` snapshot (and the digest it is deduplicated by). The
- * status may be `recovering` while a Failure recovery runs; `recovery_model` is
- * the model it runs with (null = the CLI default).
+ * status may be `recovering` while a Failure recovery runs; `recovery_model` and
+ * `recovery_effort` are the model and effort it runs with (null = the CLI
+ * default; contract row E5).
  */
 function planPayload(workflow: Workflow, steps: readonly Step[]): Record<string, unknown> {
 	return {
@@ -5876,6 +5947,7 @@ function planPayload(workflow: Workflow, steps: readonly Step[]): Record<string,
 		status: workflow.status,
 		status_manual: workflow.statusManual === true,
 		recovery_model: workflow.recoveryModel ?? null,
+		recovery_effort: workflow.recoveryEffort ?? null,
 		steps: steps.map(planStep),
 		// Usage protection (contract row S2): the wait holding the workflow, so the
 		// server's latest snapshot alone tells the current wait. Kept LAST: see `planDigest`.
@@ -5902,9 +5974,32 @@ export function quotaWaitSnapshot(workflowId: string): Record<string, unknown> |
  * still changes the digest, so each of those goes out once.
  */
 function planDigest(payload: Record<string, unknown>): string {
-	if (payload.quota_wait !== null && payload.quota_wait !== undefined) return JSON.stringify(payload);
-	const { quota_wait: _none, ...rest } = payload;
+	const plan = withoutNullEfforts(payload);
+	if (plan.quota_wait !== null && plan.quota_wait !== undefined) return JSON.stringify(plan);
+	const { quota_wait: _none, ...rest } = plan;
 	return JSON.stringify(rest);
+}
+
+/**
+ * A meta or plan payload as its digest sees it: without a null
+ * `recovery_effort`, and without the null `standalone_effort` of its steps. The
+ * payload itself always carries both (an explicit null is how the server learns
+ * that one was cleared, contract row E5), but a workflow that has never had an
+ * effort keeps the digest it had before efforts existed, so upgrading the hub
+ * does not re-send every workflow's metadata and plan once.
+ */
+function withoutNullEfforts(payload: Record<string, unknown>): Record<string, unknown> {
+	const { recovery_effort: recoveryEffort, ...rest } = payload;
+	const out: Record<string, unknown> = recoveryEffort === null || recoveryEffort === undefined ? rest : payload;
+	if (!Array.isArray(out.steps)) return out;
+	return {
+		...out,
+		steps: (out.steps as Record<string, unknown>[]).map((step) => {
+			if (step.standalone_effort !== null) return step;
+			const { standalone_effort: _none, ...others } = step;
+			return others;
+		}),
+	};
 }
 
 /** One step, as the canvas needs to see it (mirrors `CanvasStep` in the UI). */
@@ -6116,7 +6211,12 @@ function reportStepEvent(step: Step, kind: string, data: Record<string, unknown>
 function standaloneStart(step: Step): Record<string, unknown> {
 	const workflow = getWorkflow(step.workflowId);
 	const runs = workflow ? standaloneRuntime(step, workflow) : null;
-	return { standalone: true, runner: runs?.runner ?? step.standaloneRunner, model: runs?.model ?? step.standaloneModel };
+	return {
+		standalone: true,
+		runner: runs?.runner ?? step.standaloneRunner,
+		model: runs?.model ?? step.standaloneModel,
+		effort: runs?.effort ?? step.standaloneEffort,
+	};
 }
 
 /**
@@ -7151,7 +7251,7 @@ async function beginRecovery(
 		"warning",
 	);
 
-	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel);
+	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort);
 	if (!hook) {
 		await settleRecoveryGaveUp(recovery.id, "the recovery hook could not be prepared (the workflow's hook is not on this machine)", log);
 		return;
@@ -7193,6 +7293,8 @@ async function beginRecovery(
 			await settleRecoveryGaveUp(recovery.id, `the recovery could not be dispatched (hook answered ${res.status})`, log);
 			return;
 		}
+		// A recovery effort the bridge cannot apply: the recovery goes on, its step says so once.
+		noteEffortNotApplied(recovery.stepId, workflow.id, hookRuntime(hook.hookUrl).effort, capabilities);
 		log(`recovery ${recovery.id} (workflow ${workflow.id}) -> '${hook.name}' accepted`);
 	} catch (err) {
 		await settleRecoveryGaveUp(recovery.id, `the recovery could not be dispatched (hook unreachable: ${String(err)})`, log);
@@ -7446,7 +7548,8 @@ export function updateWorkflowRecoveryModel(workflowId: string, model: string | 
 	if (!workflow) throw new WorkflowError("unknown workflow");
 	if (workflow.status === "recovering") throw new WorkflowRecoveringError("a Failure recovery is running — change the recovery model once it ends");
 	if (!hookRuntime(workflow.hookUrl).harness) throw new WorkflowError("this workflow's hook is not on this machine");
-	const hook = upsertRecoveryHook(workflow.hookUrl, model);
+	// The recovery's own effort stays: changing a model never touches it.
+	const hook = upsertRecoveryHook(workflow.hookUrl, model, workflow.recoveryEffort);
 	if (!hook || hookRuntime(hook.hookUrl).model !== model) throw new WorkflowError("could not write the recovery hook");
 	setWorkflowRecoveryModel(workflowId, model);
 	writeStatusMd(workflowId);
@@ -7454,6 +7557,28 @@ export function updateWorkflowRecoveryModel(workflowId: string, model: string | 
 	// The report server learns the new recovery model like a rename: a
 	// `workflow.updated` with the full metadata (the plan snapshot written by
 	// writeStatusMd above carries it too).
+	reportEmit("workflow.updated", { workflowId, data: workflowReportMeta(updated) });
+	return updated;
+}
+
+/**
+ * Sets (null or empty clears) the reasoning effort the workflow's Failure
+ * recovery runs with, and refreshes its recovery hook with it. The same rules
+ * and answers as `updateWorkflowRecoveryModel`. Null is the CLI's default and
+ * never the workflow's own effort: Failure recovery does not inherit it. The
+ * level is validated by the caller against the workflow's agent (effort.ts).
+ */
+export function updateWorkflowRecoveryEffort(workflowId: string, effort: string | null): Workflow {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	if (workflow.status === "recovering") throw new WorkflowRecoveringError("a Failure recovery is running — change the recovery effort once it ends");
+	if (!hookRuntime(workflow.hookUrl).harness) throw new WorkflowError("this workflow's hook is not on this machine");
+	const level = normalizeEffort(effort);
+	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, level);
+	if (!hook || hookRuntime(hook.hookUrl).effort !== level) throw new WorkflowError("could not write the recovery hook");
+	setWorkflowRecoveryEffort(workflowId, level);
+	writeStatusMd(workflowId);
+	const updated = getWorkflow(workflowId) ?? workflow;
 	reportEmit("workflow.updated", { workflowId, data: workflowReportMeta(updated) });
 	return updated;
 }

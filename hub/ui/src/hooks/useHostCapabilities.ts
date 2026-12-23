@@ -74,3 +74,26 @@ export function useHostCapabilities(): HostCapabilitiesState {
 
 	return state;
 }
+
+/**
+ * Only the cheap half of `useHostCapabilities`: the agents, with the effort
+ * levels each takes (`efforts`), and never the model catalog, which makes the
+ * hub read each CLI's config. Shared with it through the same cache. Null until
+ * the answer lands, and when it could not be had: then no Effort picker is drawn.
+ */
+export function useHostRunners(): RunnerAvailability[] | null {
+	const [runners, setRunners] = useState<RunnerAvailability[] | null>(null);
+	useEffect(() => {
+		let live = true;
+		ask("host").then(
+			(caps) => {
+				if (live) setRunners(caps.runners);
+			},
+			() => undefined,
+		);
+		return () => {
+			live = false;
+		};
+	}, []);
+	return runners;
+}

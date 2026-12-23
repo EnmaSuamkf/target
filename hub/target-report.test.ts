@@ -529,6 +529,7 @@ test("workflow.updated carries target_id and milestone_id: on link, on unlink, a
 		"image",
 		"milestone_id",
 		"name",
+		"recovery_effort",
 		"recovery_model",
 		"sandbox",
 		"target_id",

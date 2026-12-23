@@ -244,6 +244,7 @@ function stepView(step: Step, recovery: Recovery): Record<string, unknown> {
 					standaloneModel: step.standaloneModel,
 					standalonePermissionMode: step.standalonePermissionMode,
 					standaloneSandbox: step.standaloneSandbox,
+					standaloneEffort: step.standaloneEffort,
 					standaloneEffective: workflow ? standaloneRuntime(step, workflow) : null,
 					escalates,
 				}
@@ -274,6 +275,7 @@ export function recoveryView(recovery: Recovery): Record<string, unknown> {
 			status: workflow.status,
 			conversationContext: workflow.conversationContext,
 			recoveryModel: workflow.recoveryModel,
+			recoveryEffort: workflow.recoveryEffort,
 		},
 		failedStep: failed
 			? {
@@ -310,11 +312,12 @@ const EDITABLE_FIELDS = [
 	"standaloneModel",
 	"standalonePermissionMode",
 	"standaloneSandbox",
+	"standaloneEffort",
 ] as const;
 type EditableField = (typeof EDITABLE_FIELDS)[number];
 
 const COMMAND_ONLY = ["pipelineInputs", "onSuccessTask", "onFailureTask"] as const;
-const STANDALONE_ONLY = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"] as const;
+const STANDALONE_ONLY = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox", "standaloneEffort"] as const;
 
 interface StepFields extends Partial<StandaloneFields> {
 	description?: string;

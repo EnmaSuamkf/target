@@ -55,6 +55,7 @@ import {
 	type Workflow,
 } from "./db.ts";
 import { enabledModels, validModelId } from "./model-catalog.ts";
+import { effortProblem, normalizeEffort } from "./effort.ts";
 import { getActiveQuotaWait } from "./quota-wait.ts";
 import { normalizeResourceSelections } from "./rci-selection.ts";
 import {
@@ -353,6 +354,18 @@ function parseRemoteRecoveryModel(raw: unknown, runner: PublishableRunner | unde
 		throw new WorkflowError(`recovery_model '${model}' is not enabled for ${effectiveRunner}`);
 	}
 	return model;
+}
+
+/**
+ * The `recovery_effort` of a remote `workflow.create` (Failure recovery's
+ * effort, contract row E5): absent, null or empty = none (the CLI default). A
+ * value must be one of the workflow's runner's levels, exactly what the hub's
+ * own create route accepts.
+ */
+function parseRemoteRecoveryEffort(raw: unknown, runner: PublishableRunner | undefined): string | undefined {
+	const problem = effortProblem(runner ?? "claude", raw, "recovery_effort");
+	if (problem) throw new WorkflowError(problem);
+	return normalizeEffort(raw) ?? undefined;
 }
 
 /** A server series' instance: the only kind whose schedule events reach the server. */
@@ -1067,6 +1080,7 @@ function createRemoteWorkflow(
 	const conversationContext =
 		typeof payload.conversation_context === "string" ? payload.conversation_context : undefined;
 	const recoveryModel = parseRemoteRecoveryModel(payload.recovery_model, runner);
+	const recoveryEffort = parseRemoteRecoveryEffort(payload.recovery_effort, runner);
 
 	const workflow = createWorkflow(name, {
 		workdir,
@@ -1074,6 +1088,7 @@ function createRemoteWorkflow(
 		sandbox,
 		conversationContext: conversationContext ?? null,
 		...(recoveryModel ? { recoveryModel } : {}),
+		...(recoveryEffort ? { recoveryEffort } : {}),
 	});
 	const now = new Date().toISOString();
 	const updated = setWorkflowRemoteMeta(workflow.id, {
@@ -1091,6 +1106,7 @@ function createRemoteWorkflow(
 			origin: "remote",
 			...(reportedWorkdir ? { workdir: reportedWorkdir } : {}),
 			recovery_model: updated.recoveryModel ?? null,
+			recovery_effort: updated.recoveryEffort ?? null,
 		},
 	});
 	workflowStatusCache.set(updated.id, updated.status);

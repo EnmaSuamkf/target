@@ -1087,3 +1087,135 @@ test("the hub's Targets refusals reach the agent as tool errors with their code"
 	assert.equal(missing.reply.result.isError, true, "workflowId must be sent (null clears)");
 	assert.equal(missing.captured.length, 0, "nothing reaches the hub");
 });
+
+// ---------------------------------------------------------------------------
+// Reasoning effort (contract rows E3 and E4): effort and recoveryEffort on a
+// workflow, standaloneEffort on a standalone step, the two set_*_effort tools,
+// and efforts[] in list_runners.
+// ---------------------------------------------------------------------------
+
+test("create_workflow and clone_workflow take effort and recoveryEffort, and say what the levels are", async () => {
+	const tools = await listTools();
+	const create = tools.find((t) => t.name === "create_workflow").inputSchema.properties;
+	for (const field of ["effort", "recoveryEffort"]) {
+		assert.equal(create[field].type, "string", `create_workflow.${field}`);
+		assert.match(create[field].description, /list_runners efforts\[\]/);
+		assert.match(create[field].description, /Cursor and free-code have no levels: their effort goes in the model id/);
+	}
+	assert.match(create.recoveryEffort.description, /Never taken from effort/);
+	const clone = tools.find((t) => t.name === "clone_workflow").inputSchema.properties;
+	for (const field of ["effort", "recoveryEffort"]) {
+		assert.deepEqual(clone[field].type, ["string", "null"], `clone_workflow.${field}`);
+		assert.match(clone[field].description, /omit to inherit the source's \(same runner only\)/);
+	}
+});
+
+test("create_workflow forwards effort and recoveryEffort, and omits them when not given", async () => {
+	const withEffort = await callTool("create_workflow", { name: "wf", runner: "claude", effort: "high", recoveryEffort: "max" });
+	assert.equal(withEffort.captured[0].url, "/api/workflows");
+	assert.equal(withEffort.captured[0].body.effort, "high");
+	assert.equal(withEffort.captured[0].body.recoveryEffort, "max");
+	const without = await callTool("create_workflow", { name: "wf", runner: "claude" });
+	assert.ok(!("effort" in without.captured[0].body));
+	assert.ok(!("recoveryEffort" in without.captured[0].body));
+});
+
+test("clone_workflow forwards the efforts, maps null to the CLI default, and inherits when omitted", async () => {
+	const form = { workflowId: "src 1", name: "copy", runner: "claude", sandbox: "host" };
+	const set = await callTool("clone_workflow", { ...form, effort: "low", recoveryEffort: "xhigh" });
+	assert.equal(set.captured[0].url, "/api/workflows/src%201/clone");
+	assert.equal(set.captured[0].body.effort, "low");
+	assert.equal(set.captured[0].body.recoveryEffort, "xhigh");
+	const cleared = await callTool("clone_workflow", { ...form, effort: null, recoveryEffort: null });
+	assert.equal(cleared.captured[0].body.effort, "", "null = CLI default");
+	assert.equal(cleared.captured[0].body.recoveryEffort, "");
+	const inherited = await callTool("clone_workflow", form);
+	assert.ok(!("effort" in inherited.captured[0].body), "omitted = inherit the source's");
+	assert.ok(!("recoveryEffort" in inherited.captured[0].body));
+	const plain = await callTool("clone_workflow", { workflowId: "src", effort: "max" });
+	assert.deepEqual(plain.captured[0].body, { effort: "max" }, "a plain copy still carries it");
+});
+
+test("add_step, edit_step, create_template and update_template take standaloneEffort", async () => {
+	const tools = await listTools();
+	for (const name of [...STEP_TOOLS, ...TEMPLATE_TOOLS]) {
+		const props = stepProperties(tools.find((t) => t.name === name));
+		assert.deepEqual(props.standaloneEffort.type, ["string", "null"], `${name}: standaloneEffort may be null`);
+		assert.match(props.standaloneEffort.description, /null = the workflow's effort when the agent is the workflow's, else that agent's CLI default/, name);
+		assert.match(props.standaloneEffort.description, /list_runners efforts\[\]/, name);
+	}
+	for (const name of ["add_step", "create_template"]) {
+		assert.match(tools.find((t) => t.name === name).description, /standaloneEffort say so/, `${name} explains it with the other settings`);
+	}
+});
+
+test("add_step, edit_step and the template tools send standaloneEffort to the hub as given, null included", async () => {
+	const add = await callTool("add_step", { workflowId: "wf", description: "check it", kind: "standalone", standaloneEffort: "high" });
+	assert.equal(add.captured[0].url, "/api/workflows/wf/steps");
+	assert.deepEqual(add.captured[0].body, { description: "check it", kind: "standalone", standaloneEffort: "high" });
+	const edit = await callTool("edit_step", { workflowId: "wf", stepId: "s 1", description: "check it", standaloneEffort: null });
+	assert.equal(edit.captured[0].method, "PATCH");
+	assert.equal(edit.captured[0].url, "/api/workflows/wf/steps/s%201");
+	assert.deepEqual(edit.captured[0].body, { description: "check it", standaloneEffort: null }, "null = inherited");
+	const omitted = await callTool("edit_step", { workflowId: "wf", stepId: "s", description: "check it" });
+	assert.ok(!("standaloneEffort" in omitted.captured[0].body), "omitted = unchanged");
+	const steps = [{ description: "a standalone one", kind: "standalone", standaloneRunner: "copilot", standaloneEffort: "minimal" }];
+	const template = await callTool("create_template", { name: "t", tags: [], steps });
+	assert.deepEqual(template.captured[0].body.steps, steps);
+});
+
+test("set_workflow_effort and set_recovery_effort are listed with { workflowId, effort }", async () => {
+	const tools = await listTools();
+	for (const name of ["set_workflow_effort", "set_recovery_effort"]) {
+		const tool = tools.find((t) => t.name === name);
+		assert.ok(tool, `${name} is listed`);
+		assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["effort", "workflowId"]);
+		assert.deepEqual(tool.inputSchema.required, ["workflowId", "effort"]);
+		assert.deepEqual(tool.inputSchema.properties.effort.type, ["string", "null"], `${name}.effort is a string or null`);
+		assert.equal(tool.inputSchema.additionalProperties, false);
+		assert.match(tool.description, /list_runners efforts\[\]/);
+	}
+	assert.match(tools.find((t) => t.name === "set_workflow_effort").description, /PATCH \/api\/workflows\/:id\/effort.*refused while a step runs/);
+	assert.match(tools.find((t) => t.name === "set_recovery_effort").description, /It never inherits the workflow's effort: null is the CLI default/);
+});
+
+test("set_workflow_effort patches the effort route; null and blank clear it", async () => {
+	const set = await callTool("set_workflow_effort", { workflowId: "wf 1", effort: "high" });
+	assert.equal(set.captured[0].method, "PATCH");
+	assert.equal(set.captured[0].url, "/api/workflows/wf%201/effort");
+	assert.deepEqual(set.captured[0].body, { effort: "high" });
+	const cleared = await callTool("set_workflow_effort", { workflowId: "wf", effort: null });
+	assert.deepEqual(cleared.captured[0].body, { effort: null });
+	const blank = await callTool("set_workflow_effort", { workflowId: "wf", effort: "  " });
+	assert.deepEqual(blank.captured[0].body, { effort: null });
+});
+
+test("set_recovery_effort patches the recovery-effort route; null clears it", async () => {
+	const set = await callTool("set_recovery_effort", { workflowId: "wf 1", effort: "max" });
+	assert.equal(set.captured[0].method, "PATCH");
+	assert.equal(set.captured[0].url, "/api/workflows/wf%201/recovery-effort");
+	assert.deepEqual(set.captured[0].body, { recoveryEffort: "max" });
+	const cleared = await callTool("set_recovery_effort", { workflowId: "wf", effort: null });
+	assert.deepEqual(cleared.captured[0].body, { recoveryEffort: null });
+});
+
+test("the hub's refusal of a level reaches the agent as a tool error with the allowed levels", async () => {
+	const error = 'invalid effort "minimal" for claude (allowed: low, medium, high, xhigh, max)';
+	const { reply } = await callTool("set_workflow_effort", { workflowId: "wf", effort: "minimal" }, () => ({ status: 400, payload: { error } }));
+	assert.equal(reply.result.isError, true);
+	assert.match(reply.result.content[0].text, /allowed: low, medium, high, xhigh, max/);
+});
+
+test("list_runners asks the hub for its runners and returns efforts[] unchanged", async () => {
+	const tools = await listTools();
+	assert.match(tools.find((t) => t.name === "list_runners").description, /efforts\[\]: the reasoning-effort levels it takes, in order; empty for cursor and free-code/);
+	const runners = [
+		{ id: "claude", installed: true, models: [], efforts: ["low", "medium", "high", "xhigh", "max"] },
+		{ id: "copilot", installed: true, models: [], efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"] },
+		{ id: "cursor", installed: true, models: [], efforts: [] },
+	];
+	const { reply, captured } = await callTool("list_runners", {}, () => ({ payload: { runners, sandboxes: [] } }));
+	assert.equal(captured[0].method, "GET");
+	assert.equal(captured[0].url, "/api/runners?models=1");
+	assert.deepEqual(JSON.parse(reply.result.content[0].text).runners, runners);
+});

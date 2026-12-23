@@ -3,7 +3,8 @@ name: target
 description: >-
   Pursue a goal with Target. Interview the operator one question at a time
   (goal, verifiable done criteria, working directories, free-text
-  instructions, planner agent, release tags, first milestones), create a
+  instructions, planner agent, model and effort, release tags, first
+  milestones), create a
   Target with rolling milestones and its planner workflow, and hand over: the
   hub wakes the planner every time a milestone ends, and the planner plans,
   launches and releases the next one until the goal is met. Also shows a
@@ -11,7 +12,7 @@ description: >-
   and pauses or resumes it. Use when the user types /target, asks to "crear un
   target", "perseguir un objetivo", or to reach a goal across several
   milestones.
-TARGET_SKILL_VERSION: "16"
+TARGET_SKILL_VERSION: "17"
 managedBy: target
 ---
 
@@ -104,12 +105,22 @@ has no Targets yet: say so and stop. Then, in parallel: `read_memory` (rule 1),
    (Agent settings, Roles → templates and pipelines). Ask only for what is
    different for this Target. Example: "claude sonnet for dev, codex for the
    PR review, no Docker, never touch the payments module".
-5. **Planner agent, model and permission mode.** Recommend the strongest model
-   the memory allows: the planner decides, it does not type code. Only
-   runners with `installed: true` and models from their `models[]`. Example:
-   claude, `claude-opus-5-5`, recovery model the same. The permission mode
-   comes from the memory; `bypassPermissions` needs the operator's explicit yes
-   here (rule 2), and that yes covers the planner workflow only.
+5. **Planner agent, model, effort and permission mode.** Recommend the
+   strongest model the memory allows: the planner decides, it does not type
+   code. Only runners with `installed: true` and models from their
+   `models[]`. Example: claude, `claude-opus-5-5`, recovery model the same.
+   **Right after the model, its effort**: `CLI default` or one of that
+   runner's `efforts[]` from `list_runners`, in that order (recommend what the
+   memory says, otherwise a high level such as `high` or `xhigh`: planning is
+   reasoning). CLI default means no effort is sent and the planner runs with
+   whatever the CLI on this machine is configured with, so changing that
+   configuration changes every workflow without an effort of its own. Skip the
+   question when the runner's `efforts[]` is empty (`cursor`, `free-code` take
+   the effort inside the model id) or when the runners carry no `efforts[]` at
+   all (an older hub). The recovery effort is the same level unless the
+   operator says otherwise. The permission mode comes from the memory;
+   `bypassPermissions` needs the operator's explicit yes here (rule 2), and
+   that yes covers the planner workflow only.
 6. **Release tags.** One release per milestone, version `v0.<N>.0` (N = the
    milestone's position): merge the milestone's PRs in order, then tag each
    repo through the tag pipeline the memory names. Propose the pattern
@@ -119,8 +130,8 @@ has no Targets yet: say so and stop. Then, in parallel: `read_memory` (rule 1),
    edits them. Only milestone 1 gets a description now. Example: "1 Account
    menu · 2 Cart sync · 3 Live status · 4 Checkout handoff".
 
-Then show one summary (name, goal, done criteria, dirs, instructions, planner,
-tag pattern, milestones) and the autonomy notice of hard rule 6, and wait for a
+Then show one summary (name, goal, done criteria, dirs, instructions, planner
+with its agent, model and effort, tag pattern, milestones) and the autonomy notice of hard rule 6, and wait for a
 yes. Create nothing before it.
 
 ## 3. Create
@@ -130,7 +141,9 @@ yes. Create nothing before it.
 2. `add_milestone` for each title, in order, with `targetId` and `title`; only
    milestone 1 gets `description`. `createdBy: "operator"`.
 3. `create_workflow` for the planner: `name` "<Target name> · planner", the
-   chosen `runner`, `model` and `recoveryModel` (= the planner model), `workdir`
+   chosen `runner`, `model` and `recoveryModel` (= the planner model),
+   `effort` and `recoveryEffort` (the chosen level; both left out for CLI
+   default or an agent without levels), `workdir`
    = the first working directory, `sandbox` and `permissionMode` from the
    memory (`acceptBypassRisk: true` only after the yes of question 5). No
    `milestoneId`: a planner is never in a milestone.
@@ -241,8 +254,8 @@ retries and Failure recovery on.
 ## 6. Final delivery (Spanish)
 
 Report in Spanish: the Target's name, goal and done criteria, the milestones
-(marking which one is detailed), the planner workflow with its agent and
-model, the release tag pattern, the memory lines proposed in this session (or
+(marking which one is detailed), the planner workflow with its agent, model
+and effort (or "CLI default"), the release tag pattern, the memory lines proposed in this session (or
 "ninguna"), and how to follow it: the Targets tab in the hub, `/target status`,
 `/target note`, the Pause button, and, on a hub linked to target-server, its
 read-only Targets view.

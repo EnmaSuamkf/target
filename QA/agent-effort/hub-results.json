@@ -1,0 +1,2920 @@
+{
+  "generatedAt": "2026-12-23T19:06:17.496Z",
+  "selected": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8",
+    "C9",
+    "C10"
+  ],
+  "bridge": {
+    "branch": "feat/agent-effort",
+    "capabilities": [
+      "preflight",
+      "failure_kind",
+      "effort"
+    ],
+    "olderBridge": "38dfc9f75645"
+  },
+  "ports": {
+    "A": {
+      "hub": 34243,
+      "broker": 46727
+    },
+    "B": {
+      "hub": 37151,
+      "broker": 45335
+    },
+    "C": {
+      "hub": 36013,
+      "broker": 37243
+    },
+    "capture": 35543
+  },
+  "fakes": "claude/codex/copilot/agent/free-code QA fakes first in PATH; no real account, provider or CLI",
+  "quota": "quota-simulation.json of each temporary TARGET_HOME (all three runners simulated)",
+  "durationMs": 91413,
+  "planned": 10,
+  "passed": 10,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Create with effort: the hook carries it, the fake Claude gets --effort low, the API returns it; without effort there is no flag",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2201,
+      "details": {
+        "withEffortArgs": [
+          "-p",
+          "<prompt>",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "auto",
+          "--effort",
+          "low"
+        ],
+        "withoutEffortArgs": [
+          "-p",
+          "<prompt>",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "auto"
+        ]
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/98f8336c-48e4-45b6-834e-54b52badfa4d/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/d73bdc0f-9eb9-49e0-aaaf-61f3d05bab1f/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/98f8336c-48e4-45b6-834e-54b52badfa4d/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/d73bdc0f-9eb9-49e0-aaaf-61f3d05bab1f/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/98f8336c-48e4-45b6-834e-54b52badfa4d",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d73bdc0f-9eb9-49e0-aaaf-61f3d05bab1f",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d73bdc0f-9eb9-49e0-aaaf-61f3d05bab1f",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/98f8336c-48e4-45b6-834e-54b52badfa4d",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d73bdc0f-9eb9-49e0-aaaf-61f3d05bab1f",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/98f8336c-48e4-45b6-834e-54b52badfa4d",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d73bdc0f-9eb9-49e0-aaaf-61f3d05bab1f",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/98f8336c-48e4-45b6-834e-54b52badfa4d",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "title": "Change and clear: the next run uses the new level, then none; refused while a step runs, with the model route's answer",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 3917,
+      "details": {
+        "runningAnswer": {
+          "model": {
+            "error": "a step is running — change the model once it finishes"
+          },
+          "effort": {
+            "error": "a step is running — change the effort once it finishes"
+          }
+        }
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/effort",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/effort",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/model",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2/effort",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/f6808cf2-1770-4f73-88c0-625614e80af2",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C3",
+      "title": "Recovery: no recovery effort means no flag even with workflow effort high; recovery effort max gives --effort max, the workflow keeps high",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2802,
+      "details": {
+        "recoveryArgs": {
+          "withoutRecoveryEffort": [
+            "-p",
+            "<prompt>",
+            "--output-format",
+            "json",
+            "--permission-mode",
+            "auto"
+          ],
+          "withRecoveryEffortMax": [
+            "-p",
+            "<prompt>",
+            "--output-format",
+            "json",
+            "--permission-mode",
+            "auto",
+            "--effort",
+            "max"
+          ]
+        }
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/b8cbfb50-9702-4c27-a18b-f5f56dd89d8f/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/ae438588-b8a3-4d78-b1fe-091344f75076/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/ae438588-b8a3-4d78-b1fe-091344f75076/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/b8cbfb50-9702-4c27-a18b-f5f56dd89d8f/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/ae438588-b8a3-4d78-b1fe-091344f75076",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C4",
+      "title": "Standalone: its own level; inherited with the same agent; not inherited with another agent; Codex gets its own flag",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2979,
+      "details": {
+        "args": {
+          "own": [
+            "-p",
+            "<prompt>",
+            "--output-format",
+            "json",
+            "--permission-mode",
+            "auto",
+            "--effort",
+            "low"
+          ],
+          "inherited": [
+            "-p",
+            "<prompt>",
+            "--output-format",
+            "json",
+            "--permission-mode",
+            "auto",
+            "--effort",
+            "high"
+          ],
+          "codexInheritsNothing": [
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "workspace-write",
+            "--",
+            "<prompt>"
+          ],
+          "codexOwn": [
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "workspace-write",
+            "-c",
+            "model_reasoning_effort=\"xhigh\"",
+            "--",
+            "<prompt>"
+          ]
+        }
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff/start",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/145a6ade-c696-4e44-b62c-72967e0b41ff",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C5",
+      "title": "Validation: unknown level, minimal for Claude, any level for Cursor and free-code, standaloneEffort on an agent or command step: 400, nothing changed",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 2331,
+      "details": {
+        "messages": {
+          "unknownLevel": "invalid effort \"turbo\" for claude (allowed: low, medium, high, xhigh, max)",
+          "minimalForClaude": "invalid effort \"minimal\" for claude (allowed: low, medium, high, xhigh, max)",
+          "cursor": "invalid effort: cursor has no effort levels: its effort goes in the model id, for example claude-opus-4-8[effort=high]. Add such an id as a custom model in Settings > Agent models and pick it as the model.",
+          "freeCode": "invalid recoveryEffort: free-code has no effort levels: its effort goes in the model id, in the form the model expects, for example <model-id>[effort=high] (check the exact form with your free-code install). Add such an id as a custom model in Settings > Agent models and pick it as the model.",
+          "patchMinimal": "invalid effort \"minimal\" for claude (allowed: low, medium, high, xhigh, max)",
+          "patchRecoveryUnknown": "invalid recoveryEffort \"turbo\" for claude (allowed: low, medium, high, xhigh, max)",
+          "patchCursor": "invalid effort: cursor has no effort levels: its effort goes in the model id, for example claude-opus-4-8[effort=high]. Add such an id as a custom model in Settings > Agent models and pick it as the model.",
+          "stepMinimal": "invalid standaloneEffort \"minimal\" for claude (allowed: low, medium, high, xhigh, max)",
+          "stepCursor": "invalid standaloneEffort: cursor has no effort levels: its effort goes in the model id, for example claude-opus-4-8[effort=high]. Add such an id as a custom model in Settings > Agent models and pick it as the model.",
+          "stepFreeCode": "invalid standaloneEffort: free-code has no effort levels: its effort goes in the model id, in the form the model expects, for example <model-id>[effort=high] (check the exact form with your free-code install). Add such an id as a custom model in Settings > Agent models and pick it as the model.",
+          "agentStep": "only a standalone step has standaloneEffort",
+          "commandStep": "only a standalone step has standaloneEffort"
+        }
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows?archived=include",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows?archived=include",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows?archived=include",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows?archived=include",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/effort",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/recovery-effort",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/3b4e942b-6c7c-4d73-8548-66928e12dd92/effort",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/pipelines",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04/steps/14f3b36e-066f-4ee3-aa98-d1754ce2b4ad",
+          "status": 400
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/211533c4-9419-4ecf-b135-8a75eb230b04",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C6",
+      "title": "Copies: clone on the same agent keeps the three efforts, on another agent drops them; a scheduled instance keeps them; a template keeps standaloneEffort",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 90210,
+      "details": {
+        "cloneSameAgent": {
+          "effort": "high",
+          "recoveryEffort": "max",
+          "steps": [
+            "low",
+            "xhigh"
+          ]
+        },
+        "cloneCopilot": {
+          "effort": null,
+          "recoveryEffort": null,
+          "steps": [
+            null,
+            "xhigh"
+          ]
+        },
+        "template": [
+          "minimal",
+          "high"
+        ],
+        "scheduledInstance": {
+          "effort": "high",
+          "recoveryEffort": "max",
+          "steps": [
+            "low"
+          ]
+        },
+        "firedAt": "19:06 UTC"
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PUT",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/9144a8ec-225c-4d37-b299-8007e02ba21a/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/9144a8ec-225c-4d37-b299-8007e02ba21a/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/9144a8ec-225c-4d37-b299-8007e02ba21a/clone",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/bbd26bb5-5ae7-49c6-b49b-e354997e960d",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/9144a8ec-225c-4d37-b299-8007e02ba21a/clone",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/3219ee94-dd6a-4e0b-9084-ac0fb0575a59",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/templates",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/templates/6d9c33ae-accf-49b4-84af-6aeebaac5794/export",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/templates/import",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/templates/979d1e67-c961-418e-bfbd-7ed1eb78aec2",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/138c9b77-95fb-42fd-a7b2-21040a4af121",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/templates/import",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d7ba78ff-09de-41a8-9849-7d483abe4312/schedule",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/a5cf75d4-f2b8-4914-a472-ab859b3f881f",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C7",
+      "title": "Sync: events, plans and remote commands carry recovery_effort and standalone_effort both ways; absent = unchanged, null = cleared",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 10138,
+      "details": {
+        "created": "high",
+        "updatedValues": [
+          "high",
+          "low",
+          null
+        ],
+        "remoteCommands": [
+          "applied",
+          "applied",
+          "applied",
+          "applied"
+        ],
+        "sentBack": "high"
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/bcebb36f-ccd9-4c0d-bd94-e2836a0fc4cd/recovery-effort",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "POST",
+          "path": "/api/workflows/bcebb36f-ccd9-4c0d-bd94-e2836a0fc4cd/steps",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/bcebb36f-ccd9-4c0d-bd94-e2836a0fc4cd/recovery-effort",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "PATCH",
+          "path": "/api/workflows/bcebb36f-ccd9-4c0d-bd94-e2836a0fc4cd/steps/7f8559e7-1b00-49e1-afb1-6ea2fc8dea7f",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d1da9f6a-8216-4cf3-b979-7e6242de3470",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/d1da9f6a-8216-4cf3-b979-7e6242de3470",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C8",
+      "title": "MCP: the new fields and tools reach the hub, and list_runners shows efforts",
+      "pair": "A",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1555,
+      "details": {
+        "listRunnersEfforts": {
+          "claude": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "free-code": [],
+          "cursor": [],
+          "copilot": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "codex": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "workflow": {
+          "effort": null,
+          "recoveryEffort": "low"
+        },
+        "cloneEffort": "low"
+      },
+      "requests": [
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/bdf8d9d1-18ef-4c56-b34b-c0a710b1945c",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/bdf8d9d1-18ef-4c56-b34b-c0a710b1945c",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/bdf8d9d1-18ef-4c56-b34b-c0a710b1945c",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/bdf8d9d1-18ef-4c56-b34b-c0a710b1945c",
+          "status": 200
+        },
+        {
+          "pair": "A",
+          "method": "GET",
+          "path": "/api/workflows/bdf8d9d1-18ef-4c56-b34b-c0a710b1945c",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C9",
+      "title": "Older bridge: the step runs and finishes, and has exactly one note after a retry",
+      "pair": "C",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 738,
+      "details": {
+        "olderBridge": "38dfc9f75645",
+        "capabilities": [
+          "preflight",
+          "failure_kind"
+        ],
+        "notes": [
+          "Effort \"high\" was not applied: the running agent-webhook-bridge does not support it. Update it and restart the hub and the broker."
+        ],
+        "runs": [
+          "task#1",
+          "judge#1",
+          "task#2",
+          "judge#2"
+        ]
+      },
+      "requests": [
+        {
+          "pair": "C",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "C",
+          "method": "POST",
+          "path": "/api/workflows/a60a8d1b-da25-4f21-b931-b0861771c614/steps",
+          "status": 200
+        },
+        {
+          "pair": "C",
+          "method": "POST",
+          "path": "/api/workflows/a60a8d1b-da25-4f21-b931-b0861771c614/start",
+          "status": 200
+        },
+        {
+          "pair": "C",
+          "method": "GET",
+          "path": "/api/workflows/a60a8d1b-da25-4f21-b931-b0861771c614",
+          "status": 200
+        },
+        {
+          "pair": "C",
+          "method": "GET",
+          "path": "/api/workflows/a60a8d1b-da25-4f21-b931-b0861771c614",
+          "status": 200
+        },
+        {
+          "pair": "C",
+          "method": "GET",
+          "path": "/api/workflows/a60a8d1b-da25-4f21-b931-b0861771c614",
+          "status": 200
+        },
+        {
+          "pair": "C",
+          "method": "GET",
+          "path": "/api/workflows/a60a8d1b-da25-4f21-b931-b0861771c614",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "id": "C10",
+      "title": "Upgrade: a database and a hooks.json from before this change load, run with today's arguments, every effort null",
+      "pair": "B",
+      "result": "pass",
+      "reason": null,
+      "durationMs": 1361,
+      "details": {
+        "argsBefore": [
+          "-p",
+          "<prompt>",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "auto",
+          "--model",
+          "haiku"
+        ],
+        "argsAfter": [
+          "--resume",
+          "3bbd2e7b-7ad5-478f-9aa2-1a78eaa651a4",
+          "-p",
+          "<prompt>",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "auto",
+          "--model",
+          "haiku"
+        ],
+        "standaloneArgs": [
+          "-p",
+          "<prompt>",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "auto",
+          "--model",
+          "opus"
+        ]
+      },
+      "requests": [
+        {
+          "pair": "B",
+          "method": "POST",
+          "path": "/api/workflows",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "POST",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b/steps",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "POST",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b/steps",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "POST",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b/start",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "GET",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "GET",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "GET",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "POST",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b/steps",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "POST",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b/start",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "GET",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b",
+          "status": 200
+        },
+        {
+          "pair": "B",
+          "method": "GET",
+          "path": "/api/workflows/0938c58d-2994-4536-b580-38600abc430b",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}

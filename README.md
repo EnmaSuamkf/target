@@ -544,8 +544,9 @@ detail panel).
 ### Standalone steps
 
 A **standalone step** runs *outside* that one conversation: in a session of its
-own, with its own agent, model, permissions and sandbox where you set them
-(anything left unset is the workflow's). When it is done, its final answer is
+own, with its own agent, model, reasoning effort, permissions and sandbox where
+you set them (anything left unset is the workflow's; its model and effort only
+while it runs the workflow's agent). When it is done, its final answer is
 handed to the next agent step, at the top of its prompt. The typical use is an
 independent review: another model reviews the change without having seen how it
 was made, and the next agent step fixes what it found.
@@ -675,8 +676,10 @@ decision, on its own action row:
 A step with **Recover on failure** (`recoverOnFailure`) does not stop the
 workflow when it fails for good — its judge rejects it, its pipeline fails, or
 it times out, with no retries left. The workflow goes `recovering` and the hub
-sends a **recovery agent**, running with the workflow's **Recovery model**
-(`recoveryModel`; same runner, sandbox, workdir and permissions), through a
+sends a **recovery agent**, running with the workflow's **Recovery model** and
+**Recovery effort** (`recoveryModel`, `recoveryEffort`; same runner, sandbox,
+workdir and permissions; the recovery effort is its own and never the
+workflow's: left unset it is the CLI default), through a
 second awb hook `<agentName>-recovery`. The agent fixes the **plan, never the
 code**: it can rewrite the failed step and the pending ones, add, delete and
 move pending steps, then reopen the step and relaunch the workflow in its own
@@ -911,6 +914,34 @@ agent is refused with a 400. You can change it later without cloning (the
 running, and warns if the workflow already has a session because some CLIs keep
 the original model on resume. Disabling an id in Settings never strips it from a
 workflow that already uses it. See [`docs/runners.md`](docs/runners.md#choosing-the-model).
+
+### Choosing the reasoning effort
+
+Beside every model picker there is an **Effort** picker: how much the agent
+reasons. The workflow (and so a Target's planner), its Failure recovery and each
+standalone step can have one. The levels come from the agent (`efforts` of
+`GET /api/runners`):
+
+| Agent | Levels |
+|---|---|
+| Claude Code, OpenAI Codex | `low`, `medium`, `high`, `xhigh`, `max` |
+| GitHub Copilot | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+| Cursor Agent, free-code | none: the effort goes inside the model id (Cursor: `claude-opus-4-8[effort=high]`), added as a custom model |
+
+**CLI default** sends no effort: the agent runs with whatever the CLI on that
+machine is configured with, so changing it there changes every workflow without
+an effort of its own. Pick it on the New workflow / Clone form, on the workflow
+page (Effort, Recovery effort), in the step forms, with `--effort` on
+`target create`, or via MCP (`effort` / `recoveryEffort` on `create_workflow`,
+`set_workflow_effort`, `set_recovery_effort`, `standaloneEffort` on steps):
+
+```bash
+node hub/cli.ts create "release-notes" --runner claude --model sonnet --effort high
+```
+
+The bridge turns the level into each CLI's own flag; one that predates efforts
+runs the step without it and the step gets a note saying so. See
+[`docs/runners.md`](docs/runners.md#choosing-the-reasoning-effort).
 
 ### Containing the agent (`--sandbox`)
 

@@ -6,7 +6,7 @@
  * own: a hook named `<agentName>-standalone-<first 8 characters of its id>` and
  * a session that its first attempt starts and only its own judge and retries
  * resume. It may also override the workflow's agent, model, permission mode and
- * sandbox, field by field.
+ * sandbox and reasoning effort, field by field.
  *
  * This module answers the two questions that makes necessary, for ANY step, so
  * no caller has to know which kind it is holding:
@@ -40,6 +40,7 @@ import {
 } from "./awb.ts";
 import { getAgentModelSettings, type StandaloneFields, type Step, type Workflow } from "./db.ts";
 import { workflowDockerMounts } from "./docker-mounts.ts";
+import { effortProblem } from "./effort.ts";
 import { modelProblem, validModelId } from "./model-catalog.ts";
 import { stepResultsDir } from "./step-results.ts";
 
@@ -56,6 +57,8 @@ export interface StandaloneRuntime {
 	runner: string;
 	/** Null = the CLI's default. */
 	model: string | null;
+	/** The reasoning effort (effort.ts); null = the CLI's default. */
+	effort: string | null;
 	permissionMode: StandalonePermissionMode;
 	sandbox: PublishableSandbox;
 	/** The docker image; null on the host. */
@@ -67,10 +70,12 @@ export interface StandaloneRuntime {
  * workflow's where it does not. Null when the workflow's hook is not on this
  * machine, since there is then nothing to inherit from.
  *
- * Two values depend on more than their own field. A model id belongs to one
+ * Three values depend on more than their own field. A model id belongs to one
  * agent, so the workflow's model is inherited only by a step that runs the
- * workflow's agent. The same goes for the docker image, which has to ship the
- * agent's binary.
+ * workflow's agent. So does an effort level (Copilot has levels Claude does
+ * not, Cursor has none at all): with another agent an inherited effort is
+ * dropped and the step runs with the CLI's default. The same goes for the
+ * docker image, which has to ship the agent's binary.
  */
 export function standaloneRuntime(
 	fields: StandaloneFields,
@@ -84,6 +89,7 @@ export function standaloneRuntime(
 	return {
 		runner,
 		model: fields.standaloneModel ?? (sameRunner ? inherited.model : null),
+		effort: fields.standaloneEffort ?? (sameRunner ? inherited.effort : null),
 		permissionMode: (fields.standalonePermissionMode ?? inherited.permissionMode ?? "readOnly") as StandalonePermissionMode,
 		sandbox,
 		image:
@@ -107,9 +113,11 @@ const WIRE_NAMES: [keyof StandaloneFields, string][] = [
 	["standaloneModel", "standalone_model"],
 	["standalonePermissionMode", "standalone_permission_mode"],
 	["standaloneSandbox", "standalone_sandbox"],
+	// Contract row E5: wherever standalone_model travels.
+	["standaloneEffort", "standalone_effort"],
 ];
 
-/** The four settings of a standalone step, for target-server. Null = inherited. Empty for any other kind. */
+/** The settings of a standalone step, for target-server. Null = inherited. Empty for any other kind. */
 export function standaloneWireFields(step: Pick<Step, "kind"> & StandaloneFields): Record<string, string | null> {
 	if (step.kind !== "standalone") return {};
 	return Object.fromEntries(WIRE_NAMES.map(([field, wire]) => [wire, step[field]]));
@@ -166,7 +174,10 @@ export function inheritedRuntime(workflow: Pick<Workflow, "hookUrl">): Inherited
  * one" is as close as it gets to "a wider one". A workflow that bypasses every
  * permission has nothing above it.
  */
-export function standaloneEscalation(fields: StandaloneFields, from: InheritedRuntime): string | null {
+export function standaloneEscalation(
+	fields: Pick<StandaloneFields, "standalonePermissionMode" | "standaloneSandbox">,
+	from: InheritedRuntime,
+): string | null {
 	const asks: string[] = [];
 	if (fields.standaloneSandbox === "host" && from.sandbox === "docker") {
 		asks.push('standaloneSandbox "host" runs this step outside the docker sandbox its workflow runs in');
@@ -209,6 +220,9 @@ export async function standaloneSettingsProblem(fields: StandaloneFields, from: 
 		const problem = modelProblem(runner, model, getAgentModelSettings().runners);
 		if (problem) return `standaloneModel: ${problem}`;
 	}
+	// A level belongs to the agent that runs the step, the workflow's or its own.
+	const effortIssue = effortProblem(runner, fields.standaloneEffort, "standaloneEffort");
+	if (effortIssue) return effortIssue;
 	// The workflow's agent, where the workflow runs it: whatever that needs, the
 	// workflow's own steps need too.
 	if (fields.standaloneRunner === null && fields.standaloneSandbox === null) return null;
@@ -275,6 +289,7 @@ export function stepTarget(step: Step, workflow: Workflow): StepTarget {
 			sandbox: planned?.sandbox === "docker" && planned.image ? { kind: "docker", image: planned.image } : null,
 			permissionMode: planned && planned.permissionMode !== "readOnly" ? planned.permissionMode : null,
 			model: planned?.model ?? null,
+			effort: planned?.effort ?? null,
 		};
 	}
 	return { hookUrl, secret: workflow.secret, hookName, runtime };
@@ -351,6 +366,10 @@ export function ensureStandaloneHook(step: Step, workflow: Workflow): boolean {
 	const hook = upsertStandaloneHook(workflow.hookUrl, standaloneHookName(workflow.agentName, step.id), {
 		runner: effective.runner,
 		model: effective.model,
+		// Always written, never left to the copy: the workflow's hook carries the
+		// workflow's effort, which belongs to the step only when it runs the
+		// workflow's agent and has none of its own (`standaloneRuntime`).
+		effort: effective.effort,
 		// Only an override is written. An inherited mode keeps whatever the
 		// workflow's hook says, including one this hub would not publish itself.
 		...(own === null ? {} : { permissionMode: own === "readOnly" ? null : (own as PublishablePermissionMode) }),

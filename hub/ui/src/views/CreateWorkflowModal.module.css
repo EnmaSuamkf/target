@@ -202,3 +202,16 @@
 	flex: none;
 	margin-top: 2px;
 }
+
+/* An agent without effort levels (Cursor, free-code): the field's label and one
+   line saying that the effort goes in the model id, where a picker would be. */
+.effortNote {
+	display: grid;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.effortNote p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}

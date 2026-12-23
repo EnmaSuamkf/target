@@ -10,8 +10,8 @@
  */
 import type { RunnerModel, StandaloneSettings, Step, StepConfigInput, TemplateStep, Workflow } from "../api/types.ts";
 
-/** What a standalone step inherits from: the four facts of its workflow that it can override. */
-export type StandaloneWorkflow = Pick<Workflow, "harness" | "model" | "permissionMode" | "sandbox">;
+/** What a standalone step inherits from: the facts of its workflow that it can override (its effort is absent on an older hub). */
+export type StandaloneWorkflow = Pick<Workflow, "harness" | "model" | "permissionMode" | "sandbox" | "effort">;
 
 /** What a standalone step does, for whoever is about to create or edit one. */
 export const STANDALONE_HELP =
@@ -29,13 +29,18 @@ export const INHERIT_ALL: StandaloneSettings = {
 	standaloneSandbox: null,
 };
 
-/** The four settings of a step or a template step, as the pickers edit them. */
+/**
+ * The settings of a step or a template step, as the pickers edit them. Its
+ * effort only when the hub returned one (null included): a step from an older
+ * hub has no `standaloneEffort`, and then no form may send one back.
+ */
 export function standaloneSettings(step: Partial<StandaloneSettings>): StandaloneSettings {
 	return {
 		standaloneRunner: step.standaloneRunner ?? null,
 		standaloneModel: step.standaloneModel ?? null,
 		standalonePermissionMode: step.standalonePermissionMode ?? null,
 		standaloneSandbox: step.standaloneSandbox ?? null,
+		...(step.standaloneEffort !== undefined ? { standaloneEffort: step.standaloneEffort } : {}),
 	};
 }
 
@@ -120,7 +125,15 @@ export function inheritedLabels(
 ): Record<keyof StandaloneSettings, string> {
 	const now = (value: string): string => (workflow ? `${value} (inherited)` : INHERITED);
 	const sameAgent = runsWorkflowAgent(settings, workflow);
+	// A level belongs to one agent too, so the same rule as the model.
+	const effort =
+		sameAgent === true
+			? now(workflow?.effort || "CLI default")
+			: sameAgent === false
+				? "CLI default (not inherited)"
+				: "Inherited if the agent matches";
 	return {
+		standaloneEffort: effort,
 		standaloneRunner: workflow?.harness ? now(runnerLabel(workflow.harness)) : INHERITED,
 		standaloneModel:
 			sameAgent === true
@@ -133,6 +146,24 @@ export function inheritedLabels(
 		standalonePermissionMode: now(permissionLabel(workflow?.permissionMode)),
 		standaloneSandbox: now(sandboxLabel(workflow?.sandbox)),
 	};
+}
+
+/** Why the step doesn't inherit its workflow's effort, when it doesn't: the level is another agent's. */
+export function notInheritedEffortNote(settings: StandaloneSettings, workflow: StandaloneWorkflow | null): string | null {
+	return runsWorkflowAgent(settings, workflow) === false && workflow?.effort
+		? `The workflow's own effort is for ${runnerLabel(workflow.harness)}.`
+		: null;
+}
+
+/**
+ * `settings` once the agent changed, with its effort kept only when the agent
+ * the step now runs on has that level (`levels`, from GET /api/runners). A step
+ * whose hub returned no effort is left exactly as it is.
+ */
+export function keepStandaloneEffort(settings: StandaloneSettings, levels: string[] | null): StandaloneSettings {
+	const effort = settings.standaloneEffort;
+	if (effort === undefined || effort === null) return settings;
+	return levels !== null && levels.includes(effort) ? settings : { ...settings, standaloneEffort: null };
 }
 
 /** Why the step doesn't inherit its workflow's model, when it doesn't: it is another agent's. */
@@ -240,19 +271,29 @@ export function asPrivilegeRefusal(err: unknown): PrivilegeRefusal | null {
 
 // --- the template editor -----------------------------------------------------
 
-/** What changes in a template step when its kind does: each kind leaves behind what only it has. */
-export function templateKindPatch(kind: "task" | "command" | "standalone", from?: string): Partial<TemplateStep> {
+/**
+ * What changes in a template step when its kind does: each kind leaves behind
+ * what only it has. `current` is the step as it is: its effort is cleared too
+ * when it has one, and left out when the hub never returned the field.
+ */
+export function templateKindPatch(
+	kind: "task" | "command" | "standalone",
+	from?: string,
+	current?: Partial<StandaloneSettings>,
+): Partial<TemplateStep> {
 	const noPipeline = { pipelineId: null, pipelineInputs: null, onSuccessTask: null, onFailureTask: null };
+	const noEffort = current?.standaloneEffort !== undefined ? { standaloneEffort: null } : {};
 	switch (kind) {
 		case "command":
 			// No agent runs, so there is nothing to judge or delegate.
-			return { ...INHERIT_ALL, kind, acceptanceCriteria: null, useSubagent: false };
+			return { ...INHERIT_ALL, ...noEffort, kind, acceptanceCriteria: null, useSubagent: false };
 		case "standalone":
 			return { ...noPipeline, kind, useSubagent: false };
 		case "task":
 			return {
 				...noPipeline,
 				...INHERIT_ALL,
+				...noEffort,
 				kind,
 				// A standalone step could not delegate; an agent step does unless told otherwise.
 				...(from === "standalone" ? { useSubagent: true } : {}),
@@ -285,6 +326,16 @@ export function standaloneFacts(step: Pick<Step, "kind" | "standaloneEffective">
 			own: own.standaloneRunner !== null,
 		},
 		{ label: "Model", value: value(own.standaloneModel, runs?.model, modelLabel), own: own.standaloneModel !== null },
+		// Only from a hub that knows efforts: an older one returns neither field.
+		...(own.standaloneEffort !== undefined || runs?.effort !== undefined
+			? [
+					{
+						label: "Effort",
+						value: value(own.standaloneEffort ?? null, runs?.effort, modelLabel),
+						own: own.standaloneEffort != null,
+					},
+				]
+			: []),
 		{
 			label: "Permissions",
 			value: value(own.standalonePermissionMode, runs?.permissionMode, permissionLabel),

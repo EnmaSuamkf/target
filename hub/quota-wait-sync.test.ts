@@ -490,7 +490,7 @@ test("S2 plan: quota_wait is null without a wait, the waiting G5 object during o
 	const idlePlan = plans(idle.id).at(-1)!;
 	assert.ok(idlePlan, "a plan was reported");
 	assert.equal(idlePlan.quota_wait, null);
-	assert.deepEqual(Object.keys(idlePlan), ["name", "status", "status_manual", "recovery_model", "steps", "quota_wait"]);
+	assert.deepEqual(Object.keys(idlePlan), ["name", "status", "status_manual", "recovery_model", "recovery_effort", "steps", "quota_wait"]);
 	assert.equal(quotaWaitSnapshot(idle.id), null);
 
 	const { workflow, wait } = await deferredExec();
@@ -563,7 +563,8 @@ test("S2 digest: a plan without a wait digests as before the field existed; a re
 	const workflow = agentWorkflow();
 	addStep(workflow.id, "Reply exactly QA-DIGEST", {});
 	const last = plans(workflow.id).at(-1)!;
-	const { quota_wait: _none, ...legacy } = last;
+	// Neither the null wait nor the null recovery effort (agent effort, row E5) is in the digest.
+	const { quota_wait: _none, recovery_effort: _noEffort, ...legacy } = last;
 	assert.equal(getReportedDigests(workflow.id).plan, JSON.stringify(legacy), "the persisted digest is the pre-M3 one");
 
 	// A restart (empty in-memory cache) with nothing changed: nothing re-sent.

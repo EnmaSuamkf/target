@@ -4,11 +4,14 @@ import { STANDALONE_PERMISSION_MODES } from "../api/types.ts";
 import { Field } from "../components/Field.tsx";
 import { PrivilegeConfirm } from "../components/PrivilegeConfirm.tsx";
 import { useHostCapabilities } from "../hooks/useHostCapabilities.ts";
+import { effortControl, effortLevels, effortOptions, hubHasEfforts } from "../lib/effort.ts";
 import {
 	effectiveRunner,
 	escalationWarnings,
 	inheritedLabels,
+	keepStandaloneEffort,
 	modelChoices,
+	notInheritedEffortNote,
 	notInheritedModelNote,
 	permissionDescription,
 	permissionLabel,
@@ -41,6 +44,11 @@ function keeping(choices: Choice[], stored: string | null, label: string): Choic
  * with which permissions and where. Shared by every form a step is written in —
  * the add-step form and dialog, the step editor and the template editor — so
  * the four can't drift.
+ *
+ * The Effort sits beside the Model, with the levels GET /api/runners returns
+ * for the agent the step runs on; an agent that takes its effort in the model
+ * id gets a line saying so instead. An older hub returns no levels, and then
+ * there is no Effort picker and the step's settings never carry one.
  *
  * Every picker starts at what the workflow has right now, marked as inherited.
  * Only what can run here is offered: agents that are installed,
@@ -79,10 +87,16 @@ export const StandaloneStepFields = memo(function StandaloneStepFields({
 	const runner = effectiveRunner(value, workflow);
 	const warnings = escalationWarnings(value, workflow);
 
+	// A level belongs to an agent: a new agent without it clears it.
+	const keepingEffort = (changed: StandaloneSettings, field: keyof StandaloneSettings): StandaloneSettings =>
+		field === "standaloneRunner"
+			? keepStandaloneEffort(changed, effortLevels(host.runners, effectiveRunner(changed, workflow)))
+			: changed;
+
 	const set = (field: keyof StandaloneSettings, next: string): void => {
 		// What was agreed to was the previous choice.
 		onAccepted?.(false);
-		onChange(withStandaloneSetting(value, field, next));
+		onChange(keepingEffort(withStandaloneSetting(value, field, next), field));
 	};
 
 	const agents = keeping(
@@ -98,6 +112,18 @@ export const StandaloneStepFields = memo(function StandaloneStepFields({
 		value.standaloneModel,
 		`${value.standaloneModel}${host.models ? " (not enabled in Settings)" : ""}`,
 	);
+	// Nothing about effort before the hub has answered, nor from an older hub.
+	const efforts = hubHasEfforts(host.runners);
+	const levels = effortLevels(host.runners, runner);
+	const effort = runner === null ? null : effortControl(levels, runner);
+	const effortChoices = effortOptions(effort?.kind === "picker" ? effort.levels : [], value.standaloneEffort ?? "").map((level) => ({
+		value: level,
+		label: level,
+	}));
+	const effortHint =
+		runner === null
+			? "Choose an agent to pick one of its levels."
+			: [`How much ${runnerLabel(runner)} reasons.`, notInheritedEffortNote(value, workflow)].filter(Boolean).join(" ");
 	const modes = STANDALONE_PERMISSION_MODES.map((mode) => ({ value: mode, label: permissionLabel(mode) }));
 	const sandboxes = keeping(
 		(host.sandboxes ?? []).filter((s) => s.available).map((s) => ({ value: s.id, label: sandboxLabel(s.id) })),
@@ -148,6 +174,13 @@ export const StandaloneStepFields = memo(function StandaloneStepFields({
 			<div className={styles.grid}>
 				{picker("standaloneRunner", "Agent", agents, null)}
 				{picker("standaloneModel", "Model", models, modelHint)}
+				{efforts && effort?.kind !== "explain" && picker("standaloneEffort", "Effort", effortChoices, effortHint)}
+				{efforts && effort?.kind === "explain" && (
+					<div className={styles.effortNote} data-standalone-effort-explain>
+						<span className="label">Effort</span>
+						<p className="hint">{effort.text}</p>
+					</div>
+				)}
 				{picker(
 					"standalonePermissionMode",
 					"Permissions",

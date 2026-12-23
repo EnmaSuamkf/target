@@ -1,7 +1,7 @@
 /**
  * What the agent-webhook-bridge broker behind a hook can do beyond the original
  * hook protocol (bridge contract row B3): its `GET /health` lists
- * `"capabilities": ["preflight", "failure_kind"]`. A broker whose answer has no
+ * `"capabilities": ["preflight", "failure_kind", "effort"]`. A broker whose answer has no
  * `capabilities` field (an older bridge), or that cannot be asked, has none.
  *
  * Why the hub must ask before it uses one: an older bridge does not know the
@@ -23,6 +23,12 @@
 export const CAPABILITY_PREFLIGHT = "preflight";
 /** The structured `failure` of a usage-limit failure (B2). */
 export const CAPABILITY_FAILURE_KIND = "failure_kind";
+/**
+ * A hook's `effort` reaches the spawned CLI as its own flag (agent effort, rows
+ * E1 and E2). An older bridge ignores the field in hooks.json: the run goes on
+ * with the CLI's default, and the hub says so on the step (effort-note.ts).
+ */
+export const CAPABILITY_EFFORT = "effort";
 
 const PROBE_TIMEOUT_MS = 2_000;
 

@@ -66,6 +66,7 @@ import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
 import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
 import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
+import { noteEffortNotApplied } from "./effort-note.ts";
 import {
 	clearDispatchInFlight,
 	getStepRunRecord,
@@ -1043,6 +1044,9 @@ export async function dispatchStep(
 			// the input. A rejected or unreachable dispatch leaves the marker armed,
 			// so the retry carries the preamble instead of silently dropping it.
 			if (afterCompaction) markContextReinjected(observed);
+			// The run goes on without an effort the bridge cannot apply; the step
+			// says so once (effort-note.ts).
+			noteEffortNotApplied(step.id, workflow.id, target.runtime.effort, capabilities);
 			log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted (queued)`);
 			return "dispatched";
 		}

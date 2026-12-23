@@ -168,6 +168,8 @@ export function WorkflowDetail({
 	onSaveDockerMounts,
 	onSaveModel,
 	onSaveRecoveryModel,
+	onSaveEffort,
+	onSaveRecoveryEffort,
 	onAbortRecovery,
 	onRecheckQuotaWait,
 	onAttachImages,
@@ -234,6 +236,10 @@ export function WorkflowDetail({
 	onSaveModel: (model: string) => Promise<boolean>;
 	/** Saves the Failure recovery model (empty string = CLI default) through the recovery-model route. */
 	onSaveRecoveryModel: (model: string) => Promise<boolean>;
+	/** Saves the workflow's effort (empty string = CLI default) through the effort route. */
+	onSaveEffort: (effort: string) => Promise<boolean>;
+	/** Saves Failure recovery's effort (empty string = CLI default) through the recovery-effort route. */
+	onSaveRecoveryEffort: (effort: string) => Promise<boolean>;
 	/** Stops the running Failure recovery; the hub settles it as gave up. */
 	onAbortRecovery: () => void;
 	/**
@@ -330,12 +336,13 @@ export function WorkflowDetail({
 	const contextStep = useMemo(() => steps.find((s) => s.kind === "context") ?? null, [steps]);
 	const taskSteps = useMemo(() => steps.filter((s) => s.kind !== "context"), [steps]);
 	// What a standalone step inherits. Its own object, rebuilt only when one of
-	// the four changes: `workflow` is a new one on every poll, and pickers that
-	// re-rendered with it would close the dropdown an operator has open.
-	const { harness, model, permissionMode, sandbox } = workflow;
+	// the five changes: `workflow` is a new one on every poll, and pickers that
+	// re-rendered with it would close the dropdown an operator has open. The
+	// effort is undefined on an older hub, and then no picker shows it.
+	const { harness, model, permissionMode, sandbox, effort } = workflow;
 	const standaloneWorkflow = useMemo<StandaloneWorkflow>(
-		() => ({ harness, model, permissionMode, sandbox }),
-		[harness, model, permissionMode, sandbox],
+		() => ({ harness, model, permissionMode, sandbox, ...(effort !== undefined ? { effort } : {}) }),
+		[harness, model, permissionMode, sandbox, effort],
 	);
 	// The standalone step running right now, if any: the Conversation panel says
 	// that it isn't what that panel is showing.
@@ -680,6 +687,7 @@ export function WorkflowDetail({
 					disabled={busy || !canManage}
 					disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
 					onSave={onSaveModel}
+					onSaveEffort={onSaveEffort}
 				/>
 
 				<WorkflowModelFact
@@ -693,6 +701,7 @@ export function WorkflowDetail({
 					disabled={busy || !canManage}
 					disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
 					onSave={onSaveRecoveryModel}
+					onSaveEffort={onSaveRecoveryEffort}
 				/>
 
 				{workflow.sandbox === "docker" && (

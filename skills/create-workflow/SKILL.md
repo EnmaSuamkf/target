@@ -2,14 +2,15 @@
 name: create-workflow
 description: >-
   Create a new Target Project workflow after asking the operator which agent,
-  sandbox, working directory (this conversation or another), step subagent
-  setting, permission mode, Failure recovery (Recover on failure and Recovery
-  model), and optional template to use, then write
+  model and reasoning effort, sandbox, working directory (this conversation or
+  another), step subagent setting, permission mode, Failure recovery (Recover
+  on failure, Recovery model and Recovery effort), and optional template to
+  use, then write
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form. Optionally the new
   workflow joins a Target's milestone from the start (milestoneId).
-TARGET_SKILL_VERSION: "16"
+TARGET_SKILL_VERSION: "17"
 managedBy: target
 ---
 
@@ -42,13 +43,17 @@ Call these in parallel:
 
 - `read_memory` — the operator's standing rules (hard rule 1); its "Agent settings" and "Roles → templates and pipelines" sections give the recommended answers below
 - `list_pipelines` — to check the pipelines the memory names, and to fill command steps
-- `list_runners` — agents and sandboxes this host can actually run; each runner also carries `models[]`, the models Settings has enabled for it (`id`, `label`, `source`)
+- `list_runners` — agents and sandboxes this host can actually run; each runner also carries `models[]`, the models Settings has enabled for it (`id`, `label`, `source`), and `efforts[]`, the reasoning-effort levels its CLI takes, in order
 - `list_templates` — templates that can seed steps
 - `list_targets` — the hub's Targets, for the optional question 11 (a new workflow can join a Target's milestone from the start)
 
 Offer **only** runners with `installed: true` and sandboxes with `available: true`. If no runner is installed, stop.
 
 Models: for the agent the operator picks, offer **CLI default** plus that runner's `models[]` from `list_runners`, using each `id` (show `label` when it differs). Never invent or guess a model id — if `models[]` is empty, only CLI default is possible (tell the operator they can enable or add ids under Settings > Agent models). An id belongs to one agent, so re-offer the list if the agent changes.
+
+Efforts (how much the agent reasons): for the agent the operator picks, offer **CLI default** plus that runner's `efforts[]` from `list_runners`, in that order, exactly as listed (today `claude` and `codex` list `low`, `medium`, `high`, `xhigh`, `max`, and `copilot` adds `none` and `minimal`). Never offer a level that is not in the live list. Say what **CLI default** means: no effort is sent, so the agent runs with whatever the CLI on this machine is configured with, and changing that configuration later changes every workflow without an effort of its own. A level belongs to one agent, so re-offer the list if the agent changes.
+- **Skip the question when `efforts[]` is empty** (`cursor`, `free-code`): their CLIs take the effort inside the model id, so tell the operator in one line to pick (or add as a custom model in Settings > Agent models) a model id that carries it, for example Cursor's `claude-opus-4-8[effort=high]`.
+- When the runners have **no `efforts[]` at all**, the hub predates efforts: skip every effort question and send no effort field.
 
 Display names:
 
@@ -79,12 +84,14 @@ Templates: offer **None** plus each template as `name (N steps)` using that temp
 
 Recovery model: offer the same list as the workflow model — **CLI default** plus the chosen runner's `models[]` ids, nothing invented. Recommend a model **stronger** than the workflow's (for example `sonnet` or `opus` when the workflow runs `haiku`): it has to understand why a step failed and rewrite the plan.
 
+Recovery effort: the same list as the workflow's effort — **CLI default** plus the chosen runner's `efforts[]`, skipped when that list is empty. It is the recovery agent's own: it never takes the workflow's effort, so CLI default here means the CLI's configuration, even when the workflow has a level.
+
 ### Failure recovery, in plain words
 
 Explain it to the operator before asking, in about these words:
 
 - Normally, when a step uses up its retries, the workflow stops (`failed`).
-- With **Recover on failure** on, a step that fails for good — its judge rejects it with no retries left, its pipeline fails with no retries left, its on-success agent fails the attempt (`fail_attempt`) with no retries left, or it times out with no retries left — sends the workflow to `recovering` instead. A **recovery agent** (same agent CLI, sandbox, workdir and permissions as the workflow; only the model is the **Recovery model**) reads why it failed and **fixes the plan, never the code**: it may rewrite the failed step's description or acceptance criteria, change retries, a command step's pipeline inputs, and add, delete or move pending steps. Then it reopens the step and **relaunches** the workflow in the same conversation; the step's own agent writes the code when it runs again.
+- With **Recover on failure** on, a step that fails for good — its judge rejects it with no retries left, its pipeline fails with no retries left, its on-success agent fails the attempt (`fail_attempt`) with no retries left, or it times out with no retries left — sends the workflow to `recovering` instead. A **recovery agent** (same agent CLI, sandbox, workdir and permissions as the workflow; only the model and the effort are its own: the **Recovery model** and the **Recovery effort**) reads why it failed and **fixes the plan, never the code**: it may rewrite the failed step's description or acceptance criteria, change retries, a command step's pipeline inputs, and add, delete or move pending steps. Then it reopens the step and **relaunches** the workflow in the same conversation; the step's own agent writes the code when it runs again.
 - Every change leaves a "Recovery: … before → after" note on the step, and the operator is notified when it relaunches or gives up.
 - The steps it **adds** always run **without a subagent**, whatever the operator answers for the workflow's own steps (step 5 puts that rule in the conversation context).
 - It **gives up** when it cannot fix the plan, and a step gets at most **Max recoveries** recoveries (default `1`); after that it fails as before.
@@ -95,7 +102,7 @@ Explain it to the operator before asking, in about these words:
 
 ### Standalone steps, in plain words
 
-Agent steps are turns of the workflow's one shared conversation. A **standalone step** (`kind: "standalone"`) runs **outside** it: in a session of its own, with its own agent, model, permissions and sandbox where you set them (whatever you leave out is the workflow's). When it is done, its final answer is handed to the **next agent step**, at the top of that step's prompt.
+Agent steps are turns of the workflow's one shared conversation. A **standalone step** (`kind: "standalone"`) runs **outside** it: in a session of its own, with its own agent, model, effort, permissions and sandbox where you set them (whatever you leave out is the workflow's). When it is done, its final answer is handed to the **next agent step**, at the top of that step's prompt.
 
 **Propose one**, with a line saying why, when part of the work is better done from outside:
 
@@ -121,17 +128,18 @@ Resolve this conversation's working directory first (workspace root / `pwd`). Sh
 Then ask the following (use `AskQuestion` when that tool is available; otherwise ask conversationally). Options must be the live lists from step 2:
 
 1. Which agent do you want for the workflow?
-2. Which model? (`CLI default` or one of that agent's `models[]` — ask this right after the agent, using the list for the agent they chose)
+2. Which model? (`CLI default` or one of that agent's `models[]` — ask this right after the agent, using the list for the agent they chose). **Right after it: which effort?** (`CLI default` or one of that agent's `efforts[]`, in order; see "Efforts" in step 2. Skip it when the list is empty, and say that agent takes the effort in the model id.)
 3. Which sandbox?
 4. Working directory: this conversation's directory (`<absolute path>`), or a different one?
 5. Should steps run with a subagent? (`Yes` / `No`)
 6. What permissions should the agent have?
 7. Should steps use **Recover on failure**? (`No` (default) / `Yes, all steps` / `Yes, only some steps` — ask which) and how many recoveries per step (**Max recoveries**, default `1`). Explain it first (see "Failure recovery, in plain words").
-8. If any step uses it: which **Recovery model**? (`CLI default` or one of the same agent's `models[]` — recommend one stronger than the workflow's model)
+8. If any step uses it: which **Recovery model**? (`CLI default` or one of the same agent's `models[]` — recommend one stronger than the workflow's model). Then which **Recovery effort**? (`CLI default` or one of the same agent's `efforts[]`; skipped when the list is empty; never inherited from the workflow's effort)
 9. Add steps from a template? (`None` or one of the templates; recommend the one the memory names for this kind of work, if any). When the work runs commands, also ask which pipeline fills each part (hard rule 3); never `run-command` without the operator's yes for that step (hard rule 2).
-10. **Only if you propose a standalone step or they ask for one:** do they want it? Then, for **each** one, its agent, model, permissions and sandbox. The first option of every question is `Inherited from the workflow (<its current value>)`; the others are **live options only**, from step 2:
+10. **Only if you propose a standalone step or they ask for one:** do they want it? Then, for **each** one, its agent, model, effort, permissions and sandbox. The first option of every question is `Inherited from the workflow (<its current value>)`; the others are **live options only**, from step 2:
     - **Agent:** runners with `installed: true`.
     - **Model:** `models[]` of the agent that will run *this step*. With an agent that is not the workflow's there is no model to inherit: say that leaving it out means that agent's CLI default.
+    - **Effort** (right after the model): `efforts[]` of the agent that will run *this step*, in order. Like the model, it inherits the workflow's effort only when it runs the workflow's agent; with another agent, leaving it out means that agent's CLI default. Skip it when that agent's `efforts[]` is empty.
     - **Permissions:** Read-only (sent as `readOnly`) and the other modes of the table. A Read-only step cannot be counted on to run commands, `git diff` included: name the files it has to read in its text.
     - **Sandbox:** the ones with `available: true`.
 
@@ -168,10 +176,12 @@ Call `create_workflow`:
   "workdir": "/absolute/path",
   "runner": "claude",
   "model": "sonnet",
+  "effort": "high",
   "sandbox": "host",
   "permissionMode": "acceptEdits",
   "acceptBypassRisk": true,
   "recoveryModel": "opus",
+  "recoveryEffort": "max",
   "templateId": "...",
   "milestoneId": "..."
 }
@@ -179,8 +189,10 @@ Call `create_workflow`:
 
 - Always send `workdir` as the absolute path from question 4.
 - Omit `model` for CLI default; otherwise send an `id` taken from that runner's `models[]`. The hub answers 400 for an id that is not enabled for the agent. The model can be changed later without recreating the workflow (Model on the workflow page, or `PATCH /api/workflows/:id/model`).
+- Omit `effort` for CLI default (and when the agent has no `efforts[]`); otherwise send one of that runner's `efforts[]`, exactly as listed. The hub answers 400 for a level the agent does not have, naming the allowed ones. It can be changed later with `set_workflow_effort` (or Effort on the workflow page) and never touches a run already in flight.
 - Omit `permissionMode` for Read-only.
 - Send `recoveryModel` (an `id` from the same runner's `models[]`) when they chose a Recovery model; omit it for CLI default or when no step uses Failure recovery. The hub answers 400 for an id that is not enabled for the agent. It can be changed later with `set_recovery_model` (or Recovery model on the workflow page); `set_workflow_model` changes the workflow's own model.
+- Send `recoveryEffort` (one of the same runner's `efforts[]`) when they chose a Recovery effort; omit it for CLI default. Change it later with `set_recovery_effort` (or Recovery effort on the workflow page).
 - Omit `templateId` when they chose None.
 - Send `milestoneId` (the milestone's `id` from `get_target`) when they chose a Target's milestone in question 11: the workflow is linked from the start, last in that milestone. Omit it otherwise. An unknown milestone is a 404 before anything is created. To move it later, use `set_workflow_milestone` (`milestoneId: null` takes it out).
 - Set `acceptBypassRisk: true` only after they confirmed `bypassPermissions`. With a `templateId` the same flag also accepts the template's standalone steps that ask for more than the workflow has: read the template first (`get_template`) and get a yes for those too.
@@ -196,7 +208,7 @@ Write it so a stranger agent can start immediately. Include:
 - Working directory / repo / files / URLs the executing agent must use
 - Constraints (do not push, stay on a branch, languages, tools, out of bounds)
 - How steps relate (order, dependencies, what later steps inherit)
-- Operator decisions already made (runner, model, sandbox, workdir, permissions, subagent, Failure recovery and recovery model)
+- Operator decisions already made (runner, model, effort, sandbox, workdir, permissions, subagent, Failure recovery, recovery model and recovery effort)
 - Anything said in this conversation that the executing agent would otherwise lose
 - **The recovery rule, always, copied word for word** (even when Failure recovery is off or steps use subagents: it can be turned on later, and the context cannot change once the workflow has started). The recovery agent never reads this skill; the context is what reaches it:
 
@@ -251,6 +263,7 @@ Only the ones the operator accepted (question 10). `add_step` with `kind: "stand
   "acceptanceCriteria": "...",
   "standaloneRunner": "claude",
   "standaloneModel": "opus",
+  "standaloneEffort": "xhigh",
   "standalonePermissionMode": "readOnly",
   "standaloneSandbox": "docker",
   "maxRetries": 2,
@@ -295,7 +308,7 @@ When the work needs a QA run (browser cases, API cases, any check that must pass
 - Fill missing acceptance criteria; strengthen vague ones.
 - Set `maxRetries` to `max(templateValue, 2)`.
 - Apply the operator's `useSubagent` (agent steps only).
-- A seeded **standalone** step keeps its four settings: tell the operator what they are. Editing one that asks for more than the workflow has needs their explicit yes (`acceptBypassRisk`, above).
+- A seeded **standalone** step keeps its settings (agent, model, effort, permissions, sandbox): tell the operator what they are. Editing one that asks for more than the workflow has needs their explicit yes (`acceptBypassRisk`, above).
 - Set `retryIntervalSeconds` to at least `15` when retries are ≥ 2 and the template left `0`.
 - Apply the operator's Failure recovery answer with `recoverOnFailure` / `maxRecoveries` (a template may already carry them; keep its value unless the operator said otherwise). On `edit_step`, omitting them keeps the stored values.
 
@@ -305,4 +318,4 @@ If the template is only a skeleton and the operator's goal needs extra work, `ad
 
 Do not start the workflow unless they ask.
 
-Reply with the memory changes of this session (section and exact line, or "none"; hard rule 6), name, id, agent, model (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model or CLI default — or "off"), standalone steps if any (what each one runs with, and whether it asks for more than the workflow has, with the operator's yes), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place. Also name the Target milestone it joined (`<Target> › M<n> · title`, or "none").
+Reply with the memory changes of this session (section and exact line, or "none"; hard rule 6), name, id, agent, model (or CLI default), effort (or CLI default), sandbox, workdir, permission mode (or Read-only), template used or none, subagent Yes/No, Failure recovery (which steps use Recover on failure, their Max recoveries, and the Recovery model and Recovery effort or CLI default — or "off"), standalone steps if any (what each one runs with, and whether it asks for more than the workflow has, with the operator's yes), step count, and confirm that conversation context (with the recovery rule), acceptance criteria, and retries (≥ 2) are in place. Also name the Target milestone it joined (`<Target> › M<n> · title`, or "none").
