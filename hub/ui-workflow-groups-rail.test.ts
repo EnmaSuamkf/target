@@ -135,7 +135,8 @@ test("everything older than a day: no section, and the tile is what is left", ()
 test("the rail draws railView's sections inside its scroll container, and the tile opens All workflows", () => {
 	const list = read("views/WorkflowList.tsx");
 	const railFn = fnSource(list, "WorkflowList");
-	assert.match(railFn, /const groups = useMemo\(\(\) => buildGroups\(workflows, \{ archive \}\), \[workflows, archive\]\);/);
+	assert.match(railFn, /const keep = archive === "active" \? selectedId : null;/, "the selected workflow is kept, archived or not, on the default side");
+	assert.match(railFn, /const groups = useMemo\(\(\) => buildGroups\(workflows, \{ archive, keep \}\), \[workflows, archive, keep\]\);/);
 	assert.match(railFn, /railView\(groups, state, \{ now: Date\.now\(\), selectedId \}\)/);
 	assert.match(railFn, /<div className=\{styles\.rail\} data-workflow-list data-workflow-rail ref=\{railRef\}>/);
 	assert.match(railFn, /<RailSections rail=\{rail\} renderCard=\{renderCard\} onShowAll=\{onShowAll\} \/>/);

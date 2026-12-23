@@ -173,7 +173,7 @@ test("the Target data has its own timer: nothing is added to the 2 s poll, the r
 	assert.match(summaries, /shouldAskForTargets\(\{ view: input\.view, visible, hasTargetGroup: input\.hasTargetGroup \}\)/);
 	assert.match(summaries, /nextTargetsFetchIn\(lastAskedAt\.current, Date\.now\(\)\)/);
 	assert.match(summaries, /setTimeout\(\(\) => void tick\(\), TARGETS_REFRESH_MS\)/);
-	assert.match(summaries, /await listTargets\(\)/);
+	assert.match(summaries, /await listTargets\(\{ archived: "include" \}\)/, "archived Targets too: one can still have workflows on the page");
 	assert.match(summaries, /catch \{[\s\S]*?\}/, "a failure is silent: the panels come from the workflows");
 	const details = fnSource(hooks, "useGroupTargetDetails");
 	assert.match(details, /pendingDetailRequests\(requests, asked\.current\)/);
@@ -181,7 +181,10 @@ test("the Target data has its own timer: nothing is added to the 2 s poll, the r
 
 	// Only the page's grouped state starts them, and only the page owns that state.
 	const model = read("hooks/useGroupedWorkflows.ts");
-	assert.match(model, /useGroupTargetSummaries\(\{ view, hasTargetGroup: hasTargetGroup\(groups\) \}, setTargets\)/);
+	// Only for what the page displays: the Open panels and the Finished lines shown so far.
+	assert.match(model, /const displayed = useMemo\(\(\) => \[\.\.\.page\.open, \.\.\.page\.finished\.slice\(0, finishedShown\)\], \[page, finishedShown\]\);/);
+	assert.match(model, /useGroupTargetSummaries\(\{ view, hasTargetGroup: hasTargetGroup\(displayed\.map\(\(m\) => m\.group\)\) \}, setTargets\)/);
+	assert.match(model, /new Set\(displayed\.filter\(\(m\) => isGroupExpanded\(m, expansion\)\)\.map\(\(m\) => m\.group\.key\)\)/, "details only for a displayed, unfolded Target");
 	assert.match(model, /useGroupTargetDetails\(detailRequests,/);
 	assert.match(model, /targetDetailRequests\(groups, expandedKeys\)/);
 	const list = read("views/WorkflowList.tsx");
@@ -292,7 +295,7 @@ test("Flat renders the page as before: same cards, order, filters and 12 per pag
 
 test("Grouped: sections, kind filter, whole groups with dimmed members, the planner as a card", () => {
 	const groups = read("views/WorkflowGroups.tsx");
-	assert.match(groups, /<div className=\{styles\.grouped\} data-workflow-list data-workflow-groups>/, "the focus shortcut finds the cards here");
+	assert.match(groups, /<div ref=\{rootRef\} className=\{styles\.grouped\} data-workflow-list data-workflow-groups>/, "the focus shortcut finds the cards here");
 	for (const title of ['>Open<', '>Open single workflows<', 'Finished <span']) assert.ok(groups.includes(title), title);
 	assert.match(groups, /\{ value: "all", label: "Everything" \}/);
 	assert.match(groups, /\{ value: "single", label: "Single workflows" \}/);
@@ -320,4 +323,40 @@ test("the keyboard anchors stay on the right elements in both views", () => {
 	for (const anchor of ["[data-workflow-list]", "[data-workflow-card]", "[data-workflow-search]", "[data-workflow-rail]"]) {
 		assert.ok(shortcuts.includes(anchor), anchor);
 	}
+});
+
+// --- after the code review (R1) ---------------------------------------------------
+
+test("a detail answer only counts when it answers the latest request for its Target", () => {
+	const details = fnSource(read("hooks/useTargets.ts"), "useGroupTargetDetails");
+	assert.match(details, /if \(mounted\.current && asked\.current\.get\(r\.id\) === r\.updatedAt\) onLoadRef\.current\(detail\);/);
+});
+
+test("the counts of the rail and of the Grouped page follow their group-aware search", () => {
+	const list = read("views/WorkflowList.tsx");
+	assert.match(fnSource(list, "useWorkflowFilters"), /countFilterOptions\(workflows, state, groupMatcher\)/);
+	assert.match(fnSource(list, "useWorkflowFilters"), /groupSearch \? groupNameMatcher\(workflows\) : undefined/);
+	assert.match(fnSource(list, "WorkflowList"), /useWorkflowFilters\(workflows, \{ groupSearch: true \}\)/);
+	assert.match(fnSource(list, "AllWorkflowsPage"), /useWorkflowFilters\(workflows, \{ groupSearch: isGrouped \}\)/, "Flat keeps today's counts");
+});
+
+test("a poll that moves a group between sections keeps the keyboard focus on it", () => {
+	const groups = read("views/WorkflowGroups.tsx");
+	assert.match(fnSource(groups, "GroupedWorkflows"), /useKeepFocus\(rootRef\);/);
+	const keep = fnSource(groups, "useKeepFocus");
+	assert.match(keep, /root\.addEventListener\("focusin", onFocusIn\)/);
+	assert.match(keep, /if \(ev\.relatedTarget\) last\.current = null;/, "moving the focus on forgets it");
+	assert.match(keep, /document\.addEventListener\("pointerdown", onPointerDown, true\)/, "a click forgets it");
+	assert.match(keep, /if \(active && active !== document\.body\) return;/, "only a lost focus is put back");
+	assert.match(keep, /findFocusKey\(root, key\)\?\.focus\(\{ preventScroll: true \}\)/);
+	assert.match(fnSource(groups, "focusKeyOf"), /data-workflow-id/);
+	assert.match(read("views/WorkflowList.tsx"), /data-workflow-card\s+data-workflow-id=\{workflow\.id\}/, "every card names its workflow");
+	assert.match(groups, /data-workflow-card\s+data-workflow-id=\{workflow\?\.id\}/, "so does a single finished line");
+});
+
+test("a finished line keeps its age on a phone", () => {
+	const css = read("views/WorkflowGroups.module.css");
+	const phone = css.slice(css.indexOf("@media (max-width: 768px)"));
+	assert.match(phone, /\.rowAge \{\s*grid-column: 2;\s*grid-row: 3;/);
+	assert.doesNotMatch(phone, /\.rowAge \{\s*display: none;/);
 });

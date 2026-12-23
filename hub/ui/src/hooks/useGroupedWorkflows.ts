@@ -61,13 +61,17 @@ export function useGroupedWorkflows(workflows: Workflow[], filterState: Workflow
 		setFinishedShown(FINISHED_FIRST);
 	}, [query, status, origin, archive, schedule, target, kind]);
 
+	// What the page displays: the Open panels and the Finished lines shown so far
+	// (the kind filter and the filters applied, Show more not yet pressed). The
+	// Target data is asked for these only: none displayed, nothing asked.
+	const displayed = useMemo(() => [...page.open, ...page.finished.slice(0, finishedShown)], [page, finishedShown]);
 	const expandedKeys = useMemo(
-		() => new Set([...page.open, ...page.finished].filter((m) => isGroupExpanded(m, expansion)).map((m) => m.group.key)),
-		[page, expansion],
+		() => new Set(displayed.filter((m) => isGroupExpanded(m, expansion)).map((m) => m.group.key)),
+		[displayed, expansion],
 	);
 	const detailRequests = useMemo(() => targetDetailRequests(groups, expandedKeys), [groups, expandedKeys]);
 
-	useGroupTargetSummaries({ view, hasTargetGroup: hasTargetGroup(groups) }, setTargets);
+	useGroupTargetSummaries({ view, hasTargetGroup: hasTargetGroup(displayed.map((m) => m.group)) }, setTargets);
 	useGroupTargetDetails(detailRequests, (detail) => setDetails((prev) => new Map(prev).set(detail.id, detail)));
 
 	return {

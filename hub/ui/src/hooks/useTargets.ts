@@ -120,7 +120,8 @@ export function useGroupTargetSummaries(
 			}
 			lastAskedAt.current = Date.now();
 			try {
-				const targets = await listTargets();
+				// Archived Targets too: one can still have workflows on the page.
+				const targets = await listTargets({ archived: "include" });
 				if (!cancelled) onLoadRef.current(targets);
 			} catch {
 				// Built from the workflows alone: no error, no empty page.
@@ -162,7 +163,9 @@ export function useGroupTargetDetails(
 			asked.current.set(r.id, r.updatedAt);
 			getTarget(r.id)
 				.then((detail) => {
-					if (mounted.current) onLoadRef.current(detail);
+					// Only the answer to the latest request for this Target: an older one
+					// that arrives last must not overwrite the newer planned milestones.
+					if (mounted.current && asked.current.get(r.id) === r.updatedAt) onLoadRef.current(detail);
 				})
 				.catch(() => {
 					// No "Next" line for this Target, and no error.

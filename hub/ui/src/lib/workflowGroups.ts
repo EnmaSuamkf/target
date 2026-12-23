@@ -2,7 +2,15 @@ import type { MilestoneStatus, TargetDetail, TargetStatus, TargetSummary, Workfl
 import { prettyPath } from "./format.ts";
 import { filterBySchedule } from "./scheduleView.ts";
 import { targetProgress, workflowTargetId } from "./targets.ts";
-import { type ArchiveFilter, isArchived, matchesTarget, scopeByArchive, STATUS_ORDER, TARGET_FILTER_ALL } from "./workflowFilter.ts";
+import {
+	type ArchiveFilter,
+	isArchived,
+	matchesTarget,
+	type QueryMatcher,
+	scopeByArchive,
+	STATUS_ORDER,
+	TARGET_FILTER_ALL,
+} from "./workflowFilter.ts";
 import type { WorkflowFilterState } from "./workflowFilterView.ts";
 
 /**
@@ -60,6 +68,8 @@ const collapseSpaces = (s: string): string => s.replace(/\s+/g, " ").trim();
 export function parseWorkflowName(name: string): ParsedWorkflowName | null {
 	const m = PROGRAM_NAME_RE.exec(name);
 	if (!m) return null;
+	// "1/12/2026" is a date, not workflow 1 of 12: a third number after the fraction.
+	if (/^\s*\/\s*\d/.test(m[4] ?? "")) return null;
 	return {
 		label: collapseSpaces(m[1] ?? ""),
 		index: Number(m[2]),
@@ -182,6 +192,11 @@ export interface GroupDataOptions {
 	targets?: readonly TargetSummary[] | null;
 	/** GET /api/targets/:id of the Targets that were asked for, by id. */
 	details?: ReadonlyMap<string, TargetDetail> | null;
+	/**
+	 * A workflow kept on the surface whatever its archive side: the rail's
+	 * selected workflow, which is always there, archived or not.
+	 */
+	keep?: string | null;
 }
 
 const byCreated = (a: Workflow, b: Workflow): number => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
@@ -349,9 +364,14 @@ function targetInfo(
 
 	let next: TargetGroupInfo["next"] = null;
 	let morePlanned = 0;
-	if (detail) {
+	// A detail is only as current as the Target it was read from: once the
+	// summary says the Target changed (a planned milestone removed, say), the
+	// old detail is dropped; a new one is asked for when there is still
+	// something planned (`targetDetailRequests`).
+	const currentDetail = detail && summary && detail.updatedAt === summary.updatedAt ? detail : undefined;
+	if (currentDetail) {
 		const withWorkflows = new Set(milestones.map((m) => m.id));
-		const planned = detail.milestones
+		const planned = currentDetail.milestones
 			.filter((m) => m.status === "planned" && m.workflows.length === 0 && !withWorkflows.has(m.id))
 			.sort((a, b) => a.position - b.position);
 		const first = planned[0];
@@ -369,7 +389,10 @@ function targetInfo(
 		done: progress.done,
 		total: progress.total,
 		milestones: milestones.filter((m) => !m.finished),
-		finishedMilestones: milestones.filter((m) => m.finished).reverse(),
+		// Latest first: the one whose last workflow was updated most recently, then the later position.
+		finishedMilestones: milestones
+			.filter((m) => m.finished)
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || (b.position ?? 0) - (a.position ?? 0)),
 		next,
 		morePlanned,
 		hasPlanned: summary ? summary.milestoneStatuses.includes("planned") : false,
@@ -404,7 +427,10 @@ export function buildGroups(workflows: readonly Workflow[], options: GroupDataOp
 	}
 
 	const buckets = new Map<string, { placement: Placement; members: GroupMember[]; planner: GroupMember | null }>();
-	for (const w of scopeByArchive([...workflows], archive)) {
+	const surface = scopeByArchive([...workflows], archive);
+	const kept = options.keep ? workflows.find((w) => w.id === options.keep) : undefined;
+	if (kept && !surface.includes(kept)) surface.push(kept);
+	for (const w of surface) {
 		const p = placements.get(w.id);
 		if (!p) continue;
 		const member: GroupMember = { workflow: w, number: p.number, title: p.title, detail: p.detail, planner: p.planner };
@@ -492,6 +518,17 @@ export function matchingWorkflowIds(groups: readonly WorkflowGroup[], state: Wor
 		}
 	}
 	return ids;
+}
+
+/**
+ * The grouped views' search beside a workflow's name and agent: its group's
+ * name (a Target's, a program's label). The filter counts of the rail and of
+ * the Grouped page pass it to `countFilterOptions`, so a search that shows a
+ * group by its name also counts its workflows.
+ */
+export function groupNameMatcher(workflows: readonly Workflow[]): QueryMatcher {
+	const placements = classifyWorkflows(workflows);
+	return (workflow, q) => (placements.get(workflow.id)?.groupName ?? workflow.name).toLowerCase().includes(q);
 }
 
 /** A group as the page shows it under the filters. */
@@ -714,7 +751,7 @@ export function statusTally(members: readonly GroupMember[]): { status: Workflow
 }
 
 /** A panel header's size: "x of y milestones", "k workflows" or "k of n workflows" when some are missing. */
-export function groupSizeLabel(group: Pick<WorkflowGroup, "kind" | "members" | "size" | "target">): string {
+export function groupSizeLabel(group: Pick<WorkflowGroup, "kind" | "members" | "size" | "target" | "missingCount">): string {
 	if (group.kind === "target" && group.target) {
 		const { done, total } = group.target;
 		return total === 0 ? "No milestones yet" : `${done} of ${total} milestone${total === 1 ? "" : "s"}`;
@@ -722,6 +759,8 @@ export function groupSizeLabel(group: Pick<WorkflowGroup, "kind" | "members" | "
 	const k = group.members.length;
 	const n = group.size;
 	if (group.kind === "program" && n !== null && k < n) return `${k} of ${n} workflows`;
+	// As many workflows as n, but a number repeated (a clone) and another one nowhere.
+	if (group.kind === "program" && group.missingCount > 0) return `${k} workflows · ${group.missingCount} missing`;
 	return `${k} workflow${k === 1 ? "" : "s"}`;
 }
 

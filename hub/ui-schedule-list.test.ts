@@ -206,7 +206,7 @@ test("the Scheduling section is in the shared toolbar, so the rail AND the All w
 	assert.match(read("src/lib/scheduleView.ts"), /scheduled: "Scheduled",\s*runs: "Scheduled runs"/);
 	assert.match(list, /filterBySchedule\(filterAndSort\(workflows, query, filter, originFilter, archive, "all", targetFilter\), scheduleFilter\)/);
 	// Both surfaces own their filter state and render the same toolbar from it.
-	assert.equal((list.match(/const filters = useWorkflowFilters\(workflows\)/g) ?? []).length, 2);
+	assert.equal((list.match(/const filters = useWorkflowFilters\(workflows(?:, \{[^}]*\})?\)/g) ?? []).length, 2);
 	assert.match(list, /export function WorkflowList[\s\S]*<FilterToolbar \{\.\.\.filters\} variant="rail" \/>/);
 	assert.match(list, /export function AllWorkflowsPage[\s\S]*<FilterToolbar \{\.\.\.filters\} variant="page" autoFocus \/>/);
 	// The page returns to page 1 when the schedule filter changes, like every other filter.

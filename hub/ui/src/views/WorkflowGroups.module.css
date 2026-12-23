@@ -611,11 +611,15 @@
 
 	.rowStatus {
 		grid-column: 2;
-		grid-row: 1 / 4;
+		grid-row: 1 / 3;
+		align-self: end;
 	}
 
+	/* The age stays on a phone too: under the status, on the right. */
 	.rowAge {
-		display: none;
+		grid-column: 2;
+		grid-row: 3;
+		align-self: start;
 	}
 
 	.rowHead > .chevron,

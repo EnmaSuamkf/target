@@ -1,4 +1,4 @@
-import { Fragment, useId } from "react";
+import { Fragment, type RefObject, useEffect, useId, useLayoutEffect, useRef } from "react";
 import type { WorkflowStatus } from "../api/types.ts";
 import { Badge } from "../components/Badge.tsx";
 import type { GroupedWorkflowsModel } from "../hooks/useGroupedWorkflows.ts";
@@ -154,8 +154,10 @@ export function groupedPageIsEmpty(model: Pick<GroupedWorkflowsModel, "page">): 
 export function GroupedWorkflows({ model, renderCard, onSelect }: { model: GroupedWorkflowsModel; renderCard: RenderCard; onSelect: (id: string) => void }): React.JSX.Element {
 	const { page, finishedShown } = model;
 	const more = showMoreLabel(page.finished.length, finishedShown);
+	const rootRef = useRef<HTMLDivElement | null>(null);
+	useKeepFocus(rootRef);
 	return (
-		<div className={styles.grouped} data-workflow-list data-workflow-groups>
+		<div ref={rootRef} className={styles.grouped} data-workflow-list data-workflow-groups>
 			{page.open.length > 0 && (
 				<section className={styles.section} aria-label="Open" data-section="open">
 					<h3 className={styles.sectionTitle}>Open</h3>
@@ -200,6 +202,70 @@ export function GroupedWorkflows({ model, renderCard, onSelect }: { model: Group
 			)}
 		</div>
 	);
+}
+
+/**
+ * What has the keyboard focus inside the grouped view, as something that
+ * survives a re-render: a group's header (`group:<key>`) or a workflow, as a
+ * card or a single finished line (`workflow:<id>`).
+ */
+function focusKeyOf(el: EventTarget | null): string | null {
+	if (!(el instanceof HTMLElement)) return null;
+	const workflowId = el.getAttribute("data-workflow-id");
+	if (workflowId) return `workflow:${workflowId}`;
+	const group = el.hasAttribute("data-group-toggle") ? el.closest("[data-group-key]") : null;
+	return group ? `group:${group.getAttribute("data-group-key")}` : null;
+}
+
+function findFocusKey(root: HTMLElement, key: string): HTMLElement | null {
+	if (key.startsWith("workflow:")) {
+		const id = key.slice("workflow:".length);
+		return [...root.querySelectorAll<HTMLElement>("[data-workflow-id]")].find((el) => el.getAttribute("data-workflow-id") === id) ?? null;
+	}
+	const groupKey = key.slice("group:".length);
+	const group = [...root.querySelectorAll<HTMLElement>("[data-group-key]")].find((el) => el.getAttribute("data-group-key") === groupKey);
+	return group?.querySelector<HTMLElement>("[data-group-toggle]") ?? null;
+}
+
+/**
+ * A poll never takes the focus away. When a group moves between sections
+ * (its last open workflow completes: Open → Finished, or back), React mounts
+ * its header and cards anew in the other section and the focused element is
+ * gone; this puts the focus on the same group's header or the same workflow
+ * where it now is. Only when the focus was lost that way: moving it on with
+ * the keyboard or a click forgets it.
+ */
+function useKeepFocus(rootRef: RefObject<HTMLDivElement | null>): void {
+	const last = useRef<string | null>(null);
+	useEffect(() => {
+		const root = rootRef.current;
+		if (!root) return;
+		const onFocusIn = (ev: FocusEvent): void => {
+			last.current = focusKeyOf(ev.target);
+		};
+		const onFocusOut = (ev: FocusEvent): void => {
+			if (ev.relatedTarget) last.current = null; // moved on, on purpose
+		};
+		const onPointerDown = (): void => {
+			last.current = null; // a click decides where the focus goes
+		};
+		root.addEventListener("focusin", onFocusIn);
+		root.addEventListener("focusout", onFocusOut);
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => {
+			root.removeEventListener("focusin", onFocusIn);
+			root.removeEventListener("focusout", onFocusOut);
+			document.removeEventListener("pointerdown", onPointerDown, true);
+		};
+	}, [rootRef]);
+	useLayoutEffect(() => {
+		const root = rootRef.current;
+		const key = last.current;
+		if (!root || !key) return;
+		const active = document.activeElement;
+		if (active && active !== document.body) return; // the focus is somewhere: leave it
+		findFocusKey(root, key)?.focus({ preventScroll: true });
+	});
 }
 
 /** A track: one segment per milestone (Target) or per workflow (program). */
@@ -376,6 +442,7 @@ function FinishedLine({
 					onClick={() => workflow && onSelect(workflow.id)}
 					title={workflow?.name}
 					data-workflow-card
+					data-workflow-id={workflow?.id}
 				>
 					<KindLabel kind="single" />
 					<span className={styles.rowName}>{group.name}</span>

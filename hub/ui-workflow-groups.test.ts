@@ -396,12 +396,22 @@ test("Target panels: milestones in order, the track, the Next line and the finis
 	// With the detail: the first planned milestone without workflows, and how many more.
 	const detail = {
 		id: "t-compass",
+		updatedAt: s.updatedAt,
 		milestones: [4, 5, 6].map((position) => ({ id: `t-compass-m${position}`, position, title: `Stage ${position}`, status: "planned", workflows: [] })),
 	} as unknown as TargetDetail;
 	const full = byKey(buildGroups(list, { targets: [s], details: new Map([["t-compass", detail]]) }), "target:t-compass");
 	assert.deepEqual(full.target?.next, { position: 4, title: "Stage 4" });
 	assert.equal(full.target?.morePlanned, 2);
 	assert.equal(nextMilestoneLabel(full.target ?? { next: null, morePlanned: 0 }), "Next: M4 Stage 4 · 2 more planned");
+
+	// A detail read before the Target changed is not used: once the summary moves on, no Next line until the new one.
+	const changed = { ...s, updatedAt: "2026-10-10T11:00:00.000Z" };
+	const staleDetail = byKey(buildGroups(list, { targets: [changed], details: new Map([["t-compass", detail]]) }), "target:t-compass");
+	assert.equal(staleDetail.target?.next, null, "an old detail is dropped");
+	const noPlannedLeft = { ...changed, milestoneStatuses: ["done", "done", "running"] as MilestoneStatus[] };
+	const gone = byKey(buildGroups(list, { targets: [noPlannedLeft], details: new Map([["t-compass", detail]]) }), "target:t-compass");
+	assert.equal(gone.target?.next, null, "the last planned milestone removed: no obsolete Next line");
+	assert.equal(gone.target?.hasPlanned, false, "and no detail is asked for");
 
 	// A workflow without milestoneOrder is numbered by its place.
 	const unordered = byKey(
@@ -756,4 +766,63 @@ test("the Grouped / Flat choice: Grouped unless Flat was stored, and a throwing 
 	assert.equal(readWorkflowsView(throwing), "grouped");
 	assert.doesNotThrow(() => writeWorkflowsView(throwing, "flat"));
 	assert.equal(readWorkflowsView(null), "grouped");
+});
+
+// --- after the code review (R1) ---------------------------------------------------
+
+test("a date after the name is not a fraction: 1/12/2026 is single", () => {
+	const a = wf("Backup 1/12/2026");
+	const b = wf("Backup 2/12/2026");
+	assert.equal(parseWorkflowName("Backup 1/12/2026"), null);
+	const placements = classifyWorkflows([a, b]);
+	assert.equal(placements.get(a.id)?.kind, "single");
+	assert.equal(placements.get(b.id)?.kind, "single");
+	assert.equal(programKey(parseWorkflowName("Backup 1/2 · plan")), "program:backup/2", "a real fraction still reads");
+});
+
+test("the size line says when a number is missing even with as many workflows as n (a clone)", () => {
+	const program = buildGroups([wf("Kite 1/3 · a"), wf("Kite 2/3 · b"), wf("Kite 2/3 · b again")])[0];
+	assert.ok(program);
+	assert.equal(program.missingCount, 1);
+	assert.equal(groupSizeLabel(program), "3 workflows · 1 missing");
+	const whole = buildGroups([wf("Wren 1/2 · a"), wf("Wren 2/2 · b")])[0];
+	assert.ok(whole);
+	assert.equal(groupSizeLabel(whole), "2 workflows");
+});
+
+test("finished milestones go latest first by their last update, not by position", () => {
+	const m1 = wf("Revisit 1/1 · a", { ...inMilestone(1, "done", 1), status: "completed", updatedAt: hoursAgo(1) });
+	const m2 = wf("Second 1/1 · b", { ...inMilestone(2, "done", 1), status: "completed", updatedAt: hoursAgo(10) });
+	const m3 = wf("Third 1/1 · c", { ...inMilestone(3, "running", 1), status: "running" });
+	const target = byKey(buildGroups([m1, m2, m3]), "target:t-compass");
+	assert.deepEqual(target.target?.finishedMilestones.map((ms) => ms.position), [1, 2], "M1 was touched last");
+});
+
+test("the rail keeps the selected workflow even when it is archived, with its group", () => {
+	const old = wf("Dove 1/2 · a", { status: "completed", archivedAt: ARCHIVED_AT, updatedAt: hoursAgo(300) });
+	const sibling = wf("Dove 2/2 · b", { status: "completed", updatedAt: hoursAgo(300) });
+	const open = wf("Something open", { status: "running" });
+	const st = state();
+	const groups = buildGroups([old, sibling, open], { archive: "active", keep: old.id });
+	const view = railView(groups, st, { now: NOW, selectedId: old.id });
+	assert.deepEqual(sectionIds(view).find((ids) => ids.includes(old.id)), [old.id, sibling.id], "with its program, archived member included");
+	const without = railView(buildGroups([old, sibling, open], { archive: "active" }), st, { now: NOW, selectedId: old.id });
+	assert.ok(!sectionIds(without).flat().includes(old.id), "without keep it is not on the active side");
+});
+
+test("the filter counts follow the group-name search of the grouped views", async () => {
+	const { countFilterOptions } = await import("./ui/src/lib/workflowFilterView.ts");
+	const { groupNameMatcher } = groupsLib;
+	const all = [
+		wf("Rollout 1/2 · api", { ...inMilestone(1, "running", 1), status: "failed" }),
+		wf("Rollout 2/2 · ui", { ...inMilestone(1, "running", 2), status: "running" }),
+		wf("Unrelated", { status: "failed" }),
+	];
+	const st = state({ query: "compass" }); // the Target's name, in no workflow's name
+	assert.equal(countFilterOptions(all, st).status.all, 0, "the flat search finds nothing");
+	const grouped = countFilterOptions(all, st, groupNameMatcher(all));
+	assert.equal(grouped.status.all, 2, "the grouped search finds the Target's workflows");
+	assert.equal(grouped.status.failed, 1);
+	assert.equal(grouped.status.running, 1);
+	assert.equal(grouped.target.byId["t-compass"], 2);
 });

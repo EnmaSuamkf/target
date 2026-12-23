@@ -30,6 +30,7 @@ import {
 import {
 	buildGroups,
 	type GroupKind,
+	groupNameMatcher,
 	type GroupMember,
 	railView,
 	readWorkflowsView,
@@ -89,8 +90,12 @@ const PAGE_SIZE = 12;
  * are hidden unless the surface's "Archived" filter is on, which shows ONLY
  * them; the option counts the toolbar shows are faceted (each count applies
  * every other active filter — see `countFilterOptions`).
+ *
+ * `groupSearch`: the surface's search also matches a workflow by its group's
+ * name (the rail, and the page while Grouped), so the counts follow the same
+ * rule as what is shown. The Flat list keeps the name-or-agent search.
  */
-function useWorkflowFilters(workflows: Workflow[]) {
+function useWorkflowFilters(workflows: Workflow[], { groupSearch = false }: { groupSearch?: boolean } = {}) {
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<Filter>("all");
 	const [originFilter, setOriginFilter] = useState<OriginFilter>("all");
@@ -112,7 +117,8 @@ function useWorkflowFilters(workflows: Workflow[]) {
 	const targetNames = useMemo(() => new Map(targets.map((t) => [t.id, t.name])), [targets]);
 	// The "k" of a card's "i/k": how many workflows each milestone holds.
 	const sizes = useMemo(() => milestoneSizes(workflows), [workflows]);
-	const counts = useMemo(() => countFilterOptions(workflows, state), [workflows, state]);
+	const groupMatcher = useMemo(() => (groupSearch ? groupNameMatcher(workflows) : undefined), [groupSearch, workflows]);
+	const counts = useMemo(() => countFilterOptions(workflows, state, groupMatcher), [workflows, state, groupMatcher]);
 	const applied = useMemo(() => appliedFilters(state, targetNames), [state, targetNames]);
 
 	// Switching sides of the archive changes which statuses exist (archived work
@@ -192,7 +198,7 @@ export function WorkflowList({
 }): React.JSX.Element {
 	// The rail's own search + filters. Independent of the
 	// "All workflows" page's state, so narrowing one doesn't silently narrow the other.
-	const filters = useWorkflowFilters(workflows);
+	const filters = useWorkflowFilters(workflows, { groupSearch: true });
 	const { scoped, archive, state } = filters;
 	const railRef = useRef<HTMLDivElement | null>(null);
 
@@ -201,7 +207,9 @@ export function WorkflowList({
 	// workflow, each with its milestone or program; with a search or a filter,
 	// every match. Built from the workflows alone: the rail never asks for the
 	// Target data. Recomputed with each poll, which also moves the 24-hour line.
-	const groups = useMemo(() => buildGroups(workflows, { archive }), [workflows, archive]);
+	// The selected workflow is always in the rail, even archived (on the default side).
+	const keep = archive === "active" ? selectedId : null;
+	const groups = useMemo(() => buildGroups(workflows, { archive, keep }), [workflows, archive, keep]);
 	const rail = useMemo(() => railView(groups, state, { now: Date.now(), selectedId }), [groups, state, selectedId]);
 	const renderCard = cardRenderer(selectedId, onSelect);
 	const { can } = usePermissions();
@@ -377,6 +385,7 @@ function WorkflowCard({
 			aria-current={selected ? "true" : undefined}
 			title={`${workflow.name} · ${workflow.id}`}
 			data-workflow-card
+			data-workflow-id={workflow.id}
 			data-dimmed={dimmed ? "true" : undefined}
 		>
 			<span className={styles.cardTop}>
@@ -657,19 +666,18 @@ export function AllWorkflowsPage({
 	onSelect: (id: string) => void;
 	onBack: () => void;
 }): React.JSX.Element {
-	const filters = useWorkflowFilters(workflows);
-	const { query, filter, originFilter, archive, scheduleFilter, targetFilter, scoped, visible } = filters;
-	const [page, setPage] = useState(1);
-	const empty = emptyListMessage(workflows.length, scoped.length, archive);
-
 	// Grouped unless Flat was chosen before; `window.localStorage` itself can throw, hence the getter.
 	const [view, setViewState] = useState<WorkflowsView>(() => readWorkflowsView(() => window.localStorage));
 	const setView = (next: WorkflowsView): void => {
 		setViewState(next);
 		writeWorkflowsView(() => window.localStorage, next);
 	};
-	const groupedModel = useGroupedWorkflows(workflows, filters.state, view);
 	const isGrouped = view === "grouped";
+	const filters = useWorkflowFilters(workflows, { groupSearch: isGrouped });
+	const { query, filter, originFilter, archive, scheduleFilter, targetFilter, scoped, visible } = filters;
+	const [page, setPage] = useState(1);
+	const empty = emptyListMessage(workflows.length, scoped.length, archive);
+	const groupedModel = useGroupedWorkflows(workflows, filters.state, view);
 
 	const total = visible.length;
 	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));

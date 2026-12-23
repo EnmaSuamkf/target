@@ -23,6 +23,8 @@ export const STATUS_ORDER: Record<WorkflowStatus, number> = {
 };
 
 export type StatusFilter = "all" | WorkflowStatus;
+/** Whether a workflow matches a search (`q` lowercased and trimmed) in a way other than its name or agent. */
+export type QueryMatcher = (workflow: Workflow, q: string) => boolean;
 export type OriginFilter = "all" | WorkflowOrigin;
 /**
  * Which side of the archive a surface shows. `active` (the default) hides
@@ -81,13 +83,25 @@ export function filterAndSort(
 	archive: ArchiveFilter = "active",
 	scheduleFilter: ScheduleFilter = "all",
 	targetFilter: TargetFilter = TARGET_FILTER_ALL,
+	/**
+	 * Another way a workflow matches the search (lowercased, trimmed), beside
+	 * its name and its agent's: the grouped views pass "its group's name
+	 * matches" (lib/workflowGroups.ts `groupNameMatcher`).
+	 */
+	queryAlsoMatches?: QueryMatcher,
 ): Workflow[] {
 	const q = query.trim().toLowerCase();
 	return filterBySchedule(scopeByArchive(workflows, archive), scheduleFilter)
 		.filter((w) => (filter === "all" ? true : w.status === filter))
 		.filter((w) => (originFilter === "all" ? true : w.origin === originFilter))
 		.filter((w) => matchesTarget(w, targetFilter))
-		.filter((w) => (q === "" ? true : w.name.toLowerCase().includes(q) || w.agentName.toLowerCase().includes(q)))
+		.filter(
+			(w) =>
+				q === "" ||
+				w.name.toLowerCase().includes(q) ||
+				w.agentName.toLowerCase().includes(q) ||
+				(queryAlsoMatches?.(w, q) ?? false),
+		)
 		.sort((a, b) => {
 			const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
 			if (byStatus !== 0) return byStatus;
