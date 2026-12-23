@@ -192,11 +192,28 @@ permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#
   "Milestone n of m · workflow i of k" and a chip per workflow of the milestone.
   Change opens Target, Milestone and Position selects. Not linked: "Add to a
   target". A planner: "Planner of <target>".
-- **Workflow card**: under the directory, the Target name and "M<n> · title"
-  with "i/k" on the right; a planner's card has a violet "Planner of this
-  target" line.
+- **Workflow card**: in the Flat view of All workflows, under the directory,
+  the Target name and "M<n> · title" with "i/k" on the right; a planner's card
+  has a violet "Planner of this target" line. In the rail and the Grouped view
+  the card sits in its Target's section instead: numbered by its place in the
+  milestone, the module of its name as the title, no Target line; the planner
+  is a card labelled "Planner", without a number.
+- **Grouped views**: the rail shows a section per milestone with open work
+  (`Target · <name> · M<n>`), plus a done milestone for 24 hours after its last
+  workflow finished; the planner sits last in the current milestone's section.
+  On the All workflows page a Target is one panel: a track with a segment per
+  milestone (skipped ones left out), "x of y milestones", "Planner: <status>"
+  (and "paused"), the milestones still going with their cards, "Next: M<n>
+  title · k more planned", the planner's card and the finished milestones
+  folded. The Target stays under Open until it is achieved or abandoned. The
+  page reads `GET /api/targets` at most every 10 s while it is Grouped and
+  visible, and `GET /api/targets/:id` for an unfolded Target with planned
+  milestones; without them it builds the panel from the workflows. See the
+  README, "The Workflows view: the rail and All workflows".
 - **Filters**: a Target section (All, each Target, Not in a target) with
-  faceted counts. A planner is counted under its Target.
+  faceted counts. A planner is counted under its Target. In the grouped views
+  a filter keeps the Target's group whole and dims the workflows that do not
+  match.
 - **New workflow**: optional Target and Milestone. **Clone**: "Add to the same
   milestone", unchecked by default.
 

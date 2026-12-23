@@ -11,6 +11,34 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Workflows grouped by Target and program (web UI only).** The rail at the
+  top of the Workflows view and the All workflows page now show which
+  workflows belong together. A workflow in a Target's milestone (or its
+  planner) belongs to that Target; otherwise a name `<label> i/n · module
+  (detail)` with n > 1 puts it in the program (label, n), the label compared
+  ignoring case and repeated spaces, when at least two workflows share it
+  (archived ones count); everything else, `1/1` included, is single. Programs
+  are read from the names only, so renaming a workflow can take it out of its
+  program. Inside a group a card shows its number, the module as its title and
+  the detail below, without the Target line. **Rail:** with no search or
+  filter it shows open work (failed and draft count), what finished in the last
+  24 hours and the selected workflow, in sections (`Target · <name> · M<n>`,
+  `Program · <name>`, `Single`) ordered by urgency, and ends with "N more in
+  All workflows"; a search or a filter shows every match, by group. **All
+  workflows:** a Grouped / Flat switch, remembered in `localStorage`
+  (`targetWorkflowsView`), Grouped by default. Grouped has Open panels (status
+  counts, a track, "x of y milestones" or "k of n workflows", archived count,
+  the planner's status; a Target's milestones still going, the next planned
+  one, the planner as a card and its finished milestones folded), Open single
+  workflows, and Finished lines (10, then "Show 20 more"), plus an Everything /
+  Targets / Programs / Single workflows filter. Filters keep a group whole and
+  dim the workflows that do not match. Flat is the previous page. The Grouped
+  page reads `GET /api/targets` at most every 10 s while it is visible, and
+  `GET /api/targets/:id` for an unfolded Target with planned milestones; the
+  rail and the 2 s poll ask for nothing new, and without that data the panels
+  are built from the workflows. No change to the database, the HTTP API, the
+  MCP tools, the sync or the skills.
+
 - **Reasoning effort per workflow, planner, Failure recovery and standalone
   step.** Every model picker now has an Effort picker beside it, and the agent
   starts with that level. Levels per agent (`hub/effort.ts`, returned as

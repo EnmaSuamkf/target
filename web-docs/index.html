@@ -353,22 +353,25 @@
         </p>
         <figure class="screenshot">
           <img src="ui-workflows.png" alt="The Workflows tab: a horizontal rail of workflow cards across the top — each with its status badge, a rounded progress bar, the step count and percentage — and the selected workflow's detail underneath. A toolbar above the rail offers search, status filters, a New button, and an All workflows button." />
-          <figcaption><b>The Workflows tab.</b> Top: a rail of cards &mdash; search and status filters narrow it, <em>All workflows</em> opens every workflow as a paginated grid. Below: the selected workflow &mdash; its badge, progress bar, the conversation context block, and its steps. The brand reads &ldquo;The Target Project&rdquo;.</figcaption>
+          <figcaption><b>The Workflows tab.</b> Top: a rail of cards &mdash; search and status filters narrow it, <em>All workflows</em> opens every workflow, grouped by Target and program or as a flat grid. Below: the selected workflow &mdash; its badge, progress bar, the conversation context block, and its steps. The brand reads &ldquo;The Target Project&rdquo;.</figcaption>
         </figure>
         <p>
           The workflows sit as a row of cards across the top &mdash; richer than the old
           left-hand list, because at sixty-odd workflows the name alone is rarely enough to
           tell them apart, so each card carries the agent, the working directory and a
-          rounded progress bar with its step count and percentage. The row is sorted to put the
-          work that needs you first: a workflow <strong>waiting</strong> on a human sits before
-          even a <strong>running</strong> one. Search filters by name or agent, the status chips
-          narrow to just <em>running</em>, <em>failed</em>, and so on, and a lone filtered card
-          centres rather than hugging the left edge. <strong>All workflows</strong> opens the
-          full set as a paginated page &mdash; twelve cards at a time &mdash; so finding one among
-          dozens is a scan, not screen-widths of sideways scrolling. On a phone there is no
-          sideways rail and no pop-up picker at all: the same cards stack as one full-width
-          list you scroll with the page, so every workflow is already there and
-          <em>All workflows</em> is a desktop control.
+          rounded progress bar with its step count and percentage. The rail keeps to what needs
+          you: open work, what finished in the last 24 hours and the workflow you have open, in
+          sections &mdash; one per Target milestone, one per <strong>program</strong> (workflows
+          named <code>&lt;label&gt; i/n &middot; module</code>, read from the name, so renaming one
+          can take it out of its program) and one for single workflows &mdash; with the work that
+          needs you first: a workflow <strong>waiting</strong> on a human sits before even a
+          <strong>running</strong> one. Search and the filters look through everything.
+          <strong>All workflows</strong> opens every workflow on a page of its own,
+          <strong>Grouped</strong> by Target and program &mdash; a panel per group with open work,
+          then the open single workflows, then one line per finished group &mdash; or
+          <strong>Flat</strong>, twelve cards at a time, as before; the browser remembers which.
+          On a phone the rail&rsquo;s sections stack as one full-width list you scroll with the
+          page, and its last tile leads to <em>All workflows</em> for the rest.
         </p>
         <p>
           Pick a workflow and the detail pane opens with everything in the order the work
