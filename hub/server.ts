@@ -10,7 +10,7 @@
  *   GET    /api/auth/me                               → the account, session-gated
  *   POST   /api/auth/password/reset                   → recovery-token password reset (open, per-IP throttled)
  *   GET    /api/permissions                           → owner-role mode for the UI (admin token; no permission required)
- *   GET    /api/workflows                             → list (with progress %); ?archived=exclude|include|only (default exclude; else 400)
+ *   GET    /api/workflows                             → list (with progress %, without conversationContext: see /:id); ?archived=exclude|include|only (default exclude; else 400)
  *   GET    /api/runners                               → which agent CLIs (claude/free-code/cursor/copilot) are installed on this host, for the create form; ?models=1 also attaches each agent's enabled models[]
  *   POST   /api/workflows                             → create (admin token) — makes the awb hook too; optional templateId seeds its steps; optional milestoneId links it
  *   GET    /api/workflows/:id                          → detail + steps
@@ -929,6 +929,9 @@ function publicWorkflow(workflow: Workflow, links?: Map<string, WorkflowTargetLi
 				: [],
 		progress: stepProgress(workflow.id),
 		conversationContext: workflow.conversationContext,
+		// Whether there is one, for the listing, which leaves the text out
+		// (see `listedWorkflow`).
+		hasConversationContext: workflow.conversationContext !== null,
 		contextInjected: workflow.contextInjected,
 		// Images pinned to the conversation-context field (field always "context";
 		// a step's own attachments ride on the step, see publicStep).
@@ -963,6 +966,17 @@ function publicWorkflow(workflow: Workflow, links?: Map<string, WorkflowTargetLi
 		createdAt: workflow.createdAt,
 		updatedAt: workflow.updatedAt,
 	};
+}
+
+/**
+ * A workflow as `GET /api/workflows` lists it: `publicWorkflow` without the
+ * conversation context text, which was over 90% of a listing the UI polls every
+ * 2s. The key is left out rather than null, because null means "it has none":
+ * `hasConversationContext` says that, and `GET /api/workflows/:id` has the text.
+ */
+function listedWorkflow(workflow: Workflow, links: Map<string, WorkflowTargetLink>): Record<string, unknown> {
+	const { conversationContext: _text, ...listed } = publicWorkflow(workflow, links);
+	return listed;
 }
 
 function publicSchedule(workflow: Workflow): Record<string, unknown> | null {
@@ -4911,7 +4925,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			expireStale(cfg, log);
 			const targetLinks = workflowTargetLinks();
 			sendJson(res, 200, {
-				workflows: listWorkflows({ archived: archivedParam as ArchivedFilter }).map((w) => publicWorkflow(w, targetLinks)),
+				workflows: listWorkflows({ archived: archivedParam as ArchivedFilter }).map((w) => listedWorkflow(w, targetLinks)),
 			});
 			return;
 		}

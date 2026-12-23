@@ -65,6 +65,7 @@ import { usePolling } from "./hooks/usePolling.ts";
 import { HandledError, asCopilotTokenRequired } from "./lib/copilotToken.ts";
 import { downloadJson, jsonFilename } from "./lib/download.ts";
 import { asPrivilegeRefusal, type PrivilegeRefusal } from "./lib/standalone.ts";
+import { mergeWorkflowList } from "./lib/workflowList.ts";
 import { QUOTA_RESUMED_TOAST, recheckOutcomeFromError, recheckOutcomeFromResult, type QuotaRecheckOutcome } from "./lib/quotaWait.ts";
 import {
 	tcpToolChangeAction,
@@ -356,7 +357,7 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 	// poll — the same payload the hub returned before archiving existed.
 	const refreshWorkflows = useCallback(async (): Promise<void> => {
 		const list = await api.listWorkflows({ archived: "include" });
-		setWorkflows(list);
+		setWorkflows((current) => mergeWorkflowList(current, list));
 	}, []);
 
 	const refreshTemplates = useCallback(async (): Promise<void> => {

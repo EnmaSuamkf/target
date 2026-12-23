@@ -39,6 +39,10 @@ export function ContextPanel({
 	onRemoveAttachment: (id: string) => void;
 }): React.JSX.Element {
 	const injected = workflow.contextInjected;
+	// The listing leaves the text out, so a workflow just opened has none until
+	// its detail arrives. The field stays read-only until then: text typed over a
+	// context that isn't on screen yet would replace it on Save.
+	const loading = workflow.conversationContext === undefined;
 	const serverValue = workflow.conversationContext ?? "";
 
 	const [state, setState] = useState(() => initialDraftState(workflow.id, serverValue));
@@ -75,7 +79,7 @@ export function ContextPanel({
 			<div className={styles.blockHead}>
 				<h3 className={styles.blockTitle}>Conversation context</h3>
 				<span className={`badge ${injected ? "badge--completed" : "badge--pending"}`}>
-					{injected ? "injected" : serverValue ? "pending" : "none"}
+					{injected ? "injected" : workflow.hasConversationContext ? "pending" : "none"}
 				</span>
 			</div>
 
@@ -87,8 +91,8 @@ export function ContextPanel({
 
 			<ExpandableTextarea
 				value={draft}
-				readOnly={injected || !canManage}
-				placeholder="Optional — constraints, definitions or a persona every step should share."
+				readOnly={loading || injected || !canManage}
+				placeholder={loading ? "Loading…" : "Optional — constraints, definitions or a persona every step should share."}
 				onChange={setDraft}
 				aria-label="Conversation context"
 				expandTitle="Edit conversation context"

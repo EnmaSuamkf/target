@@ -99,6 +99,7 @@ import {
 	listArchiveCandidates,
 	listRunningSteps,
 	listSteps,
+	listStepTallies,
 	listWorkflows,
 	markStepJudging,
 	markWorkflowArchived,
@@ -2854,20 +2855,36 @@ export function autoArchive(now: Date = new Date()): string[] {
  * orphaned and prevents its callback from advancing.
  */
 function healSettledStatuses(log: Logger): void {
-	for (const workflow of listWorkflows()) {
-		const steps = listSteps(workflow.id);
-		if (steps.some((s) => s.status === "running" || s.status === "queued" || s.status === "waiting")) continue;
-		const pending = steps.filter((s) => s.status === "pending");
-		if (pending.length > 0) {
-			// A pending step that has consumed retries is mid-retry-wait: its
-			// re-dispatch is already scheduled (the retry path dispatches
-			// directly, never through advance()), so the engine IS about to
-			// act. Only a genuinely idle `running` workflow may be healed.
-			const liveRetryWait = pending.some((s) => s.retryCount > 0);
-			if (workflow.status !== "running" || liveRetryWait) continue;
-		}
-		if (reconcileStatus(workflow.id, log)) writeStatusMd(workflow.id);
+	// Counted in one query instead of loading every step on disk, texts and all,
+	// on each poll. Steps are loaded only for a workflow whose status is off, by
+	// `reconcileStatus`, which still has the last word.
+	for (const tally of listStepTallies()) {
+		if (tally.inFlight > 0) continue;
+		// A pending step that has consumed retries is mid-retry-wait: its
+		// re-dispatch is already scheduled (the retry path dispatches
+		// directly, never through advance()), so the engine IS about to
+		// act. Only a genuinely idle `running` workflow may be healed.
+		if (tally.pending > 0 && (tally.status !== "running" || tally.pendingRetry > 0)) continue;
+		if (settledStatus(tally.status, tally) === null) continue;
+		if (reconcileStatus(tally.workflowId, log)) writeStatusMd(tally.workflowId);
 	}
+}
+
+/**
+ * The status a workflow with nothing in flight should show instead of `current`,
+ * from what its steps add up to, or null when `current` already stands.
+ */
+function settledStatus(
+	current: WorkflowStatus,
+	{ total, done, failed }: { total: number; done: number; failed: number },
+): WorkflowStatus | null {
+	// Every step was deleted out from under a running-but-idle workflow —
+	// there is nothing left to run, so `running` would be a lie forever.
+	if (total === 0) return current === "running" ? "draft" : null;
+	const derived: WorkflowStatus = failed > 0 ? "failed" : done === total ? "completed" : "draft";
+	if (derived === current) return null;
+	if (derived === "draft" && current === "paused") return null;
+	return derived;
 }
 
 function statusMark(status: Step["status"]): string {
@@ -4640,21 +4657,8 @@ function reconcileStatus(workflowId: string, log?: Logger): boolean {
 		if (steps.some((s) => s.status === "pending" && s.retryCount > 0)) return false;
 		if (nextPendingStep(workflowId)) return false;
 	}
-	const progress = stepProgress(workflowId);
-	if (progress.total === 0) {
-		// Every step was deleted out from under a running-but-idle workflow —
-		// there is nothing left to run, so `running` would be a lie forever.
-		if (workflow.status === "running") {
-			setWorkflowStatus(workflowId, "draft");
-			log?.(`workflow ${workflowId} draft`);
-			return true;
-		}
-		return false;
-	}
-	const derived: WorkflowStatus =
-		progress.failed > 0 ? "failed" : progress.done === progress.total ? "completed" : "draft";
-	if (derived === workflow.status) return false;
-	if (derived === "draft" && workflow.status === "paused") return false;
+	const derived = settledStatus(workflow.status, stepProgress(workflowId));
+	if (derived === null) return false;
 	setWorkflowStatus(workflowId, derived);
 	log?.(`workflow ${workflowId} ${derived}`);
 	// A real completion transition — the badge was something else a statement

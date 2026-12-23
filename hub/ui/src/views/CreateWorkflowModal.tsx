@@ -709,7 +709,7 @@ export function CreateWorkflowModal({
 					<p className={styles.copied}>
 						Copies <strong>{source.progress.total} step{source.progress.total === 1 ? "" : "s"}</strong>, in order,
 						with their acceptance criteria and review settings
-						{source.conversationContext ? ", and this workflow's conversation context" : ""}. Nothing from its runs
+						{source.hasConversationContext ? ", and this workflow's conversation context" : ""}. Nothing from its runs
 						comes across: the clone starts as a draft with every step pending.
 					</p>
 				)}
