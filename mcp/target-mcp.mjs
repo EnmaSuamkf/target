@@ -18,7 +18,10 @@ const RUNNERS = ["claude", "free-code", "cursor", "copilot", "codex"];
 const SANDBOXES = ["host", "docker"];
 const PERMISSION_MODES = ["acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"];
 /** A standalone step's own settings; null = its workflow's. */
-const STANDALONE_FIELDS = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"];
+const STANDALONE_FIELDS = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox", "standaloneEffort"];
+/** How every tool words a reasoning effort: the levels come from list_runners, and two agents have none. */
+const EFFORT_LEVELS_HINT =
+	"one of the agent's levels, see list_runners efforts[] (claude and codex: low, medium, high, xhigh, max; copilot: none, minimal, low, medium, high, xhigh, max). Cursor and free-code have no levels: their effort goes in the model id (e.g. claude-opus-4-8[effort=high]), added as a custom model in Settings > Agent models";
 const WORKFLOW_STATUSES = ["draft", "paused", "completed", "failed"];
 const ARCHIVED_FILTERS = ["exclude", "include", "only"];
 const STEP_STATUSES = ["pending", "done", "failed"];
@@ -182,6 +185,16 @@ function stepConfigBody(a, { requireDescription = false } = {}) {
 }
 
 /**
+ * The effort body of set_workflow_effort and set_recovery_effort: a level, or
+ * null for the CLI default (a blank one too). The hub checks the level.
+ */
+function effortValue(a) {
+	if (a.effort === undefined || a.effort === null) return null;
+	const effort = String(a.effort).trim();
+	return effort === "" ? null : effort;
+}
+
+/**
  * The model body shared by set_workflow_model and set_recovery_model: a model
  * id, or null/"" for the CLI default (the hub routes read "" and null alike).
  */
@@ -201,6 +214,10 @@ function createWorkflowBody(a) {
 	if (model) body.model = model;
 	const recoveryModel = pickString(a, "recoveryModel");
 	if (recoveryModel) body.recoveryModel = recoveryModel;
+	const effort = pickString(a, "effort");
+	if (effort) body.effort = effort;
+	const recoveryEffort = pickString(a, "recoveryEffort");
+	if (recoveryEffort) body.recoveryEffort = recoveryEffort;
 	const sandbox = pickString(a, "sandbox");
 	if (sandbox) body.sandbox = sandbox;
 	const image = pickString(a, "image");
@@ -233,11 +250,24 @@ function cloneWorkflowBody(a) {
 		model: a.model !== undefined ? String(a.model) : undefined,
 		// Omitted = inherit the source's recovery model; empty = the CLI default.
 		recoveryModel: a.recoveryModel !== undefined ? (a.recoveryModel === null ? "" : String(a.recoveryModel)) : undefined,
+		...cloneEffortFields(a),
 		permissionMode: a.permissionMode !== undefined ? String(a.permissionMode) : undefined,
 		acceptBypassRisk: a.acceptBypassRisk === true ? true : undefined,
 		// Never inherited: the clone joins a milestone only when one is named.
 		milestoneId: a.milestoneId ? String(a.milestoneId) : undefined,
 	});
+}
+
+/**
+ * A clone's efforts: omitted = inherit the source's (while the agent is the
+ * same), null or empty = the CLI default, a level = that level.
+ */
+function cloneEffortFields(a) {
+	const out = {};
+	for (const field of ["effort", "recoveryEffort"]) {
+		if (a[field] !== undefined) out[field] = a[field] === null ? "" : String(a[field]);
+	}
+	return out;
 }
 
 /** create_target / update_target: only the fields given, as given. */
@@ -268,7 +298,7 @@ const ACCEPT_BYPASS_RISK_SCHEMA = {
 };
 
 const STANDALONE_STEP =
-	'A standalone step (kind "standalone") is an agent step that runs outside the workflow\'s conversation: in a session of its own, with its own agent, model, permission mode and sandbox where standaloneRunner, standaloneModel, standalonePermissionMode and standaloneSandbox say so (null = the workflow\'s). It is given the workflow\'s conversation context and its own description, so write the description self-contained; its final answer is handed to the next agent step. It never uses a subagent.';
+	'A standalone step (kind "standalone") is an agent step that runs outside the workflow\'s conversation: in a session of its own, with its own agent, model, permission mode, sandbox and reasoning effort where standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox and standaloneEffort say so (null = the workflow\'s). It is given the workflow\'s conversation context and its own description, so write the description self-contained; its final answer is handed to the next agent step. It never uses a subagent.';
 
 const STEP_KIND_SCHEMA = {
 	kind: {
@@ -297,6 +327,10 @@ const STEP_KIND_SCHEMA = {
 		enum: [...SANDBOXES, null],
 		description:
 			'For kind "standalone": where the step runs. null = where the workflow does. "host" in a docker workflow needs acceptBypassRisk.',
+	},
+	standaloneEffort: {
+		type: ["string", "null"],
+		description: `For kind "standalone": the reasoning effort of the agent that runs the step, ${EFFORT_LEVELS_HINT}. null = the workflow's effort when the agent is the workflow's, else that agent's CLI default. The hub refuses it on any other kind of step.`,
 	},
 };
 
@@ -471,7 +505,8 @@ const TOOLS = [
 	},
 	{
 		name: "list_runners",
-		description: "List installed agent runtimes (each with its enabled models[]: id, label, source) and available sandboxes (GET /api/runners?models=1)",
+		description:
+			"List installed agent runtimes (each with its enabled models[]: id, label, source, and its efforts[]: the reasoning-effort levels it takes, in order; empty for cursor and free-code, whose effort goes in the model id) and available sandboxes (GET /api/runners?models=1)",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
 		run: async () => hubJson("GET", "/api/runners?models=1"),
 	},
@@ -524,6 +559,14 @@ const TOOLS = [
 					description:
 						"Model the Failure recovery agent runs with (a model id enabled for the runner, see list_runners models[]). Failure recovery fixes the plan of a step that failed for good and relaunches the workflow; omit for none / the CLI default.",
 				},
+				effort: {
+					type: "string",
+					description: `Reasoning effort the workflow's agent (and its planner, when it is a Target's) runs with: ${EFFORT_LEVELS_HINT}. Omit for the CLI default.`,
+				},
+				recoveryEffort: {
+					type: "string",
+					description: `Reasoning effort the Failure recovery agent runs with: ${EFFORT_LEVELS_HINT}. Never taken from effort; omit for the CLI default.`,
+				},
 				sandbox: { type: "string", enum: SANDBOXES },
 				image: { type: "string" },
 				templateId: { type: "string" },
@@ -570,6 +613,14 @@ const TOOLS = [
 					description:
 						"Failure recovery model for the clone (a model id enabled for its runner, see list_runners models[]); empty or null = CLI default; omit to inherit the source's.",
 				},
+				effort: {
+					type: ["string", "null"],
+					description: `Reasoning effort for the clone's agent: ${EFFORT_LEVELS_HINT}. Empty or null = CLI default; omit to inherit the source's (same runner only).`,
+				},
+				recoveryEffort: {
+					type: ["string", "null"],
+					description: `Reasoning effort for the clone's Failure recovery: ${EFFORT_LEVELS_HINT}. Empty or null = CLI default; omit to inherit the source's (same runner only).`,
+				},
 				sandbox: { type: "string", enum: SANDBOXES },
 				image: { type: "string" },
 				permissionMode: { type: "string", enum: [...PERMISSION_MODES, ""] },
@@ -588,10 +639,12 @@ const TOOLS = [
 		run: async (a) => {
 			const id = enc(a.workflowId);
 			if (a.name) return hubJson("POST", `/api/workflows/${id}/clone`, cloneWorkflowBody(a));
-			// No form fields: a plain copy, still carrying an explicit recovery model
-			// and the operator's yes to its standalone steps when they were given.
+			// No form fields: a plain copy, still carrying an explicit recovery model,
+			// explicit efforts and the operator's yes to its standalone steps when
+			// they were given.
 			const body = omitUndefined({
 				recoveryModel: a.recoveryModel !== undefined ? (a.recoveryModel === null ? "" : String(a.recoveryModel)) : undefined,
+				...cloneEffortFields(a),
 				acceptBypassRisk: a.acceptBypassRisk === true ? true : undefined,
 				milestoneId: a.milestoneId ? String(a.milestoneId) : undefined,
 			});
@@ -967,7 +1020,7 @@ const TOOLS = [
 	{
 		name: "edit_step",
 		description:
-			"Edit a pending step (same fields as the step editor, Failure recovery included). description is required; the optional fields you omit (recoverOnFailure and maxRecoveries among them) keep their stored values. Refused while a Failure recovery runs on the workflow. A pending step may switch its kind; leaving \"standalone\" clears its four settings. A standalone step that asks for more privileges than its workflow has is refused, also when only its text changes, unless acceptBypassRisk is true, which you may send only after the operator explicitly agreed.",
+			"Edit a pending step (same fields as the step editor, Failure recovery included). description is required; the optional fields you omit (recoverOnFailure and maxRecoveries among them) keep their stored values. Refused while a Failure recovery runs on the workflow. A pending step may switch its kind; leaving \"standalone\" clears its settings (standaloneEffort included). A standalone step that asks for more privileges than its workflow has is refused, also when only its text changes, unless acceptBypassRisk is true, which you may send only after the operator explicitly agreed.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -1114,6 +1167,35 @@ const TOOLS = [
 		},
 		run: async (a) =>
 			hubJson("PATCH", `/api/workflows/${enc(a.workflowId)}/recovery-model`, { recoveryModel: modelValue(a) }),
+	},
+	{
+		name: "set_workflow_effort",
+		description: `Change the reasoning effort the workflow's agent runs with (PATCH /api/workflows/:id/effort). For a Target's planner, this is the planner's effort. effort: ${EFFORT_LEVELS_HINT}; or null for the CLI default. Applies from the next step on; refused while a step runs, like set_workflow_model. The model is left as it is.`,
+		inputSchema: {
+			type: "object",
+			properties: {
+				workflowId: { type: "string" },
+				effort: { type: ["string", "null"], description: "A level of the workflow's agent, or null for the CLI default" },
+			},
+			required: ["workflowId", "effort"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("PATCH", `/api/workflows/${enc(a.workflowId)}/effort`, { effort: effortValue(a) }),
+	},
+	{
+		name: "set_recovery_effort",
+		description: `Set the reasoning effort the workflow's Failure recovery agent runs with (PATCH /api/workflows/:id/recovery-effort). It never inherits the workflow's effort: null is the CLI default. effort: ${EFFORT_LEVELS_HINT}. Refused while a Failure recovery runs, like set_recovery_model.`,
+		inputSchema: {
+			type: "object",
+			properties: {
+				workflowId: { type: "string" },
+				effort: { type: ["string", "null"], description: "A level of the workflow's agent, or null for the CLI default" },
+			},
+			required: ["workflowId", "effort"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson("PATCH", `/api/workflows/${enc(a.workflowId)}/recovery-effort`, { recoveryEffort: effortValue(a) }),
 	},
 	{
 		name: "open_step_terminal",

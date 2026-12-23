@@ -25,6 +25,7 @@ import { dbFile, ensureTargetDirSecure, type ConversationReportMode } from "./co
 import type { ProgressKind } from "./progress.ts";
 import { redactSecrets, registerSecret } from "./redact.ts";
 import type { ScheduleSpec } from "./schedule.ts";
+import { normalizeEffort } from "./effort.ts";
 
 /**
  * `waiting` is the manual-review hold: a step of the workflow finished its work
@@ -104,12 +105,14 @@ export function unknownStepKind(value: unknown): string {
 	return `unknown step kind ${JSON.stringify(value) ?? String(value)} (this hub has: ${STEP_KINDS.join(", ")})`;
 }
 
-/** The four settings a standalone step may override; null = inherited from the workflow (see standalone.ts). */
+/** The settings a standalone step may override; null = inherited from the workflow (see standalone.ts). */
 export interface StandaloneFields {
 	standaloneRunner: string | null;
 	standaloneModel: string | null;
 	standalonePermissionMode: string | null;
 	standaloneSandbox: string | null;
+	/** Its reasoning effort (effort.ts); like the model, inherited only while it runs the workflow's agent. */
+	standaloneEffort: string | null;
 }
 
 /**
@@ -247,6 +250,13 @@ export interface Workflow {
 	 * workflow's second awb hook, `<agentName>-recovery` (see recovery.ts).
 	 */
 	recoveryModel: string | null;
+	/**
+	 * The reasoning effort the Failure recovery agent runs with (one of the
+	 * runner's levels, effort.ts), or null for the CLI's default. Never the
+	 * workflow's own effort, which recovery does not inherit (contract row E3).
+	 * Applied to the recovery hook next to `recoveryModel`.
+	 */
+	recoveryEffort: string | null;
 	/** `local` for operator-created workflows; `remote` when created by the sync agent from a server command. */
 	origin: WorkflowOrigin;
 	/** Server-side workflow id when `origin === "remote"`. */
@@ -350,6 +360,12 @@ export interface Step {
 	standalonePermissionMode: string | null;
 	/** Where a standalone step runs: `host` or `docker`. Null = inherited. */
 	standaloneSandbox: string | null;
+	/**
+	 * A standalone step's own reasoning effort, for its effective agent. Null =
+	 * inherited: the workflow's effort when the step runs the workflow's agent,
+	 * none (the CLI default) with another agent.
+	 */
+	standaloneEffort: string | null;
 	/**
 	 * What this step has for the main conversation, waiting to be prepended to the
 	 * NEXT agent step's prompt: the summary of a command step's last run, or a
@@ -911,6 +927,9 @@ export function open(): DatabaseSync {
 	addColumn("standalone_model", "standalone_model TEXT");
 	addColumn("standalone_permission_mode", "standalone_permission_mode TEXT");
 	addColumn("standalone_sandbox", "standalone_sandbox TEXT");
+	// Reasoning effort (effort.ts). NULL = inherited, which is what a step from
+	// before efforts existed did: it ran with whatever the CLI was configured with.
+	addColumn("standalone_effort", "standalone_effort TEXT");
 	// Failure recovery (recovery.ts). DEFAULT 0 / 1 / 0: an upgraded row is a step
 	// with the toggle off — it fails exactly as before — and an unused budget.
 	addColumn("recover_on_failure", "recover_on_failure INTEGER NOT NULL DEFAULT 0");
@@ -937,6 +956,9 @@ export function open(): DatabaseSync {
 	addWorkflowColumn("conversation_context", "conversation_context TEXT");
 	// Failure recovery's model. NULL = the CLI's default model.
 	addWorkflowColumn("recovery_model", "recovery_model TEXT");
+	// Failure recovery's reasoning effort. NULL = the CLI's default, which is
+	// what every recovery from before efforts existed ran with.
+	addWorkflowColumn("recovery_effort", "recovery_effort TEXT");
 	// Nullable with no default: an existing DB upgrades to "this workflow adopted
 	// no conversation", which is what every workflow created before this existed
 	// did.
@@ -1188,6 +1210,7 @@ function rowToWorkflow(row: Record<string, unknown>): Workflow {
 		statusManual: Number(row.status_manual ?? 0) === 1,
 		statusManualAt: row.status_manual_at == null ? null : String(row.status_manual_at),
 		recoveryModel: nullableString(row.recovery_model),
+		recoveryEffort: nullableString(row.recovery_effort),
 		origin: row.origin === "remote" ? "remote" : "local",
 		remoteId: row.remote_id == null ? null : String(row.remote_id),
 		remoteSyncedAt: row.remote_synced_at == null ? null : String(row.remote_synced_at),
@@ -1285,6 +1308,7 @@ export function insertWorkflow(input: {
 		statusManual: false,
 		statusManualAt: null,
 		recoveryModel: null,
+		recoveryEffort: null,
 		origin,
 		remoteId,
 		remoteSyncedAt,
@@ -2032,6 +2056,7 @@ function rowToStep(row: Record<string, unknown>): Step {
 		standaloneModel: nullableString(row.standalone_model),
 		standalonePermissionMode: nullableString(row.standalone_permission_mode),
 		standaloneSandbox: nullableString(row.standalone_sandbox),
+		standaloneEffort: nullableString(row.standalone_effort),
 		pendingReport: row.pending_report == null ? null : String(row.pending_report),
 		pendingReportDelivered: Number(row.pending_report_delivered ?? 0) === 1,
 		orderIndex: Number(row.order_index),
@@ -2172,6 +2197,7 @@ export function insertStep(
 		standaloneModel: standalone.standaloneModel ?? null,
 		standalonePermissionMode: standalone.standalonePermissionMode ?? null,
 		standaloneSandbox: standalone.standaloneSandbox ?? null,
+		standaloneEffort: standalone.standaloneEffort ?? null,
 		pendingReport: null,
 		pendingReportDelivered: false,
 		orderIndex,
@@ -2206,8 +2232,8 @@ export function insertStep(
 	};
 	database
 		.prepare(
-			`INSERT INTO steps (id, workflow_id, kind, order_index, description, status, callback_token, created_at, acceptance_criteria, manual_review, use_subagent, max_retries, retry_interval_seconds, selected, pipeline_id, pipeline_inputs, on_success_task, on_failure_task, recover_on_failure, max_recoveries, standalone_runner, standalone_model, standalone_permission_mode, standalone_sandbox)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO steps (id, workflow_id, kind, order_index, description, status, callback_token, created_at, acceptance_criteria, manual_review, use_subagent, max_retries, retry_interval_seconds, selected, pipeline_id, pipeline_inputs, on_success_task, on_failure_task, recover_on_failure, max_recoveries, standalone_runner, standalone_model, standalone_permission_mode, standalone_sandbox, standalone_effort)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.run(
 			step.id,
@@ -2234,6 +2260,7 @@ export function insertStep(
 			step.standaloneModel,
 			step.standalonePermissionMode,
 			step.standaloneSandbox,
+			step.standaloneEffort,
 		);
 	registerSecret(step.callbackToken);
 	return step;
@@ -2387,6 +2414,7 @@ export function updateStepKind(
 			 standalone_model = CASE WHEN ? = 'standalone' THEN standalone_model ELSE NULL END,
 			 standalone_permission_mode = CASE WHEN ? = 'standalone' THEN standalone_permission_mode ELSE NULL END,
 			 standalone_sandbox = CASE WHEN ? = 'standalone' THEN standalone_sandbox ELSE NULL END,
+			 standalone_effort = CASE WHEN ? = 'standalone' THEN standalone_effort ELSE NULL END,
 			 pending_report = CASE WHEN kind = 'standalone' AND ? <> 'standalone' THEN NULL ELSE pending_report END
 			 WHERE id = ?`,
 		)
@@ -2401,15 +2429,16 @@ export function updateStepKind(
 			kind,
 			kind,
 			kind,
+			kind,
 			id,
 		);
 }
 
-/** Writes a standalone step's four settings. A no-op on any other kind. */
+/** Writes a standalone step's settings. A no-op on any other kind. */
 export function updateStepStandalone(id: string, fields: StandaloneFields): void {
 	open()
 		.prepare(
-			`UPDATE steps SET standalone_runner = ?, standalone_model = ?, standalone_permission_mode = ?, standalone_sandbox = ?
+			`UPDATE steps SET standalone_runner = ?, standalone_model = ?, standalone_permission_mode = ?, standalone_sandbox = ?, standalone_effort = ?
 			 WHERE id = ? AND kind = 'standalone'`,
 		)
 		.run(
@@ -2417,6 +2446,7 @@ export function updateStepStandalone(id: string, fields: StandaloneFields): void
 			fields.standaloneModel,
 			fields.standalonePermissionMode,
 			fields.standaloneSandbox,
+			fields.standaloneEffort,
 			id,
 		);
 }
@@ -2523,6 +2553,13 @@ export function setWorkflowRecoveryModel(id: string, model: string | null): void
 	open()
 		.prepare("UPDATE workflows SET recovery_model = ?, updated_at = ? WHERE id = ?")
 		.run(model, new Date().toISOString(), id);
+}
+
+/** Sets (null or empty clears) a workflow's Failure recovery effort. The level is validated by the caller (effort.ts). */
+export function setWorkflowRecoveryEffort(id: string, effort: string | null): void {
+	open()
+		.prepare("UPDATE workflows SET recovery_effort = ?, updated_at = ? WHERE id = ?")
+		.run(normalizeEffort(effort), new Date().toISOString(), id);
 }
 
 // --- Failure recovery attempts (recovery.ts) ---------------------------------
@@ -3754,6 +3791,7 @@ function normalizeTemplateSteps(steps: unknown): TemplateStep[] {
 							standaloneModel: setting(obj.standaloneModel),
 							standalonePermissionMode: setting(obj.standalonePermissionMode),
 							standaloneSandbox: setting(obj.standaloneSandbox),
+							standaloneEffort: setting(obj.standaloneEffort),
 						}
 					: {}),
 				acceptanceCriteria: kind === "command" ? null : acceptanceCriteria,

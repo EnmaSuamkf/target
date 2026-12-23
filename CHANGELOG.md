@@ -11,6 +11,49 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Reasoning effort per workflow, planner, Failure recovery and standalone
+  step.** Every model picker now has an Effort picker beside it, and the agent
+  starts with that level. Levels per agent (`hub/effort.ts`, returned as
+  `efforts` by `GET /api/runners` with or without `?models=1`): `claude` and
+  `codex` take `low`, `medium`, `high`, `xhigh`, `max`; `copilot` takes `none`,
+  `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; `cursor` and `free-code`
+  take none, because their CLIs take the effort inside the model id (Cursor:
+  `claude-opus-4-8[effort=high]`), added as a custom model. The empty choice is
+  **CLI default**: no flag is sent, so the agent runs with whatever the CLI on
+  that machine is configured with, and changing that configuration changes every
+  workflow without an effort of its own. Fields: `effort` (stored on the
+  workflow's hook) and `recoveryEffort` on a workflow, `standaloneEffort` on a
+  standalone step (inherited only while it runs the workflow's agent; Failure
+  recovery never inherits the workflow's effort). New routes
+  `PATCH /api/workflows/:id/effort` and `PATCH /api/workflows/:id/recovery-effort`
+  (same permission and "not while a step runs" answers as the model routes);
+  `POST /api/workflows`, the clone route and the step routes take the fields,
+  and a level the agent does not have is a `400` that names the allowed levels.
+  New MCP tools `set_workflow_effort` and `set_recovery_effort`, the fields on
+  `create_workflow`, `clone_workflow`, `add_step`, `edit_step` and template
+  steps, and `efforts` in `list_runners`; the CLI takes `--effort`. The Failure
+  recovery API and prompt take `standaloneEffort` where they take
+  `standaloneModel`. Clones keep the efforts on the same agent and drop them on
+  another, scheduled runs keep them, templates and bundles keep
+  `standaloneEffort` (an older bundle still imports). target-server receives and
+  sends `recovery_effort` and `standalone_effort` wherever `recovery_model` and
+  `standalone_model` travel (absent = unchanged, `null` = cleared). The web UI
+  has the Effort picker on the New workflow / Clone form, beside the Model and
+  the Recovery model on the workflow page, and in the standalone step fields
+  and the template editor; the Target page shows the planner's effort. A hub
+  build served by an older hub shows no picker and sends no effort. Needs an
+  agent-webhook-bridge that lists `effort` in the `capabilities` of
+  `GET /health`; with an older one the run goes on without it and the step gets
+  one note saying so. The bundled skills are now **version 17** (installed copies
+  of version 16 are rewritten): create-workflow asks for the effort right after
+  the model, the recovery effort after the recovery model and each standalone
+  step's effort, with the live levels and skipped when the agent has none;
+  target asks for the planner's effort; build-workflow asks for it with the
+  agents and for the PR review (sent as `standaloneEffort`) and, in autonomous
+  mode, uses what the memory or the Target says, otherwise the CLI default;
+  target-workflows documents the fields and tools. See
+  [`docs/runners.md`](docs/runners.md#choosing-the-reasoning-effort).
+
 - **Target memory.** The operator's standing rules for Target workflows
   (agent settings, which template or pipeline fills each role, what to do when
   one is missing, lessons, per-project notes) now live in the hub, in

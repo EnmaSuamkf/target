@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { listHostCapabilities } from "../api/client.ts";
 import type { RunnerModel, Workflow } from "../api/types.ts";
+import { useHostRunners } from "../hooks/useHostCapabilities.ts";
+import {
+	CLI_DEFAULT_EFFORT,
+	effortControl,
+	effortLevels,
+	effortOptions,
+	effortValue,
+	workflowHasEffort,
+	workflowHasRecoveryEffort,
+} from "../lib/effort.ts";
 import styles from "./WorkflowModelFact.module.css";
 
 /**
@@ -17,6 +27,14 @@ import styles from "./WorkflowModelFact.module.css";
  * Failure recovery agent runs with (its own `<agentName>-recovery` hook, same
  * runner). Same options, same source; it is saved through the recovery-model
  * route by the caller's `onSave`.
+ *
+ * Beside the model sits its Effort: "CLI default" and the levels GET
+ * /api/runners returns for the workflow's agent (that request is the cheap one,
+ * it never reads a CLI's config). For an agent without levels (Cursor,
+ * free-code) one line says that the effort goes in the model id. An older hub
+ * returns neither the levels nor the workflow's effort: then nothing is drawn.
+ * The effort has its own draft and its own Save, so saving one never resets an
+ * unsaved choice in the other.
  */
 export function WorkflowModelFact({
 	className,
@@ -26,6 +44,7 @@ export function WorkflowModelFact({
 	disabled,
 	disabledTitle,
 	onSave,
+	onSaveEffort,
 }: {
 	className?: string | undefined;
 	/** Which of the workflow's two models this edits. */
@@ -36,11 +55,22 @@ export function WorkflowModelFact({
 	disabled: boolean;
 	disabledTitle?: string | undefined;
 	onSave: (model: string) => Promise<boolean>;
+	/** Saves this model's effort ("" = CLI default). Absent: no Effort picker. */
+	onSaveEffort?: ((effort: string) => Promise<boolean>) | undefined;
 }): React.JSX.Element {
 	const isRecovery = kind === "recovery";
 	const stored = (isRecovery ? workflow.recoveryModel : workflow.model) ?? "";
 	const label = isRecovery ? "Recovery model" : "Model";
 	const selectId = `${isRecovery ? "recovery-model" : "model"}-${workflow.id}`;
+	// The effort beside it: the levels of the workflow's agent, from GET /api/runners.
+	const runners = useHostRunners();
+	const hasEffort = onSaveEffort !== undefined && (isRecovery ? workflowHasRecoveryEffort(workflow) : workflowHasEffort(workflow));
+	const effortStored = effortValue(isRecovery ? workflow.recoveryEffort : workflow.effort);
+	const effort = hasEffort ? effortControl(effortLevels(runners, workflow.harness), workflow.harness) : ({ kind: "none" } as const);
+	const effortLabel = isRecovery ? "Recovery effort" : "Effort";
+	const effortId = `${isRecovery ? "recovery-effort" : "effort"}-${workflow.id}`;
+	const [effortDraft, setEffortDraft] = useState(effortStored);
+	const [savingEffort, setSavingEffort] = useState(false);
 	const [enabled, setEnabled] = useState<RunnerModel[]>([]);
 	// Until the list lands, the stored id is shown plainly rather than as "not enabled".
 	const [loaded, setLoaded] = useState(false);
@@ -90,6 +120,13 @@ export function WorkflowModelFact({
 	useEffect(() => {
 		setDraft(stored);
 	}, [workflow.id, stored]);
+
+	// The same for the effort, on its own: a save of the model leaves this draft
+	// alone, and the other way round.
+	useEffect(() => {
+		setEffortDraft(effortStored);
+	}, [workflow.id, effortStored]);
+	const effortDirty = effortDraft !== effortStored;
 
 	const storedNotEnabled = stored !== "" && !enabled.some((m) => m.id === stored);
 	const grandfathered = storedNotEnabled ? stored : null;
@@ -167,11 +204,70 @@ export function WorkflowModelFact({
 			{!loaded && !listError && (
 				<p className="hint">List models to choose one enabled in Settings. Until then this stays on the saved value.</p>
 			)}
+			{effort.kind === "picker" && (
+				<>
+					<label className={styles.label} htmlFor={effortId}>
+						{effortLabel}
+					</label>
+					<div className={styles.row} data-workflow-effort={isRecovery ? "recovery" : "workflow"}>
+						<select
+							id={effortId}
+							className="select"
+							value={effortDraft}
+							disabled={disabled || locked || savingEffort}
+							title={disabledTitle}
+							aria-describedby={`${effortId}-hint`}
+							onChange={(ev) => setEffortDraft(ev.target.value)}
+						>
+							<option value="">{CLI_DEFAULT_EFFORT}</option>
+							{effortOptions(effort.levels, effortDraft).map((level) => (
+								<option key={level} value={level}>
+									{level}
+								</option>
+							))}
+						</select>
+						<button
+							type="button"
+							className="btn btn--sm btn--primary"
+							disabled={disabled || locked || savingEffort || !effortDirty}
+							title={disabledTitle}
+							aria-label={isRecovery ? "Save recovery effort" : "Save effort"}
+							onClick={() => {
+								void (async () => {
+									setSavingEffort(true);
+									try {
+										await onSaveEffort?.(effortDraft);
+									} finally {
+										setSavingEffort(false);
+									}
+								})();
+							}}
+						>
+							{savingEffort ? "Saving…" : "Save"}
+						</button>
+					</div>
+					<p className="hint" id={`${effortId}-hint`}>
+						{isRecovery
+							? "How much the recovery agent reasons. CLI default never takes the workflow's effort: it is what the agent's CLI is configured with."
+							: "How much the agent reasons. CLI default is what the agent's CLI is configured with. Applies from the next step."}
+					</p>
+				</>
+			)}
+			{effort.kind === "explain" && (
+				<p className="hint" data-workflow-effort-explain>
+					<span className={styles.label}>{effortLabel}: </span>
+					{effort.text}
+				</p>
+			)}
 			{locked && (
 				<p className="hint">
 					{isRecovery
-						? "A recovery or a step is running. Change the recovery model once it finishes."
-						: "A step is running. Change the model once it finishes."}
+						? effort.kind === "picker"
+							? "A recovery or a step is running. Change the recovery model or effort once it finishes."
+							: "A recovery or a step is running. Change the recovery model once it finishes."
+						: effort.kind === "picker"
+							? "A step is running. Change the model or the effort once it finishes."
+							: "A step is running. Change the model once it finishes."}
 				</p>
 			)}
 			{!isRecovery && workflow.lastSessionId && (

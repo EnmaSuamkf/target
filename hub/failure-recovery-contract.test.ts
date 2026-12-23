@@ -69,7 +69,7 @@ const { createServer } = await import("./server.ts");
 const { buildTemplateBundle, importTemplateBundle } = await import("./template-bundle.ts");
 const { executeSyncCommand, resetSyncExecutorState, pendingSyncEvents } = await import("./sync.ts");
 type SyncCommand = import("./sync.ts").SyncCommand;
-const { addStep, createWorkflow, onStepResult, startWorkflow } = await import("./workflow.ts");
+const { addStep, createWorkflow, onStepResult, startWorkflow, updateWorkflowRecoveryEffort } = await import("./workflow.ts");
 
 const cfg = loadConfig();
 const log = (_message: string) => {};
@@ -564,4 +564,86 @@ test("remote workflow.create applies recovery_model (and reports it); create_wit
 			["does not", false, 1],
 		],
 	);
+});
+
+// ---------------------------------------------------------------------------------
+// Agent effort, contract row E5: recovery_effort travels wherever recovery_model
+// does, in both directions. Absent = unchanged, null = cleared.
+// ---------------------------------------------------------------------------------
+
+test("remote workflow.create applies recovery_effort and reports it; absent and null are none; a level the agent lacks is refused", async () => {
+	resetSyncExecutorState();
+	const remoteId = nextRemoteId();
+	await executeSyncCommand(
+		command("workflow.create", { name: "remote recovery effort", agent: "claude", recovery_model: "sonnet", recovery_effort: "max" }, remoteId),
+		cfg,
+	);
+	const workflow = getWorkflowByRemoteId(remoteId)!;
+	assert.equal(workflow.recoveryEffort, "max");
+	assert.equal(workflow.recoveryModel, "sonnet", "the two travel together");
+	assert.equal(readHooks()[`${workflow.agentName}-recovery`]?.effort, "max", "the recovery hook has it");
+	assert.equal(readHooks()[workflow.agentName]?.effort, undefined, "never the workflow's own");
+	const announced = pendingSyncEvents().find((e) => e.type === "workflow.created" && e.remote_id === remoteId)!;
+	assert.equal(announced.payload.recovery_effort, "max", "hub → server: the created event carries it");
+	assert.equal(events(workflow.id, "workflow.created")[0]!.recovery_effort, "max");
+
+	// Sent again: the workflow that exists answers, unchanged.
+	await executeSyncCommand(command("workflow.create", { name: "remote recovery effort", agent: "claude" }, remoteId), cfg);
+	assert.equal(getWorkflowByRemoteId(remoteId)!.recoveryEffort, "max", "a payload without it leaves it alone");
+
+	for (const [label, payload] of [
+		["absent", {}],
+		["null", { recovery_effort: null }],
+		["empty", { recovery_effort: "" }],
+	] as const) {
+		const id = nextRemoteId();
+		await executeSyncCommand(command("workflow.create", { name: `remote ${label} recovery effort`, ...payload }, id), cfg);
+		assert.equal(getWorkflowByRemoteId(id)!.recoveryEffort, null, label);
+		assert.equal(pendingSyncEvents().find((e) => e.type === "workflow.created" && e.remote_id === id)!.payload.recovery_effort, null, label);
+	}
+
+	for (const [payload, message] of [
+		[{ agent: "claude", recovery_effort: "minimal" }, /invalid recovery_effort "minimal" for claude \(allowed: low, medium, high, xhigh, max\)/],
+		[{ agent: "cursor", recovery_effort: "high" }, /cursor has no effort levels: its effort goes in the model id/],
+		[{ agent: "claude", recovery_effort: 3 }, /invalid recovery_effort/],
+	] as const) {
+		const badId = nextRemoteId();
+		await assert.rejects(executeSyncCommand(command("workflow.create", { name: "bad effort", ...payload }, badId), cfg), message);
+		assert.equal(getWorkflowByRemoteId(badId), null, "nothing is created");
+	}
+
+	const withSteps = nextRemoteId();
+	await executeSyncCommand(
+		command(
+			"workflow.create_with_steps",
+			{ name: "remote with steps", agent: "copilot", recovery_effort: "minimal", steps: [{ step_key: "a", description: "first" }] },
+			withSteps,
+		),
+		cfg,
+	);
+	assert.equal(getWorkflowByRemoteId(withSteps)!.recoveryEffort, "minimal", "create_with_steps carries it too, checked against its agent");
+});
+
+test("recovery_effort on every workflow event and plan: created, updated when it changes, cleared as an explicit null", () => {
+	const workflow = createWorkflow(`recovery effort events ${Date.now()}`, { workdir: freshWorkdir(), runner: "claude", recoveryEffort: "high" });
+	assert.equal(events(workflow.id, "workflow.created")[0]!.recovery_effort, "high");
+	addStep(workflow.id, "a step");
+	assert.equal(lastPlan(workflow.id).recovery_effort, "high");
+
+	updateWorkflowRecoveryEffort(workflow.id, "low");
+	assert.equal(events(workflow.id, "workflow.updated").at(-1)!.recovery_effort, "low");
+	addStep(workflow.id, "another step");
+	assert.equal(lastPlan(workflow.id).recovery_effort, "low");
+
+	updateWorkflowRecoveryEffort(workflow.id, null);
+	const cleared = events(workflow.id, "workflow.updated").at(-1)!;
+	assert.ok("recovery_effort" in cleared, "a clear is sent, not left out");
+	assert.equal(cleared.recovery_effort, null);
+	addStep(workflow.id, "a third step");
+	const plan = lastPlan(workflow.id);
+	assert.ok("recovery_effort" in plan);
+	assert.equal(plan.recovery_effort, null);
+
+	const plain = createWorkflow(`no recovery effort ${Date.now()}`, { workdir: freshWorkdir(), runner: "claude" });
+	assert.equal(events(plain.id, "workflow.created")[0]!.recovery_effort, null);
 });

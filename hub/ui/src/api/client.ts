@@ -1285,6 +1285,34 @@ export async function updateWorkflowRecoveryModel(workflowId: string, recoveryMo
 	return data.workflow;
 }
 
+/**
+ * Sets the reasoning effort the workflow's agent runs with (empty string = the
+ * CLI default; the hub stores null). Applies from its next spawn; the model is
+ * left as it is.
+ */
+export async function updateWorkflowEffort(workflowId: string, effort: string): Promise<Workflow> {
+	const data = await request<{ workflow: Workflow }>(`/api/workflows/${workflowId}/effort`, {
+		method: "PATCH",
+		admin: true,
+		body: json({ effort: effort === "" ? null : effort }),
+	});
+	return data.workflow;
+}
+
+/**
+ * Sets the reasoning effort of the workflow's Failure recovery (empty string =
+ * the CLI default, never the workflow's own effort). The hub keeps its
+ * `<agentName>-recovery` hook in step with it.
+ */
+export async function updateWorkflowRecoveryEffort(workflowId: string, recoveryEffort: string): Promise<Workflow> {
+	const data = await request<{ workflow: Workflow }>(`/api/workflows/${workflowId}/recovery-effort`, {
+		method: "PATCH",
+		admin: true,
+		body: json({ recoveryEffort: recoveryEffort === "" ? null : recoveryEffort }),
+	});
+	return data.workflow;
+}
+
 /** The workflow's Failure recovery history, oldest first. */
 export async function listRecoveries(workflowId: string): Promise<Recovery[]> {
 	const data = await request<{ recoveries: Recovery[] }>(`/api/workflows/${workflowId}/recoveries`, { admin: true });

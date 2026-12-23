@@ -20,31 +20,50 @@ the step runs again.
 | `maxRecoveries` | step | `1` | How many recoveries this step may use (integer ≥ 0). |
 | `recoveryCount` | step | `0` | How many it already used. Owned by the hub; reset only by **Start over** (`restartWorkflow`). |
 | `recoveryModel` | workflow | `null` | The model the recovery agent runs with. `null` = the CLI's default model. |
+| `recoveryEffort` | workflow | `null` | The reasoning effort the recovery agent runs with: a level of the workflow's agent (`efforts` of `GET /api/runners`). `null` = the CLI default, i.e. whatever the CLI on that machine is configured with. It is **never** the workflow's own effort. |
 
 - **UI:** the add-step dialog and the step editor have the **Recover on
   failure** switch and a **Max recoveries** field (active only while the switch
   is on). The workflow page has a **Recovery model** selector next to the
   **Model** one, offering *CLI default* plus the runner's enabled models
-  (Settings > Agent models). Template steps carry the same two fields.
+  (Settings > Agent models), and a **Recovery effort** picker beside it
+  offering *CLI default* plus the runner's levels (for Cursor and free-code, a
+  line saying that the effort goes in the model id). Template steps carry the
+  same two fields.
 - **HTTP API (admin token):** `POST /api/workflows/:id/steps` and
   `PATCH /api/workflows/:id/steps/:stepId` accept `recoverOnFailure` (boolean)
   and `maxRecoveries` (integer ≥ 0; anything else is `400`); an edit that omits
   them keeps the stored values. `POST /api/workflows` and the clone route accept
-  `recoveryModel`; `PATCH /api/workflows/:id/recovery-model` with
-  `{"recoveryModel": "<id>" | null}` changes it (an id the runner has not
-  enabled is `400`).
+  `recoveryModel` and `recoveryEffort`; `PATCH /api/workflows/:id/recovery-model`
+  with `{"recoveryModel": "<id>" | null}` changes the model (an id the runner
+  has not enabled is `400`), and `PATCH /api/workflows/:id/recovery-effort`
+  with `{"recoveryEffort": "<level>" | null}` the effort (a level the runner
+  does not take is `400`, naming the allowed ones). Both are refused while a
+  recovery runs, and changing one keeps the other.
 - **MCP:** `add_step` / `edit_step` (`recoverOnFailure`, `maxRecoveries`),
-  `create_workflow` / `clone_workflow` (`recoveryModel`), `set_recovery_model`,
-  `set_workflow_model`, `reopen_step`.
+  `create_workflow` / `clone_workflow` (`recoveryModel`, `recoveryEffort`),
+  `set_recovery_model`, `set_recovery_effort`, `set_workflow_model`,
+  `set_workflow_effort`, `reopen_step`.
 - **Templates, bundles, clone and target-server** keep the fields: a template
   stores them per step, an exported bundle carries them (an older bundle reads
   the defaults), applying a template seeds them, cloning copies them (not the
-  used count) and the recovery model, and the remote commands of
-  target-server (`step.add`, `step.edit`, `workflow.create`) accept
-  `recover_on_failure`, `max_recoveries` and `recovery_model`.
+  used count) and the recovery model and effort (the effort only while the
+  clone keeps the agent), and the remote commands of target-server
+  (`step.add`, `step.edit`, `workflow.create`) accept `recover_on_failure`,
+  `max_recoveries`, `recovery_model` and `recovery_effort`.
 
 Pick a recovery model **stronger** than the workflow's: it has to understand a
-failure and rewrite the plan, often a harder job than the step itself.
+failure and rewrite the plan, often a harder job than the step itself. For the
+same reason, a high recovery effort (`high` or `xhigh`) is usually worth it.
+The recovery effort is a level of the workflow's agent: `claude` and `codex`
+take `low`, `medium`, `high`, `xhigh`, `max`; `copilot` takes `none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, `max`; `cursor` and `free-code`
+take none, because their effort goes inside the model id (Cursor:
+`claude-opus-4-8[effort=high]`), so their recovery effort can only be the CLI
+default; give such a workflow a recovery model id that carries the effort.
+Leaving it empty does **not** reuse the workflow's effort: the recovery agent
+then runs with whatever its CLI is configured with on that machine, and changing
+that configuration changes it.
 
 ## What triggers a recovery
 
@@ -88,7 +107,9 @@ quota_wait](quota.md#dispatch-gate-and-quota_wait).
    `action: "started"` and the failure reason is emitted.
 2. The hub creates or refreshes a second awb hook, `<agentName>-recovery`: a
    copy of the workflow's hook (same runner, workdir, sandbox block and
-   permission mode) with `model` set to the recovery model. The recovery job
+   permission mode) with `model` set to the recovery model and `effort` set to
+   the recovery effort. The workflow's own `effort` is never copied: without a
+   recovery effort the recovery hook has none. The recovery job
    goes to that hook in a **new session**: it does not resume the workflow's
    conversation.
 3. The recovery agent's prompt names the workflow, the failed step, the kind
@@ -124,8 +145,11 @@ steps, or code:
 
 - the failed step and any pending step: `description`, `acceptanceCriteria`,
   `maxRetries`, `retryIntervalSeconds`, `useSubagent`, `manualReview`,
-  `recoverOnFailure`, `maxRecoveries`, and for command steps `pipelineInputs`,
-  `onSuccessTask`, `onFailureTask` (a step's kind and pipeline cannot change);
+  `recoverOnFailure`, `maxRecoveries`, for command steps `pipelineInputs`,
+  `onSuccessTask`, `onFailureTask`, and for standalone steps
+  `standaloneRunner`, `standaloneModel`, `standalonePermissionMode`,
+  `standaloneSandbox` and `standaloneEffort` (under the same rules as when the
+  operator sets them; a step's kind and pipeline cannot change);
 - add a step (it always runs without a subagent: `useSubagent` is stored as
   `false`, and `true` is refused with a `400`), delete a pending step, move a
   pending step;
@@ -213,8 +237,12 @@ background at all, and at the end of every standalone step's prompt. It names th
   - `workflow.status_changed` with `to: "recovering"` (and back to `running` or
     `failed`);
   - `workflow.plan` snapshots carry per step `recover_on_failure`,
-    `max_recoveries`, `recovery_count`, and `recovery_model` for the workflow;
-    `workflow.created` / `workflow.updated` carry `recovery_model`.
+    `max_recoveries`, `recovery_count`, and `recovery_model` and
+    `recovery_effort` for the workflow; `workflow.created` / `workflow.updated`
+    carry `recovery_model` and `recovery_effort` (an explicit `null` when it is
+    cleared). A null `recovery_effort` (and a standalone step's null
+    `standalone_effort`) is left out of the persisted report digests, so the
+    upgrade that added them re-announces no workflow.
 - **Notifications.** The notifier that sends the manual-review ping
   (Settings > Notifications) also sends one when a recovery relaunches and one
   when it gives up, naming the workflow, the step, the reason and the changes.

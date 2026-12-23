@@ -47,7 +47,7 @@ Do not use one when the step has to know what the conversation knows. It
   template editor have a third kind, **Standalone**, next to Agent and Command.
 - **HTTP API:** `POST /api/workflows/:id/steps` and
   `PATCH /api/workflows/:id/steps/:stepId` accept `"kind": "standalone"` and the
-  four settings below.
+  five settings below.
 - **MCP:** `add_step`, `edit_step`, `create_template` and `update_template` take
   the same fields.
 
@@ -57,19 +57,20 @@ subagent: `useSubagent` is always `false`, and sending `true` is refused. It has
 no pipeline and no branch agents.
 
 A **pending** step can switch to or from standalone. Leaving standalone clears
-the four settings. Changing the kind, or any of the four, also clears the
+the five settings. Changing the kind, or any of the five, also clears the
 session the step had, so its next run starts fresh.
 
-## The four settings
+## The five settings
 
 Each one is a string, or `null`, which means **inherited from the workflow**.
-All four are `null` by default: a standalone step with no settings runs exactly
+All five are `null` by default: a standalone step with no settings runs exactly
 as the workflow does, only outside its conversation.
 
 | Field | Values |
 |---|---|
 | `standaloneRunner` | `claude`, `free-code`, `cursor`, `copilot` |
 | `standaloneModel` | a model id enabled for the agent that runs the step (Settings > Agent models) |
+| `standaloneEffort` | a reasoning-effort level of the agent that runs the step: `efforts` of `GET /api/runners` (see [runners](runners.md#choosing-the-reasoning-effort)) |
 | `standalonePermissionMode` | `readOnly`, `acceptEdits`, `auto`, `manual`, `dontAsk`, `plan`, `bypassPermissions` |
 | `standaloneSandbox` | `host`, `docker` |
 
@@ -82,13 +83,24 @@ How they are inherited:
 - **Model:** the step's value. Without one, the workflow's model, but only when
   the step runs the workflow's agent: a model id belongs to one agent. A step on
   another agent with no model of its own runs on that CLI's default.
+- **Effort:** the same rule as the model. The step's level, or else the
+  workflow's effort while the step runs the workflow's agent, because a level
+  belongs to one agent. The levels per agent: `claude` and `codex` take `low`,
+  `medium`, `high`, `xhigh`, `max`; `copilot` takes `none`, `minimal`, `low`,
+  `medium`, `high`, `xhigh`, `max`; `cursor` and `free-code` take none, because
+  their effort goes inside the model id (Cursor: `claude-opus-4-8[effort=high]`,
+  added as a custom model), so the hub refuses any `standaloneEffort` for them.
+  A step with no level of its own on another agent runs with the **CLI
+  default**: whatever that CLI is configured with on the machine, so changing
+  that configuration changes every step and workflow without an effort of its
+  own.
 - **Docker image:** the workflow's image when the workflow runs in docker on the
   same agent; otherwise the default image of the step's agent. It cannot be set
   per step.
 - **Working directory:** always the workflow's.
 
-Inheritance is resolved at **every dispatch**. Change the workflow's model and a
-step that inherits it follows; a step with its own model does not.
+Inheritance is resolved at **every dispatch**. Change the workflow's model (or
+effort) and a step that inherits it follows; a step with its own does not.
 
 Usage protection checks a standalone step's launch (and its judge and retries)
 against the quota of its **own** effective agent and model, not the
@@ -98,14 +110,16 @@ model belongs to that family. See [Dispatch gate and
 quota_wait](quota.md#dispatch-gate-and-quota_wait).
 
 On an edit, a setting you leave out keeps its value and `null` makes it
-inherited again. Step payloads return the four settings as they were set, plus
-`standaloneEffective` (`runner`, `model`, `permissionMode`, `sandbox`): what the
-step runs with once the inheritance is filled in.
+inherited again. Step payloads return the five settings as they were set, plus
+`standaloneEffective` (`runner`, `model`, `effort`, `permissionMode`,
+`sandbox`): what the step runs with once the inheritance is filled in.
 
 The hub answers `400` with the reason for an agent that is unknown, or not
 installed where the step would run on the host, a model that is not enabled for the agent that would run it, an
+effort level that agent does not take (the message names the allowed levels, or
+says that the effort goes in the model id for Cursor and free-code), an
 unknown permission mode or sandbox, a docker that is not available, or copilot
-in docker with no usable token. It also refuses any of the four fields on a step
+in docker with no usable token. It also refuses any of the five fields on a step
 of another kind.
 
 ## What it sees, and what it does not
@@ -252,6 +266,7 @@ made, and the workflow's agent fixes what the review found.
   "description": "Review src/search.ts and src/search.test.ts.\n\nThey add full-text search over the notes table. Look for bugs, missing edge cases (empty query, accents, very long input) and tests that would pass with broken code. Do not change any file.\n\nAnswer with a numbered list, most serious first: severity (high, medium or low), file and line, what is wrong, and what input shows it. If you find nothing, answer exactly: No findings.",
   "acceptanceCriteria": "The answer is either 'No findings' or a numbered list where every entry has a severity, a file and line that exist, and the input that shows the problem.",
   "standaloneModel": "opus",
+  "standaloneEffort": "high",
   "standalonePermissionMode": "readOnly",
   "maxRetries": 2,
   "retryIntervalSeconds": 15
@@ -277,30 +292,32 @@ step 1, and it has the review at the top of its prompt. Step 2 saw neither.
 - **Hook.** The step runs on its own awb hook,
   `<agentName>-standalone-<first 8 characters of the step id>`, a copy of the
   workflow's (same working directory, secret and prompt template) with the
-  step's agent, model, permissions and sandbox. It is created or refreshed at
+  step's agent, model, effort, permissions and sandbox. The effort is always
+  written from the step's effective one (or removed), never left as the copy of
+  the workflow's. It is created or refreshed at
   every dispatch, and removed when the step is deleted, changes kind, or its
   workflow is deleted.
 - **Code.** `hub/standalone.ts` (settings, inheritance, privileges, which hook
   and session a step is on), `hub/standalone-report.ts` (the output),
   `hub/runner.ts` (the prompt and the dispatch), `hub/awb.ts` (the hook).
-- **Templates, bundles, clones and scheduled runs** keep the kind and the four
-  settings. A template with a step of a kind this hub does not know is refused,
+- **Templates, bundles, clones and scheduled runs** keep the kind and the five
+  settings (a clone onto another agent drops the inherited model and effort). A template with a step of a kind this hub does not know is refused,
   not turned into an agent step.
 
 ## Events and target-server
 
-`step.started` of a standalone step carries `standalone: true`, and the `runner`
-and `model` it runs with. Its `usage.snapshot` and `conversation.snapshot`
+`step.started` of a standalone step carries `standalone: true`, and the `runner`,
+`model` and `effort` it runs with. Its `usage.snapshot` and `conversation.snapshot`
 describe its own session and agent.
 
 What target-server relies on, by its exact names:
 
 | Where | What |
 |---|---|
-| The plan snapshot (`workflow.plan`), per step | `kind: "standalone"`, `standalone_runner`, `standalone_model`, `standalone_permission_mode`, `standalone_sandbox` (string, or `null` = inherited). Other steps do not have the four keys. |
-| Remote commands `step.add` and `step.edit` | `kind: "standalone"` and the same four fields. On an edit, an omitted field is kept and `null` means inherited. A step that asks for more than its workflow, or an edit of one that already does, fails with an error the server receives. |
+| The plan snapshot (`workflow.plan`), per step | `kind: "standalone"`, `standalone_runner`, `standalone_model`, `standalone_permission_mode`, `standalone_sandbox`, `standalone_effort` (string, or `null` = inherited). Other steps do not have these keys. |
+| Remote commands `step.add` and `step.edit` | `kind: "standalone"` and the same five fields. On an edit, an omitted field is kept and `null` means inherited. A step that asks for more than its workflow, or an edit of one that already does, fails with an error the server receives. |
 | `capabilities.step_kinds`, in the sync register and heartbeat | `["task", "command", "standalone"]` |
-| Templates and bundles, per step | `kind: "standalone"`, `standaloneRunner`, `standaloneModel`, `standalonePermissionMode`, `standaloneSandbox` |
+| Templates and bundles, per step | `kind: "standalone"`, `standaloneRunner`, `standaloneModel`, `standalonePermissionMode`, `standaloneSandbox`, `standaloneEffort` (a bundle without it still imports: the steps inherit) |
 | `usage.snapshot` and `conversation.snapshot` | `data.step_id` and `data.standalone: true` |
 
 A workflow the server creates is Read-only, so from there a standalone step can

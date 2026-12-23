@@ -131,6 +131,12 @@ export interface RunnerAvailability {
 	installed: boolean;
 	/** Enabled models for this agent, present only when the caller asked with `?models=1`. */
 	models?: RunnerModel[];
+	/**
+	 * The reasoning-effort levels this agent takes, in order; empty for an agent
+	 * that takes its effort inside the model id (Cursor, free-code). Always sent
+	 * by a hub that knows efforts, absent from an older one (see lib/effort.ts).
+	 */
+	efforts?: string[];
 }
 
 /** Where a model id came from: the hub's seed tables, a CLI's own config file, or the operator. */
@@ -333,8 +339,12 @@ export interface Workflow {
 	permissionMode: string | null;
 	/** Model its hook spawns with; null means the CLI's own default. */
 	model: string | null;
+	/** Reasoning effort its hook spawns with; null = the CLI's own default. Absent on an older hub. */
+	effort?: string | null;
 	/** Model the Failure recovery agent runs with (its `<agentName>-recovery` hook); null = the CLI's default. Absent on an older hub. */
 	recoveryModel?: string | null;
+	/** Reasoning effort of the Failure recovery agent; null = the CLI's default, never the workflow's. Absent on an older hub. */
+	recoveryEffort?: string | null;
 	/** The Failure recovery running right now (status `recovering`), or null. */
 	recovery?: Recovery | null;
 	progress: Progress;
@@ -827,6 +837,12 @@ export interface StandaloneSettings {
 	standalonePermissionMode: string | null;
 	/** One of `SANDBOXES`. */
 	standaloneSandbox: string | null;
+	/**
+	 * A level of the agent the step runs on (`efforts` of GET /api/runners). Null
+	 * = inherited. Optional, unlike the four above: absent from an older hub, and
+	 * then the forms must not send it (see `standaloneSettings`).
+	 */
+	standaloneEffort?: string | null;
 }
 
 /** What a standalone step runs with once everything it inherits is filled in. */
@@ -834,6 +850,8 @@ export interface StandaloneEffective {
 	runner: string;
 	/** Null = the CLI's default. */
 	model: string | null;
+	/** Null = the CLI's default. Absent on an older hub. */
+	effort?: string | null;
 	permissionMode: string;
 	sandbox: string;
 }
@@ -1593,6 +1611,8 @@ export interface CreateWorkflowInput {
 	model?: string;
 	/** Failure recovery's model (enabled for the runner); omitted means the CLI default. */
 	recoveryModel?: string;
+	/** A level of the runner (`efforts` of GET /api/runners); omitted means the CLI default. Never sent to an older hub. */
+	effort?: string;
 	/** Which CLI the workflow's hook spawns; the server defaults to "claude". */
 	runner?: Runner;
 	/** Where that CLI runs; the server defaults to "host" (and writes no sandbox block at all). */
@@ -1646,6 +1666,8 @@ export interface CloneWorkflowInput {
 	model?: string;
 	/** Omitted keeps the source's Failure recovery model; empty means the CLI default. */
 	recoveryModel?: string;
+	/** Omitted keeps the source's effort (same runner only); empty means the CLI default. Never sent to an older hub. */
+	effort?: string;
 	sandbox: Sandbox;
 	/** Empty means the runner's default image. Only read for a docker sandbox. */
 	image: string;

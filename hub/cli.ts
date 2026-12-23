@@ -10,19 +10,25 @@ import { PUBLISHABLE_RUNNERS, runnerBinary, type PublishableRunner } from "./awb
 import { printSyncActions, syncMcp, syncSkills } from "./agent-sync.ts";
 import { loadConfig } from "./config.ts";
 import { startHub } from "./daemon.ts";
+import { EFFORT_LEVELS } from "./effort.ts";
+
+/** The levels per agent, for the usage of `--effort`. */
+const EFFORT_USAGE = Object.entries(EFFORT_LEVELS)
+	.map(([runner, levels]) => `${runner}: ${levels.length > 0 ? levels.join("|") : "none, put it in the model id"}`)
+	.join("; ");
 
 function usage(): void {
 	console.log(`Usage: target <command> [args]
 
 Commands:
   start                                 Run the hub (foreground)
-  create <name> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot|codex>] [--sandbox <host|docker>] [--image <name>] [--force]
+  create <name> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot|codex>] [--model <id>] [--effort <level>] [--sandbox <host|docker>] [--image <name>] [--force]
                                          Create a workflow (creates its agent + awb hook too)
   set-context <workflowId> "<text>"   Set (or clear with "") a workflow's conversation context
   add-step <workflowId> <description...>
                                          Append a step to a workflow
   templates                             List available workflow templates
-  create-from-template <templateId> <workflowName> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot|codex>] [--sandbox <host|docker>] [--image <name>] [--force]
+  create-from-template <templateId> <workflowName> [--workdir <dir>] [--runner <claude|free-code|cursor|copilot|codex>] [--model <id>] [--effort <level>] [--sandbox <host|docker>] [--image <name>] [--force]
                                          Create a workflow seeded with a template's steps
   list                                  List workflows with progress
   show <workflowId>                     Show a workflow's steps (and their ids)
@@ -128,6 +134,8 @@ interface WorkflowJson {
 	image: string | null;
 	/** Model the hook spawns with; null = the CLI's default. */
 	model?: string | null;
+	/** Reasoning effort the hook spawns with; null = the CLI's default. Absent from an older hub. */
+	effort?: string | null;
 }
 
 interface StepJson {
@@ -212,14 +220,16 @@ async function main(): Promise<void> {
 		const permissionMode = flagValue(rest, "--permission-mode");
 		const runner = flagValue(rest, "--runner");
 		const model = flagValue(rest, "--model");
+		const effort = flagValue(rest, "--effort");
 		const sandbox = flagValue(rest, "--sandbox");
 		const image = flagValue(rest, "--image");
 		const force = rest.includes("--force");
 		if (!name) {
 			console.error(
 				"Usage: target create <name> [--workdir <dir>] [--permission-mode <mode>] [--runner <claude|free-code|cursor|copilot|codex>]\n" +
-					"                        [--model <id>] [--sandbox <host|docker>] [--image <name>] [--yes-bypass-risk] [--force]\n" +
+					"                        [--model <id>] [--effort <level>] [--sandbox <host|docker>] [--image <name>] [--yes-bypass-risk] [--force]\n" +
 					"  --model must be enabled for the runner in Settings > Agent models (omit for the CLI default)\n" +
+					`  --effort is a reasoning-effort level of the runner (${EFFORT_USAGE}; omit for the CLI default)\n` +
 					"  modes: acceptEdits, auto, manual, dontAsk, plan, bypassPermissions (needs --yes-bypass-risk)\n" +
 					"  --sandbox docker runs every step inside a container (default host = directly on this machine);\n" +
 					"  --image names the image to use, defaulting to the one built from this repo's Dockerfile",
@@ -245,6 +255,7 @@ async function main(): Promise<void> {
 				...(permissionMode ? { permissionMode } : {}),
 				...(runner ? { runner } : {}),
 				...(model ? { model } : {}),
+				...(effort ? { effort } : {}),
 				...(sandbox ? { sandbox } : {}),
 				...(image ? { image } : {}),
 				...(rest.includes("--yes-bypass-risk") ? { acceptBypassRisk: true } : {}),
@@ -255,6 +266,7 @@ async function main(): Promise<void> {
 		console.log(`Workflow '${workflow.name}' created (${workflow.id}), agent '${workflow.agentName}'.`);
 		console.log(`Sandbox: ${workflow.sandbox}${workflow.image ? ` (${workflow.image})` : ""}`);
 		if (workflow.model) console.log(`Model: ${workflow.model}`);
+		if (workflow.effort) console.log(`Effort: ${workflow.effort}`);
 		console.log(`Status file: ${workflow.mdPath}`);
 		console.log(`Add steps with: target add-step ${workflow.id} <description...>`);
 		return;
@@ -300,13 +312,15 @@ async function main(): Promise<void> {
 		const permissionMode = flagValue(rest, "--permission-mode");
 		const runner = flagValue(rest, "--runner");
 		const model = flagValue(rest, "--model");
+		const effort = flagValue(rest, "--effort");
 		const sandbox = flagValue(rest, "--sandbox");
 		const image = flagValue(rest, "--image");
 		const force = rest.includes("--force");
 		if (!templateId || !name) {
 			console.error(
 				"Usage: target create-from-template <templateId> <workflowName> [--workdir <dir>] [--permission-mode <mode>]\n" +
-					"                                     [--runner <claude|free-code|cursor|copilot|codex>] [--model <id>] [--sandbox <host|docker>] [--image <name>] [--force]",
+					"                                     [--runner <claude|free-code|cursor|copilot|codex>] [--model <id>] [--effort <level>] [--sandbox <host|docker>] [--image <name>] [--force]\n" +
+					`  --effort is a reasoning-effort level of the runner (${EFFORT_USAGE}; omit for the CLI default)`,
 			);
 			process.exitCode = 1;
 			return;
@@ -327,6 +341,7 @@ async function main(): Promise<void> {
 				...(permissionMode ? { permissionMode } : {}),
 				...(runner ? { runner } : {}),
 				...(model ? { model } : {}),
+				...(effort ? { effort } : {}),
 				...(sandbox ? { sandbox } : {}),
 				...(image ? { image } : {}),
 			}),
@@ -336,6 +351,7 @@ async function main(): Promise<void> {
 		console.log(`Workflow '${workflow.name}' created from template '${templateId}' (${workflow.id}), agent '${workflow.agentName}'.`);
 		console.log(`Sandbox: ${workflow.sandbox}${workflow.image ? ` (${workflow.image})` : ""}`);
 		if (workflow.model) console.log(`Model: ${workflow.model}`);
+		if (workflow.effort) console.log(`Effort: ${workflow.effort}`);
 		console.log(`Status file: ${workflow.mdPath}`);
 		return;
 	}

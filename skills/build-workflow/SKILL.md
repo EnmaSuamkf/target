@@ -18,7 +18,7 @@ description: >-
   builds one milestone of a Target: every workflow linked with milestoneId,
   ClickUp optional, a release step that records the milestone's release, and an
   autonomous mode (no questions) when the Target's planner calls it.
-TARGET_SKILL_VERSION: "16"
+TARGET_SKILL_VERSION: "17"
 managedBy: target
 ---
 
@@ -72,7 +72,7 @@ The skill is generic. It has no built-in modules, branches, or ports: you always
 
 1. Load the `create-workflow` skill if it is available and follow its interview and rules (live runners/models/sandboxes, permission modes, `bypassPermissions` confirmation, self-contained context, acceptance criteria). If it is not available (for example in Cursor), apply these rules directly:
    - `hub_health` must pass. If it doesn't, tell the operator to run `npm start` in the Target repo, and stop.
-   - Only offer runners with `installed: true`, sandboxes with `available: true`, and models from that runner's `models[]` (or CLI default).
+   - Only offer runners with `installed: true`, sandboxes with `available: true`, models from that runner's `models[]` (or CLI default), and efforts from that runner's `efforts[]` (or CLI default; no effort question when the list is empty).
    - Context and steps must be self-contained. Forbidden: "as discussed", "see above", "the user said".
 2. Run these in parallel: `read_memory` (hard rule 1), `list_runners`, `list_templates`, `list_pipelines`, `list_workflows` (to avoid duplicate names). Check every template and pipeline the memory names against the lists.
 3. Confirm that the ClickUp MCP responds (`clickup_get_workspace_hierarchy`). A Target program without ClickUp (§11.2) skips this check.
@@ -106,13 +106,13 @@ Ask in roughly this order and skip what is already known:
    - `El último workflow mergea todo (Recomendado)`: **nobody approves a PR**. The last workflow's PR and Merge steps have `manualReview: false`; between them it has a **release step** (§5.1) that, once its review, CI and QA passed, releases the PR step of every earlier workflow with `continue_step`, in execution order, waits until that workflow's Merge step is done, and only then goes on to the next one; its own Merge runs last. When the operator must load or check something before the merges (a production setting, for example), or wants to approve them, add the **confirmation step** of §5.1.
    - `Cada PR a mano`: every PR step keeps its manual review and the operator approves them one by one in execution order (no release step).
 5. **Feature branch name** per module (or a pattern such as `feat/<slug>`), and which pipeline creates it (see §4).
-6. The `create-workflow` questions: agent → model → sandbox → subagent yes/no → permission mode → **Failure recovery** (recommend what the memory's "Agent settings" section says, first) (which steps get "Recover on failure", their Max recoveries, and the Recovery model; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module.
-6b. **Standalone steps** (optional, default none). Ask only when the operator mentions them, or when you have a concrete reason to propose one, such as an independent review of a module's change by another model. Say in one line what it would add and where it goes (§5.3). If they accept, ask for its agent, model, permissions and sandbox as `create-workflow` does: live options only, "inherited from the workflow" first. The PR review (6c) is asked separately.
+6. The `create-workflow` questions: agent → model → **effort** → sandbox → subagent yes/no → permission mode → **Failure recovery** (recommend what the memory's "Agent settings" section says, first) (which steps get "Recover on failure", their Max recoveries, the Recovery model and the Recovery effort; explain it as `create-workflow` does). Recommend it for the dev steps and for the QA step (§7.2), and for the serve and QA gate steps. The workdir is each module's path. Use **no template at create time**: this skill builds the steps itself. Ask whether the same choices apply to every module or differ per module. The effort is asked right after the model, with `CLI default` first and then the live `efforts[]` of that agent from `list_runners`, in order; skip it when that list is empty (`cursor`, `free-code` take the effort inside the model id). Say that CLI default is whatever the CLI on that machine is configured with, so changing it there changes every workflow without an effort of its own. Send the answers as `effort` and `recoveryEffort` in `create_workflow` (left out for CLI default).
+6b. **Standalone steps** (optional, default none). Ask only when the operator mentions them, or when you have a concrete reason to propose one, such as an independent review of a module's change by another model. Say in one line what it would add and where it goes (§5.3). If they accept, ask for its agent, model, effort (`standaloneEffort`), permissions and sandbox as `create-workflow` does: live options only, "inherited from the workflow" first. The PR review (6c) is asked separately.
 6c. **PR review** (§5.4). Explain it in Spanish in two lines: the PR opens right after the tests, **before QA**; a standalone step reviews it with `/code-review medium --comment` (it leaves the findings as comments on the PR and never fixes anything), the workflow's agent fixes what it found, commits and pushes the fixes and answers each comment, lint/install/test/build run again, and then QA tests the reviewed code. After QA a PR update pushes the QA report (and whatever QA fixed) and holds the merge gate. What QA fixes is not code-reviewed (QA re-tests it and CI checks it), and CI runs on the PR more than once. Then ask, **one question at a time**:
    1. `Sí (Recomendado)` / `No`. With `No`, the shape stays as in §5 and the questions below are skipped.
    2. **Agent** of the review step: live runners with `installed: true` only. Put `claude` first (Recommended): `/code-review` is a Claude Code skill; with another runner the step reviews by instructions instead (§5.4).
    3. **Model**: from that runner's `models[]`, a strong model first (Recommended), e.g. the newest Opus.
-   4. **Effort**: `low` / `medium` / `high` / `xhigh` / `max`, recommended `xhigh`. How it is applied: if `add_step` offers an effort field for standalone steps, send it there. If the runner's model ids carry the effort (Cursor: `…-xhigh`), choose that model id. Otherwise (the `claude` runner today: the hub passes `--model` but no `--effort`), tell the operator the step will run at the CLI's default effort, and record the chosen effort in the creation summary as "not applied".
+   4. **Effort**, right after the model: `CLI default` or one of that runner's live `efforts[]` from `list_runners`, in order; recommend `xhigh` when the runner lists it. R1 runs with it: it is sent as `standaloneEffort` on the R1 step, and the hub passes it to the CLI as that agent's own flag. Skip the question when the runner's `efforts[]` is empty (`cursor`, `free-code`): their effort goes inside the model id, so pick a model id that carries it (Cursor: `claude-opus-4-8[effort=high]`, added as a custom model in Settings > Agent models). CLI default means the CLI's own configuration on this machine.
    The `/code-review` level is fixed at `medium`; permissions and sandbox of the review step are the workflow's (it needs `gh` to read the PR and post comments).
 7. **ClickUp**: target list (space/folder/list). Then read the real statuses (`clickup_execute_operator` → `list_status: list`, or `clickup_get_list`) and ask the operator which **exact** status names mean "en curso" and "completada". Never guess a status name.
 8. **Templates/pipelines mapping** (a question, hard rule 3): for each role of §4, propose the template or pipeline (the memory's "Roles → templates and pipelines" section first, then what you found) and ask the operator to confirm or change it. If a role has none, do what the memory's "When a pipeline or template is missing" section says; otherwise offer to draft it with `create_pipeline` (English YAML) and warn the operator that it stays untrusted until they approve it in the hub UI (Catalog → Pipelines). Never fill a role with `run-command` (hard rule 2).
@@ -244,7 +244,7 @@ Acceptance criteria: every Merge step of the milestone's workflows is done; the 
 
 **The default shape does not change.** No step of the tables above becomes standalone, and a program has none unless the operator asked for one or accepted it in §2 (6b). QA (step 9), the release step (11b) and the Slack step (13) are always agent steps. The review of the PR after it is opened is its own block (§5.4, chosen in 6c); this section is for other standalone steps.
 
-A standalone step (`kind: "standalone"`) runs **outside** the workflow's conversation: in its own session, with its own agent, model, permissions and sandbox where you set them. Its final answer is handed to the **next agent step**. The usual case is an **independent review by another model**, between the last dev step and Lint:
+A standalone step (`kind: "standalone"`) runs **outside** the workflow's conversation: in its own session, with its own agent, model, effort, permissions and sandbox where you set them. Its final answer is handed to the **next agent step**. The usual case is an **independent review by another model**, between the last dev step and Lint:
 
 | # | Step | kind | Retries | Notes |
 |---|---|---|---|---|
@@ -267,7 +267,7 @@ With the PR review the PR opens **before QA**, so QA tests the code that the rev
 | 3 | Dev step × N | task | 3 | 3 | As §5 step 3. |
 | 4–6 | Lint, Install, Test | command | as §5 | 2 | As §5 steps 4–6. No build here: it runs once, at R6. |
 | 7 | PR | command (PR pipeline) | 3 | 3 | Opens the PR. `manualReview: false`, no onSuccessTask (the chain task goes on the PR update). onFailureTask as §5 step 11. Its body says that the review, QA and the QA report come in later commits. |
-| R1 | Code review of the PR | standalone | 2 | 2 | `standaloneRunner` / `standaloneModel` (and effort) from §2 6c; permissions and sandbox inherited; `useSubagent: false`. Text and acceptance criteria below. |
+| R1 | Code review of the PR | standalone | 2 | 2 | `standaloneRunner` / `standaloneModel` / `standaloneEffort` from §2 6c (`standaloneEffort` left out for CLI default or a runner without levels); permissions and sandbox inherited; `useSubagent: false`. Text and acceptance criteria below. |
 | R2 | Fix the findings, commit and push them, reply on the PR | task (the workflow's agent) | 3 | 3 | Right after R1: it gets R1's answer in its prompt. Text and acceptance criteria below. |
 | R3 | Lint | command | 3 | 2 | Same pipeline, inputs and onFailureTask as step 4. |
 | R4 | Install | command | 2 | 2 | Same as step 5. |
@@ -365,7 +365,7 @@ You may add cases you find along the way. You may never drop or merge planned ca
 2. If something fails: fix it, then re-test. Log every fix (files, what changed, result of the re-test). When the re-test needs a rebuild or a server restart that the running servers don't do by themselves, write the report with status failed for this attempt, note the fix and "restart needed: <what> (step <n>)", and end the turn (§7.2): Failure recovery adds the stop/serve steps and reopens QA with the fix in place.
 3. Don't use real data or change real settings. If a setting must change, record before → during → restored.
 4. Write **`<module>/QA/<workflow-slug>/report.html`** in English. It is a single self-contained file, and **screenshots are embedded only inside the HTML** (base64, JPEG compressed, one mobile + one desktop per browser case; no separate image files). It must contain:
-   - **Header**: workflow ID, workflow name, agent, model, sandbox, permissions, subagents, templates used, ClickUp task ID + epic ID, date, overall status (**passed** or **failed** only; "partial" doesn't exist)
+   - **Header**: workflow ID, workflow name, agent, model, effort, sandbox, permissions, subagents, templates used, ClickUp task ID + epic ID, date, overall status (**passed** or **failed** only; "partial" doesn't exist)
    - **Creation summary** (copied from the context)
    - **Tested environment**: branch + SHA of the module and of every dependency that was served, ports, base URL, mail mode
    - **Cases**: ID, title, viewport(s) or endpoint, steps, expected, actual, result, embedded screenshots (browser) or request/response excerpts (api)
@@ -406,7 +406,7 @@ It goes on the merge-gate step: the PR update with the PR review (§5.4), otherw
 ## 9. Before you finish
 
 - `get_workflow` on each one. Confirm the step count and order, retries, that only the merge-gate step of the earlier workflows has `manualReview`, never the PR or Merge step of the last one (plus the confirmation step 11a when there is one, every merge-gate step with `Cada PR a mano`, and the last Merge with "after the deploy"), every onSuccess/onFailure task, and the context.
-- PR review, when chosen (§5.4): the order is checkout → install → dev → lint/install/test → PR → R1 → R2 → lint/install/test/build → serve → QA (+gate) → stop → PR update → Merge (before 11b in the last workflow); the PR step has no `manualReview` and no chain task; the PR update has the chain task, and `manualReview: true` only in the earlier workflows; R1 is standalone with the chosen agent and model and no subagent, and returns the comment id of each finding; R2 comes right after it and commits, pushes and replies to every comment; the release step names the PR update step IDs.
+- PR review, when chosen (§5.4): the order is checkout → install → dev → lint/install/test → PR → R1 → R2 → lint/install/test/build → serve → QA (+gate) → stop → PR update → Merge (before 11b in the last workflow); the PR step has no `manualReview` and no chain task; the PR update has the chain task, and `manualReview: true` only in the earlier workflows; R1 is standalone with the chosen agent, model and effort (`standaloneEffort`) and no subagent, and returns the comment id of each finding; R2 comes right after it and commits, pushes and replies to every comment; the release step names the PR update step IDs.
 - QA is an agent step (kind task) with acceptance criteria right after the serve step; no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
 - **Contract congruence**: every row has a provider dev step in an earlier (or the same) workflow whose acceptance criteria name the item exactly; every consumer dev step and QA case that needs another module points to a row; no gaps are left.
 - For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
@@ -422,11 +422,11 @@ It goes on the merge-gate step: the PR update with the PR review (§5.4), otherw
 For each workflow, in execution order:
 
 - ID del workflow · nombre
-- Agente · Modelo · Sandbox · Directorio · Permisos · Subagentes
+- Agente · Modelo · Esfuerzo (o CLI default) · Sandbox · Directorio · Permisos · Subagentes
 - Plantillas/pipelines usadas
 - Número de pasos real en Target (cuántos son de desarrollo)
-- Pasos standalone, si hay: para qué sirve cada uno, con qué agente, modelo, permisos y sandbox corre, y si pide más que su workflow (con el sí del operador)
-- Revisión del PR, si hay: agente, modelo y esfuerzo del R1 (y si el esfuerzo no se pudo aplicar); que el PR se abre antes de la QA y la QA prueba el código ya revisado; que lo que arregle la QA no pasa por el code review
+- Pasos standalone, si hay: para qué sirve cada uno, con qué agente, modelo, esfuerzo, permisos y sandbox corre, y si pide más que su workflow (con el sí del operador)
+- Revisión del PR, si hay: agente, modelo y esfuerzo del R1 (o CLI default); que el PR se abre antes de la QA y la QA prueba el código ya revisado; que lo que arregle la QA no pasa por el code review
 - ID de la task de ClickUp (como enlace)
 
 Then: the memory changes of this session (section and exact line, or "ninguno"; hard rule 6), the epic ID, the execution order (sequential or parallel) **with its reason**, how the merges run (the last workflow's release step merges the earlier ones and then its own, without approval; or what the operator approves or confirms, and where), the Slack message if any (channel, thread, mentions, when it is sent), and any pipelines waiting for approval in the hub UI.
@@ -461,8 +461,8 @@ A program made by a Target's planner (autonomous mode) uses ClickUp **only** whe
   | 3 / 3b Plan and contract | From the milestone description. Build the contract table yourself; close every gap by adding it to the provider's plan. |
   | 4 / 4b Order, who merges | Sequential, providers first; the last workflow merges all (§5.1). |
   | 5 Feature branch | The memory's or the project's rule; otherwise `feat/<target-slug>-m<N>`. |
-  | 6 Agent, model, sandbox, subagent, permissions, Failure recovery | The memory's "Agent settings" and the Target's instructions; live options only (`list_runners`). Failure recovery on the dev, serve, QA and QA gate steps. |
-  | 6b / 6c Standalone steps, PR review | What the memory or the instructions say; otherwise no standalone step and the PR review on (its recommended answer). Never a standalone step that asks for more than its workflow has. |
+  | 6 Agent, model, effort, sandbox, subagent, permissions, Failure recovery | The memory's "Agent settings" and the Target's instructions; live options only (`list_runners`). The effort and the recovery effort are what the memory or the Target says, when the agent lists that level in its `efforts[]`; otherwise the **CLI default** (no `effort` / `recoveryEffort` sent). Failure recovery on the dev, serve, QA and QA gate steps. |
+  | 6b / 6c Standalone steps, PR review | What the memory or the instructions say; otherwise no standalone step and the PR review on (its recommended answer). R1's `standaloneEffort` follows the same rule as the effort: what the memory or the Target says, otherwise the CLI default (left out). Never a standalone step that asks for more than its workflow has. |
   | 7 ClickUp | §11.2. |
   | 8 Templates and pipelines | The memory's "Roles → templates and pipelines", checked with `list_templates` / `list_pipelines`. |
   | 9 Slack | No, unless the Target's instructions give the channel and the exact text. |

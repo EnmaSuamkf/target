@@ -115,6 +115,68 @@ ran is still shown in the Session panel, read from the transcript.
 uses it: that workflow keeps running on it and can re-save it, but a new pick
 must be an enabled id (the API answers 400 otherwise).
 
+## Choosing the reasoning effort
+
+Next to every model there is an **effort**: how much the agent reasons. Like
+the model, it is chosen per workflow (and so per Target planner, which is an
+ordinary workflow), per Failure recovery and per standalone step.
+
+| Runner | Levels, in order | How the bridge passes them (new and resumed sessions) |
+|---|---|---|
+| `claude` | `low`, `medium`, `high`, `xhigh`, `max` | `--effort <level>` |
+| `codex` | `low`, `medium`, `high`, `xhigh`, `max` | `-c model_reasoning_effort="<level>"` |
+| `copilot` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `--reasoning-effort <level>` |
+| `cursor` | none | in the model id |
+| `free-code` | none | in the model id |
+
+The hub's one copy of that table is `hub/effort.ts`; `GET /api/runners` returns
+it as `efforts` for every runner (with or without `?models=1`, since it reads
+no CLI's configuration), and the bridge and target-server hold the same table.
+A level the agent does not take is refused with a 400 that names the allowed
+levels.
+
+**CLI default** is the first option everywhere. It sends no flag at all, so the
+agent runs with whatever **the CLI on that machine is configured with** — and
+changing that configuration (in an interactive session, say) changes every
+workflow that has no effort of its own. Choose a level when a workflow must not
+depend on it.
+
+**Why Cursor and free-code have no levels.** Their CLIs have no effort flag:
+they take the effort inside the model id, and the parameter's name changes from
+model to model, so neither the hub nor the bridge can name it. Add such an id as
+a custom model in Settings > Agent models and pick it as the model. For Cursor
+the id looks like `claude-opus-4-8[effort=high]`; free-code's form depends on
+the model. The web UI shows that line instead of an Effort picker for these two.
+
+**Where it lives.** The workflow's effort is stored as `effort` on its hook,
+next to `model`. Failure recovery's (`recoveryEffort`) and a standalone step's
+(`standaloneEffort`) are stored in the hub's database and written onto their
+own hooks before each run. Failure recovery never inherits the workflow's
+effort; a standalone step inherits it only while it runs the workflow's agent,
+exactly like the model.
+
+**Choosing and changing it.** The Effort picker sits beside the Model on the
+New workflow / Clone form, on the workflow page (Effort and Recovery effort),
+and in the standalone step fields and the template editor. The API takes
+`effort` and `recoveryEffort` on `POST /api/workflows` and on the clone route,
+`PATCH /api/workflows/:id/effort` `{ "effort" }` and
+`PATCH /api/workflows/:id/recovery-effort` `{ "recoveryEffort" }` (null or
+`""` = CLI default), and `standaloneEffort` on standalone steps; the MCP tools
+are `set_workflow_effort` and `set_recovery_effort`, and the CLI takes
+`--effort <level>` wherever it takes `--model`. A change applies from the next
+run, is refused while a step runs (like the model), and never touches a run in
+flight. Changing the model keeps the effort, and the other way round.
+
+**Copies.** A clone on the same agent keeps the three efforts; on another agent
+it drops them (a level belongs to one agent). A scheduled run keeps them, and
+templates and bundles keep `standaloneEffort`.
+
+**An older bridge.** The bridge lists `effort` in the `capabilities` of
+`GET /health` when it can apply it. One that does not ignores the field: the
+run goes on with the CLI default, and the step gets one note (not repeated on
+retries): `Effort "<level>" was not applied: the running agent-webhook-bridge
+does not support it. Update it and restart the hub and the broker.`
+
 ## GitHub Copilot CLI (runner `copilot`)
 
 `--runner copilot` spawns `copilot -p` per step through awb's `spawn:copilot`

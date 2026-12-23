@@ -69,6 +69,8 @@ const uiDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "ui/src");
 const read = (rel: string): string => fs.readFileSync(path.join(uiDir, rel), "utf8");
 
 const set = (fields: Partial<StandaloneSettings>): StandaloneSettings => ({ ...INHERIT_ALL, ...fields });
+/** The same settings as a hub that knows efforts returns them: with the step's effort, null when inherited. */
+const fromHub = (settings: StandaloneSettings): StandaloneSettings => ({ ...settings, standaloneEffort: settings.standaloneEffort ?? null });
 const workflowOn = (fields: Partial<StandaloneWorkflow> = {}): StandaloneWorkflow => ({
 	harness: "claude",
 	model: null,
@@ -105,6 +107,7 @@ test("every picker starts inherited, and says what the workflow has right now", 
 		standaloneModel: "CLI default (inherited)",
 		standalonePermissionMode: "Read-only (inherited)",
 		standaloneSandbox: "This machine (inherited)",
+		standaloneEffort: "CLI default (inherited)",
 	});
 	assert.deepEqual(
 		inheritedLabels(
@@ -116,6 +119,7 @@ test("every picker starts inherited, and says what the workflow has right now", 
 			standaloneModel: "sonnet-4 (inherited)",
 			standalonePermissionMode: "acceptEdits (inherited)",
 			standaloneSandbox: "Docker container (inherited)",
+			standaloneEffort: "CLI default (inherited)",
 		},
 	);
 	// The value first: a picker in a narrow form cuts the end of its text, and the value is what it has to show.
@@ -423,10 +427,11 @@ test("hub: the step the form sends is created, and its payload is what the card 
 	const step = added.payload.step as Step;
 	assert.equal(step.kind, "standalone");
 	assert.equal(step.useSubagent, false);
-	assert.deepEqual(standaloneSettings(step), own, "read back into the editor as it was chosen");
+	assert.deepEqual(standaloneSettings(step), fromHub(own), "read back into the editor as it was chosen");
 	assert.deepEqual(standaloneFacts(step), [
 		{ label: "Agent", value: "Claude Code", own: false },
 		{ label: "Model", value: "opus", own: true },
+		{ label: "Effort", value: "CLI default", own: false },
 		{ label: "Permissions", value: "plan", own: true },
 		{ label: "Sandbox", value: "This machine", own: false },
 	]);
@@ -478,12 +483,12 @@ test("hub: the editor's kind toggle: agent to standalone and back", async () => 
 	const own = set({ standaloneModel: "opus" });
 	const standalone = await api("PATCH", stepUrl, { description: "a step", useSubagent: true, ...standaloneInput(own, workflow, false) });
 	assert.equal(standalone.status, 200, JSON.stringify(standalone.payload));
-	assert.deepEqual(standaloneSettings(standalone.payload.step as Step), own);
+	assert.deepEqual(standaloneSettings(standalone.payload.step as Step), fromHub(own));
 	const agent = await api("PATCH", stepUrl, { kind: "task", description: "a step", useSubagent: true });
 	assert.equal(agent.status, 200, JSON.stringify(agent.payload));
 	const step = agent.payload.step as Step;
 	assert.deepEqual([step.kind, step.useSubagent], ["task", true]);
-	assert.deepEqual(standaloneSettings(step), INHERIT_ALL);
+	assert.deepEqual(standaloneSettings(step), fromHub(INHERIT_ALL));
 });
 
 /** A saved template with one standalone step, as the template editor sends it. */
@@ -512,11 +517,11 @@ test("hub: a template keeps the standalone step its editor sends, in every kind 
 	const template = await newTemplate(own);
 	const [first, second] = template.steps;
 	assert.equal(first!.kind, "standalone");
-	assert.deepEqual(standaloneSettings(first!), own);
-	assert.deepEqual(standaloneSettings(second!), INHERIT_ALL);
+	assert.deepEqual(standaloneSettings(first!), fromHub(own));
+	assert.deepEqual(standaloneSettings(second!), INHERIT_ALL, "an agent step of a template carries no standalone settings");
 	// Read back, changed and saved again, as the editor does it.
 	const patched = [
-		{ ...first!, ...templateKindPatch("task", first!.kind) },
+		{ ...first!, ...templateKindPatch("task", first!.kind, first!) },
 		{ ...second!, ...templateKindPatch("standalone", second!.kind), ...set({ standaloneModel: "opus" }) },
 	];
 	const saved = await api("PATCH", `/api/templates/${template.id}`, { name: "QA-ui again", tags: [], steps: patched });
@@ -524,7 +529,7 @@ test("hub: a template keeps the standalone step its editor sends, in every kind 
 	const steps = (saved.payload.template as { steps: TemplateStep[] }).steps;
 	assert.deepEqual(steps.map((s) => s.kind ?? "task"), ["task", "standalone"]);
 	assert.deepEqual(standaloneSettings(steps[0]!), INHERIT_ALL);
-	assert.deepEqual(standaloneSettings(steps[1]!), set({ standaloneModel: "opus" }));
+	assert.deepEqual(standaloneSettings(steps[1]!), fromHub(set({ standaloneModel: "opus" })));
 });
 
 test("hub: appending a template, creating from one and cloning are refused in the form the dialogs recognise, and go through once agreed", async () => {
@@ -682,7 +687,7 @@ test("the template editor: the third kind, the same pickers, no subagent switch"
 	const templates = read("views/TemplatesView.tsx");
 	assert.match(templates, /<option value="standalone">Standalone step<\/option>/);
 	assert.match(templates, /step\.kind === "command" \|\| step\.kind === "standalone" \? step\.kind : "task"/, "a saved one shows as what it is");
-	assert.match(templates, /templateKindPatch\(ev\.target\.value as "task" \| "command" \| "standalone", step\.kind\)/);
+	assert.match(templates, /templateKindPatch\(ev\.target\.value as "task" \| "command" \| "standalone", step\.kind, step\)/);
 	assert.match(templates, /\{step\.kind === "standalone" && \(\s*<TemplateStandaloneFields\s+\{\.\.\.standaloneSettings\(step\)\}/);
 	assert.match(templates, /<StandaloneStepFields value=\{value\} onChange=\{onChange\} workflow=\{null\}/);
 	assert.match(templates, /\{step\.kind !== "command" && step\.kind !== "standalone" && \(\s*<>\s*\{\/\* Carried onto every step[\s\S]{0,400}Use subagent/);

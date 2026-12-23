@@ -64,11 +64,11 @@ test("syncSkills writes skill files for installed runners (Cursor under ~/.curso
 	}
 });
 
-test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 16", () => {
-	assert.equal(TARGET_SKILL_VERSION, "16");
+test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 17", () => {
+	assert.equal(TARGET_SKILL_VERSION, "17");
 	for (const name of ["build-workflow", "create-workflow", "target", "target-workflows"]) {
 		const source = fs.readFileSync(path.join(repoRoot(), "skills", name, "SKILL.md"), "utf8");
-		assert.match(source, /^TARGET_SKILL_VERSION: "16"$/m, `${name} carries the same stamp`);
+		assert.match(source, /^TARGET_SKILL_VERSION: "17"$/m, `${name} carries the same stamp`);
 		assert.match(source, /Failure recovery/, `${name} documents Failure recovery`);
 	}
 });
@@ -81,7 +81,7 @@ test("the /target skill is bundled and synced like the others, with its own name
 		assert.ok(actions.some((a) => a.harness === "claude" && a.action === "synced" && a.path === dest), "claude got target");
 		const content = fs.readFileSync(dest, "utf8");
 		assert.match(content, /^name: target$/m);
-		assert.match(content, /^TARGET_SKILL_VERSION: "16"$/m);
+		assert.match(content, /^TARGET_SKILL_VERSION: "17"$/m);
 		assert.ok(!content.includes("DRAFT"), "the installed copy is the finished skill, not the draft");
 		assert.ok(actions.every((a) => a.path.startsWith(home)), "nothing is written outside the given home");
 	} finally {
@@ -101,6 +101,37 @@ test("skills: all three explain standalone steps, and that acceptBypassRisk take
 	}
 });
 
+test("skills: the effort is asked right after the model with the live levels, skipped without them, and sent by its exact name", () => {
+	const skill = (name: string): string => fs.readFileSync(path.join(repoRoot(), "skills", name, "SKILL.md"), "utf8");
+	const create = skill("create-workflow");
+	assert.match(create, /Which model\?[^\n]*\*\*Right after it: which effort\?\*\*/, "create-workflow: effort right after the model");
+	assert.match(create, /`efforts\[\]`/, "create-workflow: the live levels of list_runners");
+	assert.match(create, /\*\*Skip the question when `efforts\[\]` is empty\*\*/);
+	assert.match(create, /Then which \*\*Recovery effort\*\*\?/, "create-workflow: recovery effort after the recovery model");
+	assert.match(create, /- \*\*Effort\*\* \(right after the model\)/, "create-workflow: a standalone step's effort");
+	for (const field of ['"effort": "high"', '"recoveryEffort": "max"', '"standaloneEffort": "xhigh"']) {
+		assert.ok(create.includes(field), `create-workflow example sends ${field}`);
+	}
+	assert.match(create, /whatever the CLI on this machine is configured with, and changing that configuration later changes every workflow without an effort of its own/);
+
+	const target = skill("target");
+	assert.match(target, /\*\*Right after the model, its effort\*\*/, "target: the planner's effort after its model");
+	assert.match(target, /`effort` and `recoveryEffort`/);
+	assert.match(target, /Skip the\s+question when the runner's `efforts\[\]` is empty/);
+
+	const build = skill("build-workflow");
+	assert.match(build, /agent → model → \*\*effort\*\* →/, "build-workflow: in its agent questions");
+	assert.match(build, /4\. \*\*Effort\*\*, right after the model: `CLI default` or one of that runner's live `efforts\[\]`/, "build-workflow: in the PR review");
+	assert.match(build, /sent as `standaloneEffort` on the R1 step/);
+	assert.match(build, /otherwise the \*\*CLI default\*\* \(no `effort` \/ `recoveryEffort` sent\)/, "build-workflow: autonomous mode");
+	assert.doesNotMatch(build, /not applied|no se pudo aplicar|passes `--model` but no `--effort`/, "build-workflow no longer says the effort cannot be applied");
+
+	const workflows = skill("target-workflows");
+	for (const told of ["`effort`", "`recoveryEffort`", "`standaloneEffort`", "`set_workflow_effort`", "`set_recovery_effort`", "/api/workflows/:id/effort", "/api/workflows/:id/recovery-effort"]) {
+		assert.ok(workflows.includes(told), `target-workflows documents ${told}`);
+	}
+});
+
 test("syncSkills rewrites an installed version 6 copy, then reports it unchanged", () => {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "target-agent-sync-v6-"));
 	try {
@@ -113,7 +144,7 @@ test("syncSkills rewrites an installed version 6 copy, then reports it unchanged
 		for (const dest of dests) {
 			assert.ok(first.some((a) => a.path === dest && a.action === "synced"), `${dest} rewritten`);
 			const content = fs.readFileSync(dest, "utf8");
-			assert.match(content, /^TARGET_SKILL_VERSION: "16"$/m);
+			assert.match(content, /^TARGET_SKILL_VERSION: "17"$/m);
 			assert.ok(!content.includes("old copy"));
 			assert.match(content, /Failure recovery/);
 		}

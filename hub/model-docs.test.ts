@@ -27,3 +27,20 @@ test("README and docs/runners.md describe the allowlist, the picker, CLI default
 		assert.doesNotMatch(text, /hub passes no `--model`/, file);
 	}
 });
+
+test("README, the four docs and the changelog describe the effort: the levels per agent and what CLI default means", () => {
+	const files = ["README.md", "docs/runners.md", "docs/standalone-steps.md", "docs/failure-recovery.md", "docs/targets.md", "CHANGELOG.md"];
+	for (const file of files) {
+		const text = read(file).replace(/\s+/g, " ");
+		assert.match(text, /effort/i, `${file} describes the effort`);
+		assert.match(text, /`low`, `medium`, `high`, `xhigh`, `max`/, `${file} names the levels of claude and codex`);
+		assert.match(text, /`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`/, `${file} names copilot's levels`);
+		assert.match(text, /inside the model id/, `${file} says why Cursor and free-code have none`);
+		assert.match(text, /configured (?:with|to)/, `${file} says what CLI default means`);
+	}
+	const runners = read("docs/runners.md");
+	assert.match(runners, /\| `claude` \| `low`, `medium`, `high`, `xhigh`, `max` \| `--effort <level>` \|/, "runners.md: the flag per agent");
+	assert.match(runners, /`-c model_reasoning_effort="<level>"`/);
+	assert.match(runners, /`--reasoning-effort <level>`/);
+	assert.match(read("CHANGELOG.md").split("## [Unreleased]")[1]!.split(/\n## \[/)[0]!, /Reasoning effort per workflow/, "the entry is under Unreleased");
+});

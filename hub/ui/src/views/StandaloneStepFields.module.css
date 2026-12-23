@@ -32,6 +32,18 @@
 	text-overflow: ellipsis;
 }
 
+/* An agent without effort levels: the label and one line in the picker's place. */
+.effortNote {
+	display: grid;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.effortNote p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
 @media (max-width: 560px) {
 	.grid {
 		grid-template-columns: minmax(0, 1fr);

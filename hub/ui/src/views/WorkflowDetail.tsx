@@ -168,6 +168,8 @@ export function WorkflowDetail({
 	onSaveDockerMounts,
 	onSaveModel,
 	onSaveRecoveryModel,
+	onSaveEffort,
+	onSaveRecoveryEffort,
 	onAbortRecovery,
 	onRecheckQuotaWait,
 	onAttachImages,
@@ -234,6 +236,10 @@ export function WorkflowDetail({
 	onSaveModel: (model: string) => Promise<boolean>;
 	/** Saves the Failure recovery model (empty string = CLI default) through the recovery-model route. */
 	onSaveRecoveryModel: (model: string) => Promise<boolean>;
+	/** Saves the workflow's effort (empty string = CLI default) through the effort route. */
+	onSaveEffort: (effort: string) => Promise<boolean>;
+	/** Saves Failure recovery's effort (empty string = CLI default) through the recovery-effort route. */
+	onSaveRecoveryEffort: (effort: string) => Promise<boolean>;
 	/** Stops the running Failure recovery; the hub settles it as gave up. */
 	onAbortRecovery: () => void;
 	/**
@@ -680,6 +686,7 @@ export function WorkflowDetail({
 					disabled={busy || !canManage}
 					disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
 					onSave={onSaveModel}
+					onSaveEffort={onSaveEffort}
 				/>
 
 				<WorkflowModelFact
@@ -693,6 +700,7 @@ export function WorkflowDetail({
 					disabled={busy || !canManage}
 					disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
 					onSave={onSaveRecoveryModel}
+					onSaveEffort={onSaveRecoveryEffort}
 				/>
 
 				{workflow.sandbox === "docker" && (

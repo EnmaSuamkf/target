@@ -1721,6 +1721,24 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 		});
 	};
 
+	const handleSaveWorkflowEffort = async (effort: string): Promise<boolean> => {
+		if (!selectedWorkflow) return false;
+		return await act("Could not save the effort", async () => {
+			const workflow = await api.updateWorkflowEffort(selectedWorkflow.id, effort);
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success(effort === "" ? "Effort set to the CLI default." : "Effort saved.");
+		});
+	};
+
+	const handleSaveWorkflowRecoveryEffort = async (effort: string): Promise<boolean> => {
+		if (!selectedWorkflow) return false;
+		return await act("Could not save the recovery effort", async () => {
+			const workflow = await api.updateWorkflowRecoveryEffort(selectedWorkflow.id, effort);
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success(effort === "" ? "Recovery effort set to the CLI default." : "Recovery effort saved.");
+		});
+	};
+
 	const handleSaveWorkflowDockerMounts = async (mounts: string[]): Promise<boolean> => {
 		if (!selectedWorkflow) return false;
 		return await act("Could not save docker bind mounts", async () => {
@@ -1841,6 +1859,8 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 								onSaveDockerMounts={handleSaveWorkflowDockerMounts}
 								onSaveModel={handleSaveWorkflowModel}
 								onSaveRecoveryModel={handleSaveWorkflowRecoveryModel}
+								onSaveEffort={handleSaveWorkflowEffort}
+								onSaveRecoveryEffort={handleSaveWorkflowRecoveryEffort}
 								onAttachImages={handleAttachImages}
 								onRemoveAttachment={(id) => void handleRemoveAttachment(id)}
 								onOpenTerminal={handleOpenTerminal}

@@ -33,6 +33,16 @@ import { usePermissions, requires } from "../hooks/usePermissions.ts";
 import { useTargetDetail, useTargetList } from "../hooks/useTargets.ts";
 import { isUsableCopy, templateOptionLabel } from "../lib/catalogCopy.ts";
 import { needsCopilotToken, tokenInfoLine, tokenSubmitBlock } from "../lib/copilotToken.ts";
+import {
+	CLI_DEFAULT_EFFORT,
+	cloneEffortField,
+	createEffortField,
+	effortControl,
+	effortForAgent,
+	effortLevels,
+	effortOptions,
+	seedEffort,
+} from "../lib/effort.ts";
 import { prettyPath, relativeTime, truncate } from "../lib/format.ts";
 import type { PrivilegeRefusal } from "../lib/standalone.ts";
 import styles from "./CreateWorkflowModal.module.css";
@@ -57,7 +67,11 @@ import styles from "./CreateWorkflowModal.module.css";
  * to fail at the workflow's first step. That probe does not include models.
  * The Model field stays on CLI default until "List models" (`?models=1`),
  * because building the catalog reads each CLI's config and used to stall the
- * hub every time this dialog opened.
+ * hub every time this dialog opened. The Effort beside it needs no such click:
+ * the same probe returns each agent's levels (`efforts`), and an agent without
+ * levels (Cursor, free-code) gets a line saying the effort goes in the model id
+ * instead. An older hub returns no levels: then there is no Effort at all, and
+ * no effort is sent.
  *
  * The conversation picker under the runtime is the "run this workflow on a
  * conversation you're already having" path. It reads the chosen runtime's
@@ -235,6 +249,8 @@ export function CreateWorkflowModal({
 	// "" = CLI default. Always an id from the selected agent's enabled list (or the
 	// clone source's own grandfathered one).
 	const [model, setModel] = useState("");
+	// "" = CLI default. Always one of the selected agent's levels (lib/effort.ts).
+	const [effort, setEffort] = useState("");
 	const [sandbox, setSandbox] = useState<Sandbox>("host");
 	const [image, setImage] = useState("");
 	const [permissionMode, setPermissionMode] = useState<"" | PermissionMode>("");
@@ -374,6 +390,7 @@ export function CreateWorkflowModal({
 			const chosen = inherited ?? avail.find((r) => r.installed)?.id ?? "claude";
 			setRunner(chosen);
 			setModel(modelFor(chosen));
+			setEffort(effortForAgent(seedEffort(source, chosen), effortLevels(avail, chosen)));
 		})();
 		return () => {
 			cancelled = true;
@@ -412,6 +429,8 @@ export function CreateWorkflowModal({
 	const changeRunner = (next: Runner): void => {
 		setRunner(next);
 		setModel(modelFor(next));
+		// A level belongs to an agent: one the new agent does not have is cleared.
+		setEffort((current) => effortForAgent(current, effortLevels(runners, next)));
 	};
 
 	// A refusal is about the exact choices that were sent: changing any of the
@@ -566,6 +585,10 @@ export function CreateWorkflowModal({
 			? source.model
 			: null;
 	const unloadedModel = !modelsLoaded && model !== "" ? model : null;
+	// The Effort beside the Model: the selected agent's levels from the probe, a
+	// line for an agent that takes its effort in the model id, or nothing at all
+	// (older hub, or the probe has not answered).
+	const effortCtl = effortControl(effortLevels(runners, runner), runner);
 	const noInstalled = probeDone && installedOptions.length === 0;
 	// Same rule as the runners above, for the same reason: a sandbox this host
 	// can't run is not offered at all. Without docker the selector is left with
@@ -636,6 +659,8 @@ export function CreateWorkflowModal({
 					// runner, so a model Settings has since disabled is inherited
 					// instead of re-validated; otherwise sent, empty = CLI default.
 					...(model === modelFor(runner) && source.harness === runner ? {} : { model }),
+					// Same rule for the effort; never sent to a hub that knows none.
+					...cloneEffortField(effort, effortCtl, source, runner),
 					sandbox,
 					image: sandbox === "docker" ? image.trim() : "",
 					...(sandbox === "docker" ? { dockerMounts } : {}),
@@ -656,6 +681,7 @@ export function CreateWorkflowModal({
 			if (sandbox === "docker" && dockerMounts.length > 0) input.dockerMounts = dockerMounts;
 			if (permissionMode) input.permissionMode = permissionMode;
 			if (model) input.model = model;
+			Object.assign(input, createEffortField(effort, effortCtl));
 			if (templateId) input.templateId = templateId;
 			if (targetId !== "" && chosenMilestoneId !== "") input.milestoneId = chosenMilestoneId;
 			if (conversation) {
@@ -856,6 +882,41 @@ export function CreateWorkflowModal({
 						</div>
 					)}
 				</Field>
+
+				{effortCtl.kind === "picker" && (
+					<Field
+						label="Effort"
+						hint={
+							cloning && effort !== "" && effort === seedEffort(source, runner)
+								? "Copied from the original workflow."
+								: "How much the agent reasons. CLI default is what the agent's CLI is configured with."
+						}
+					>
+						{(props) => (
+							<select
+								{...props}
+								className="select"
+								value={effort}
+								disabled={runnerDisabled}
+								onChange={(ev) => setEffort(ev.target.value)}
+								data-create-effort
+							>
+								<option value="">{CLI_DEFAULT_EFFORT}</option>
+								{effortOptions(effortCtl.levels, effort).map((level) => (
+									<option key={level} value={level}>
+										{level}
+									</option>
+								))}
+							</select>
+						)}
+					</Field>
+				)}
+				{effortCtl.kind === "explain" && (
+					<div className={styles.effortNote} data-create-effort-explain>
+						<span className="label">Effort</span>
+						<p className="hint">{effortCtl.text}</p>
+					</div>
+				)}
 
 				{/* Not in clone mode: the copy's context is the original's, and a second
 				    one imported here would only fight it. */}

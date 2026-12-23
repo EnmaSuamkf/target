@@ -11,8 +11,8 @@
  *   POST   /api/auth/password/reset                   → recovery-token password reset (open, per-IP throttled)
  *   GET    /api/permissions                           → owner-role mode for the UI (admin token; no permission required)
  *   GET    /api/workflows                             → list (with progress %, without conversationContext: see /:id); ?archived=exclude|include|only (default exclude; else 400)
- *   GET    /api/runners                               → which agent CLIs (claude/free-code/cursor/copilot) are installed on this host, for the create form; ?models=1 also attaches each agent's enabled models[]
- *   POST   /api/workflows                             → create (admin token) — makes the awb hook too; optional templateId seeds its steps; optional milestoneId links it
+ *   GET    /api/runners                               → which agent CLIs (claude/free-code/cursor/copilot) are installed on this host, for the create form; ?models=1 also attaches each agent's enabled models[]; every agent always carries efforts[], its reasoning-effort levels in order (empty for cursor and free-code, which take the effort in the model id), with or without ?models=1
+ *   POST   /api/workflows                             → create (admin token) — makes the awb hook too; optional templateId seeds its steps; optional milestoneId links it; optional effort (on the hook) and recoveryEffort, each a level of the runner
  *   GET    /api/workflows/:id                          → detail + steps
  *   GET    /api/workflows/:id/session-info                → harness + session id + token usage of the current/last session
  *   POST   /api/workflows/:id/open-terminal              → spawn a local terminal resuming the current/last session (admin token)
@@ -20,6 +20,7 @@
  *   POST   /api/workflows/:id/clone                    → copy it (steps included) into a new "Clone - <name>" workflow with its own agent (admin token); never in a milestone unless milestoneId is sent
  *   PATCH  /api/workflows/:id/name                     → rename it (admin token)
  *   PATCH  /api/workflows/:id/model                    → set (or clear with "") the model this workflow's hook spawns with (admin token)
+ *   PATCH  /api/workflows/:id/effort                   → set (or clear with null/"") the reasoning effort this workflow's hook spawns with: {effort} (admin token; refused while a step runs, like the model)
  *   PATCH  /api/workflows/:id/docker-mounts            → replace this workflow's extra docker bind mounts (admin token)
  *   PATCH  /api/workflows/:id/context                  → set the conversation context preamble (admin token)
  *   POST   /api/workflows/:id/steps                    → add a step (admin token); optional afterStepId inserts it right after that step
@@ -59,6 +60,7 @@
  *   POST   /api/steps/:id/result                       → awb's result callback (?token=<per-step token>); {notStarted:true} is a no-op
  *   POST   /api/steps/:id/preflight                    → awb's pre-start check of a queued run (?token=<per-step token>): {proceed:true} or {proceed:false, reason:"quota_wait"}
  *   PATCH  /api/workflows/:id/recovery-model           → set (or clear with null/"") the Failure recovery model; creates/updates the <agentName>-recovery hook (admin token)
+ *   PATCH  /api/workflows/:id/recovery-effort          → set (or clear with null/"") the Failure recovery's reasoning effort: {recoveryEffort}; creates/updates the <agentName>-recovery hook; null = the CLI default, never the workflow's effort (admin token)
  *   GET    /api/workflows/:id/recoveries               → Failure recovery history (admin token)
  *   POST   /api/workflows/:id/recovery/abort           → stop a running Failure recovery; it settles as gave up (admin token)
  *   POST   /api/workflows/:id/quota-wait/recheck       → recheck its quota wait now (refresh, every applicable window): 200 {resumed, quotaWait}; 409 {error:"no_quota_wait"} without one (execute, like resume)
@@ -257,6 +259,7 @@ import {
 	type Workflow,
 } from "./db.ts";
 import { ModelSettingsError, enabledModelsByRunner, modelProblem, modelSettingsView, parseModelAllowlist, validModelId } from "./model-catalog.ts";
+import { effortProblem, effortTypeProblem, normalizeEffort, runnerEfforts } from "./effort.ts";
 import { DockerMountError, effectiveDockerMounts, parseDockerMountsInput, resyncAllDockerWorkflowMounts } from "./docker-mounts.ts";
 import { executeTcpTool } from "./tcp-executor.ts";
 import { findTcpTool } from "./tcp-catalog.ts";
@@ -404,7 +407,9 @@ import {
 	startWorkflow,
 	unarchiveWorkflow,
 	updateWorkflowDockerMounts,
+	updateWorkflowEffort,
 	updateWorkflowModel,
+	updateWorkflowRecoveryEffort,
 	updateWorkflowRecoveryModel,
 	reopenStep,
 	abortRecovery,
@@ -906,8 +911,12 @@ function publicWorkflow(workflow: Workflow, links?: Map<string, WorkflowTargetLi
 		permissionMode: runtime.permissionMode,
 		// The model this workflow's hook spawns with; null = the CLI's default.
 		model: runtime.model,
+		// The reasoning effort this workflow's hook spawns with (effort.ts); null = the CLI's default.
+		effort: runtime.effort,
 		// Failure recovery's model (its `<agentName>-recovery` hook); null = the CLI's default.
 		recoveryModel: workflow.recoveryModel,
+		// Failure recovery's reasoning effort; null = the CLI's default, never the workflow's effort.
+		recoveryEffort: workflow.recoveryEffort,
 		// Usage protection: the launch a quota wait holds right now (contract row
 		// G3, without its replay internals), or null. Also while paused.
 		quotaWait: publicQuotaWait(getActiveQuotaWait(workflow.id)),
@@ -1012,7 +1021,7 @@ function standaloneEffective(step: Step): Record<string, string | null> | null {
 	if (step.kind !== "standalone") return null;
 	const workflow = getWorkflow(step.workflowId);
 	const runs = workflow ? standaloneRuntime(step, workflow) : null;
-	return runs && { runner: runs.runner, model: runs.model, permissionMode: runs.permissionMode, sandbox: runs.sandbox };
+	return runs && { runner: runs.runner, model: runs.model, effort: runs.effort, permissionMode: runs.permissionMode, sandbox: runs.sandbox };
 }
 
 function publicStep(step: Step, cfg: HubConfig): Record<string, unknown> {
@@ -1039,6 +1048,7 @@ function publicStep(step: Step, cfg: HubConfig): Record<string, unknown> {
 		standaloneModel: step.standaloneModel,
 		standalonePermissionMode: step.standalonePermissionMode,
 		standaloneSandbox: step.standaloneSandbox,
+		standaloneEffort: step.standaloneEffort,
 		standaloneEffective: standaloneEffective(step),
 		orderIndex: step.orderIndex,
 		description: step.description,
@@ -1348,7 +1358,7 @@ function readKindFields(body: Record<string, unknown>): StepKindFields {
 		out.kind = body.kind;
 	}
 	// A standalone step's settings; null or a blank string = inherited.
-	for (const key of ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"] as const) {
+	for (const key of ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox", "standaloneEffort"] as const) {
 		if (!(key in body)) continue;
 		const value = body[key];
 		if (value !== null && typeof value !== "string") throw new WorkflowError(`${key} must be a string or null`);
@@ -1747,6 +1757,18 @@ async function parseCloneOverrides(body: Record<string, unknown>, res: http.Serv
 			return null;
 		}
 		overrides.recoveryModel = raw === "" ? null : raw;
+	}
+	// The reasoning efforts, by the same three-valued rule: empty/null = CLI
+	// default, absent = inherit the source's (while the agent is the same). Whether
+	// the level is one of the clone's runner's is checked by the route.
+	for (const field of ["effort", "recoveryEffort"] as const) {
+		if (!(field in body)) continue;
+		const typeProblem = effortTypeProblem(body[field], field);
+		if (typeProblem) {
+			sendJson(res, 400, { error: typeProblem });
+			return null;
+		}
+		overrides[field] = normalizeEffort(body[field]);
 	}
 	if ("sandbox" in body) {
 		const raw = typeof body.sandbox === "string" ? body.sandbox : "";
@@ -4728,9 +4750,14 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 	if (parts[1] === "runners" && !parts[2] && req.method === "GET") {
 		const includeModels = url.searchParams.get("models") === "1";
 		const modelsByRunner = includeModels ? enabledModelsByRunner(getAgentModelSettings().runners) : null;
-		const runners = availableRunners().map((runner) =>
-			modelsByRunner ? { ...runner, models: modelsByRunner[runner.id] ?? [] } : runner,
-		);
+		// `efforts` is a fixed table (effort.ts), never a CLI's configuration, so
+		// it comes with every answer: the Effort picker needs it as soon as the
+		// form knows the agent.
+		const runners = availableRunners().map((runner) => ({
+			...runner,
+			efforts: [...runnerEfforts(runner.id)],
+			...(modelsByRunner ? { models: modelsByRunner[runner.id] ?? [] } : {}),
+		}));
 		sendJson(res, 200, { runners, sandboxes: availableSandboxes() });
 		return;
 	}
@@ -5016,6 +5043,19 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						return;
 					}
 				}
+				// Optional: the reasoning effort of the workflow (on its hook) and of its
+				// Failure recovery. Empty or null = the CLI default; recovery never
+				// takes the workflow's. Whether the level is one of the runner's is
+				// checked against the final runner just before creation.
+				for (const field of ["effort", "recoveryEffort"] as const) {
+					const typeProblem = effortTypeProblem(body[field], field);
+					if (typeProblem) {
+						sendJson(res, 400, { error: typeProblem });
+						return;
+					}
+				}
+				const effort = normalizeEffort(body.effort);
+				const recoveryEffort = normalizeEffort(body.recoveryEffort);
 				// Optional: create the workflow to RUN ON an existing conversation of
 				// the operator's. The named transcript is resolved here and its session
 				// id becomes the workflow's `adoptedSessionId`, which seeds
@@ -5184,6 +5224,16 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						return;
 					}
 				}
+				for (const [field, level] of [
+					["effort", effort],
+					["recoveryEffort", recoveryEffort],
+				] as const) {
+					const problem = effortProblem(runner ?? "claude", level, field);
+					if (problem) {
+						sendJson(res, 400, { error: problem });
+						return;
+					}
+				}
 				try {
 					// A standalone step of the template that asks for more than this workflow
 					// will have. The same confirmation as the workflow's own bypass mode.
@@ -5206,6 +5256,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						conversationContext,
 						adoptedSessionId,
 						...(recoveryModel ? { recoveryModel } : {}),
+						...(effort ? { effort } : {}),
+						...(recoveryEffort ? { recoveryEffort } : {}),
 						...(milestoneId ? { milestoneId } : {}),
 					});
 					if (template) {
@@ -5337,6 +5389,18 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					return;
 				}
 			}
+			// An explicit level must be one of the clone's runner's. An inherited one
+			// only comes across while the agent is the same (cloneWorkflow).
+			for (const field of ["effort", "recoveryEffort"] as const) {
+				if (!overrides[field]) continue;
+				const sourceHarness = hookRuntime(getWorkflow(workflowId)!.hookUrl).harness;
+				const sourceRunner = PUBLISHABLE_RUNNERS.includes(sourceHarness as PublishableRunner) ? sourceHarness : "claude";
+				const problem = effortProblem(overrides.runner ?? sourceRunner ?? "claude", overrides[field], field);
+				if (problem) {
+					sendJson(res, 400, { error: problem });
+					return;
+				}
+			}
 			try {
 				const clone = cloneWorkflow(workflowId, overrides, { acceptBypassRisk: body.acceptBypassRisk === true });
 				log(`workflow ${workflowId} cloned as '${clone.name}' (${clone.id}) — agent '${clone.agentName}'`);
@@ -5464,6 +5528,81 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			try {
 				const workflow = updateWorkflowRecoveryModel(workflowId, model === "" ? null : model);
 				log(`workflow ${workflowId} recovery model set to ${model === "" ? "CLI default" : model}`);
+				sendJson(res, 200, { workflow: publicWorkflow(workflow) });
+			} catch (err) {
+				sendWorkflowError(res, err);
+			}
+		});
+		return;
+	}
+
+	// --- /api/workflows/:id/effort ---
+	//
+	// Sets (or clears with null / "") the reasoning effort on an existing
+	// workflow's hook, next to its model. Same permission and same answers as the
+	// model route: applies from the next spawn on, so it is refused while a step
+	// runs or is queued, and never touches a run in flight. The level must be one
+	// of the workflow's runner's (effort.ts); Cursor and free-code have none, and
+	// the answer says that their effort goes in the model id.
+
+	if (workflowId && parts[3] === "effort" && !parts[4] && (req.method === "PATCH" || req.method === "PUT")) {
+		if (!requirePermission(cfg, req, res, "client.workflows.manage")) {
+			return;
+		}
+		const existing = getWorkflow(workflowId);
+		if (!existing) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+			const runtime = hookRuntime(existing.hookUrl);
+			const runner = PUBLISHABLE_RUNNERS.includes(runtime.harness as PublishableRunner) ? (runtime.harness as string) : "claude";
+			const problem = effortProblem(runner, body.effort, "effort");
+			if (problem) {
+				sendJson(res, 400, { error: problem });
+				return;
+			}
+			const effort = normalizeEffort(body.effort);
+			try {
+				const workflow = updateWorkflowEffort(workflowId, effort);
+				log(`workflow ${workflowId} effort set to ${effort ?? "CLI default"}`);
+				sendJson(res, 200, { workflow: publicWorkflow(workflow) });
+			} catch (err) {
+				sendWorkflowError(res, err);
+			}
+		});
+		return;
+	}
+
+	// --- /api/workflows/:id/recovery-effort ---
+	//
+	// Sets (or clears with null / "") the reasoning effort the workflow's Failure
+	// recovery runs with, and creates or refreshes its `<agentName>-recovery` awb
+	// hook with it. Same permission and same answers as the recovery-model route.
+	// Null is the CLI's default and never the workflow's own effort: recovery
+	// does not inherit it.
+
+	if (workflowId && parts[3] === "recovery-effort" && !parts[4] && (req.method === "PATCH" || req.method === "PUT")) {
+		if (!requirePermission(cfg, req, res, "client.workflows.manage")) {
+			return;
+		}
+		const existing = getWorkflow(workflowId);
+		if (!existing) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
+			const runtime = hookRuntime(existing.hookUrl);
+			const runner = PUBLISHABLE_RUNNERS.includes(runtime.harness as PublishableRunner) ? (runtime.harness as string) : "claude";
+			const problem = effortProblem(runner, body.recoveryEffort, "recoveryEffort");
+			if (problem) {
+				sendJson(res, 400, { error: problem });
+				return;
+			}
+			const effort = normalizeEffort(body.recoveryEffort);
+			try {
+				const workflow = updateWorkflowRecoveryEffort(workflowId, effort);
+				log(`workflow ${workflowId} recovery effort set to ${effort ?? "CLI default"}`);
 				sendJson(res, 200, { workflow: publicWorkflow(workflow) });
 			} catch (err) {
 				sendWorkflowError(res, err);

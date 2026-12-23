@@ -33,6 +33,7 @@ import { TargetStatusPill as StatusPill } from "../components/TargetStatusPill.t
 import { useIsMobile } from "../hooks/useIsMobile.ts";
 import { usePermissions, requires } from "../hooks/usePermissions.ts";
 import { usePolling } from "../hooks/usePolling.ts";
+import { plannerAgentLine } from "../lib/effort.ts";
 import { relativeTime } from "../lib/format.ts";
 import { milestoneQuotaHint, quotaWaitsById } from "../lib/quotaWait.ts";
 import {
@@ -559,9 +560,8 @@ function TargetDetailPane({
 }): React.JSX.Element {
 	const manageTitle = canManage ? undefined : requires(MANAGE);
 	const plannerWorkflow = target.planner ? workflows.find((w) => w.id === target.planner?.workflowId) ?? null : null;
-	const agent = plannerWorkflow
-		? [plannerWorkflow.harness, plannerWorkflow.model].filter((part): part is string => Boolean(part)).join(" · ") || "—"
-		: "—";
+	// Its agent, model and effort: a planner is an ordinary workflow, it runs with its own.
+	const agent = plannerAgentLine(plannerWorkflow);
 	const counted = target.milestones.filter((m) => !m.skipped);
 	const done = counted.filter((m) => m.status === "done").length;
 	const milestoneById = new Map(target.milestones.map((m) => [m.id, m]));

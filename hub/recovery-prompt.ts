@@ -13,6 +13,12 @@
 import type { RecoveryFailureKind, Step } from "./db.ts";
 import { PUBLISHABLE_RUNNERS, PUBLISHABLE_SANDBOXES } from "./awb.ts";
 import { STANDALONE_PERMISSION_MODES } from "./standalone.ts";
+import { EFFORT_LEVELS } from "./effort.ts";
+
+/** The levels of every agent, for the rules on standaloneEffort: "claude: low, …; cursor: none (in the model id)". */
+const EFFORT_LEVELS_TEXT = Object.entries(EFFORT_LEVELS)
+	.map(([runner, levels]) => `${runner}: ${levels.length > 0 ? levels.join(", ") : "none, its effort goes in the model id"}`)
+	.join("; ");
 
 export interface RecoveryPromptInput {
 	workflowId: string;
@@ -83,7 +89,7 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 			: [`- acceptanceCriteria: ${clip(step.acceptanceCriteria)}`]),
 		...(isStandalone
 			? [
-					`- standaloneRunner: ${inherited(step.standaloneRunner)}, standaloneModel: ${inherited(step.standaloneModel)}, standalonePermissionMode: ${inherited(step.standalonePermissionMode)}, standaloneSandbox: ${inherited(step.standaloneSandbox)}`,
+					`- standaloneRunner: ${inherited(step.standaloneRunner)}, standaloneModel: ${inherited(step.standaloneModel)}, standalonePermissionMode: ${inherited(step.standalonePermissionMode)}, standaloneSandbox: ${inherited(step.standaloneSandbox)}, standaloneEffort: ${inherited(step.standaloneEffort)}`,
 				]
 			: []),
 		...(input.escalates
@@ -101,9 +107,9 @@ export function buildRecoveryPrompt(input: RecoveryPromptInput): string {
 		`- Read the operator's workflow memory first (request 0): the standing rules for Target workflows (hard rules, agent settings, which template or pipeline fills each role, lessons). ${RECOVERY_MEMORY_RULE}`,
 		"- NEVER create, edit or delete code or files in the working directory, and never run commands that change them. You change the plan only, through the recovery API below.",
 		"- Do not use the Target MCP or any other way to reach a Target hub: use only the requests below, with this token. The token works only for this workflow and only while this recovery runs; it expires when you relaunch, give up, or your turn ends.",
-		"- You may edit the failed step and any pending step (description, acceptanceCriteria, maxRetries, retryIntervalSeconds, useSubagent, manualReview, recoverOnFailure, maxRecoveries; for command steps also pipelineInputs, onSuccessTask, onFailureTask; for standalone steps also standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox), add steps, delete or move pending steps, and add notes. You cannot change done steps, other workflows, the conversation context, or a step's kind or pipeline.",
+		"- You may edit the failed step and any pending step (description, acceptanceCriteria, maxRetries, retryIntervalSeconds, useSubagent, manualReview, recoverOnFailure, maxRecoveries; for command steps also pipelineInputs, onSuccessTask, onFailureTask; for standalone steps also standaloneRunner, standaloneModel, standalonePermissionMode, standaloneSandbox, standaloneEffort), add steps, delete or move pending steps, and add notes. You cannot change done steps, other workflows, the conversation context, or a step's kind or pipeline.",
 		"- A step you add always runs without a subagent: the hub stores it with useSubagent false and refuses true. Do not turn it on afterwards with an edit.",
-		`- A step of kind "standalone" is an agent task that runs OUTSIDE this workflow's conversation, in a session of its own: it is given this workflow's conversation context and its own description, not what the other steps said, and its final answer is handed to the next agent step. It may have its own agent, model, permission mode and sandbox; null means the workflow's. standaloneRunner: ${PUBLISHABLE_RUNNERS.join(", ")}. standaloneModel: a model id enabled for that agent. standalonePermissionMode: ${STANDALONE_PERMISSION_MODES.join(", ")}. standaloneSandbox: ${PUBLISHABLE_SANDBOXES.join(", ")}.`,
+		`- A step of kind "standalone" is an agent task that runs OUTSIDE this workflow's conversation, in a session of its own: it is given this workflow's conversation context and its own description, not what the other steps said, and its final answer is handed to the next agent step. It may have its own agent, model, permission mode, sandbox and reasoning effort; null means the workflow's. standaloneRunner: ${PUBLISHABLE_RUNNERS.join(", ")}. standaloneModel: a model id enabled for that agent. standalonePermissionMode: ${STANDALONE_PERMISSION_MODES.join(", ")}. standaloneSandbox: ${PUBLISHABLE_SANDBOXES.join(", ")}. standaloneEffort: a level of that agent (${EFFORT_LEVELS_TEXT}); like standaloneModel, a null one takes the workflow's only when the step runs the workflow's agent.`,
 		"- You can never create or edit a standalone step that asks for MORE than this workflow has: standaloneSandbox \"host\" in a workflow that runs in docker, or a standalonePermissionMode that is not the workflow's own, readOnly or plan (unless the workflow runs with bypassPermissions). When a step already asks for more, the hub refuses even an edit of its text. Request 1 shows such a step with \"editable\": false and the reason in \"escalates\". Only the operator can allow it: if the plan cannot be fixed without it, give up and say so.",
 		"- Every change needs a short `reason`; the hub records each change as a step note (before → after).",
 		"- Make the smallest change that makes the step achievable. If the description and the acceptance criteria contradict each other, make them consistent with the workflow's goal (read the conversation context and the other steps first). If retries were the problem, you may raise maxRetries.",

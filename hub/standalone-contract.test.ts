@@ -93,7 +93,8 @@ const SAFE_WIRE = { standalone_runner: "claude", standalone_model: "opus", stand
 const SAFE_STEP = ["standalone", "claude", "opus", "plan", "docker"];
 const INHERITS = ["standalone", null, null, null, null];
 const WIRE_KEYS = ["standalone_runner", "standalone_model", "standalone_permission_mode", "standalone_sandbox"];
-const API_KEYS = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox"];
+// A template's standalone step also carries its effort (contract row E3), null when it sets none.
+const API_KEYS = ["standaloneRunner", "standaloneModel", "standalonePermissionMode", "standaloneSandbox", "standaloneEffort"];
 
 function keysNamed(object: Json): string[] {
 	return Object.keys(object).filter((k) => k.startsWith("standalone"));
@@ -220,6 +221,8 @@ test("plan: a standalone step carries its kind and its four settings as they wer
 		standalone_model: null,
 		standalone_permission_mode: null,
 		standalone_sandbox: null,
+		// Agent effort, row E5: wherever standalone_model travels.
+		standalone_effort: null,
 	});
 	const others = steps.filter((s) => s.kind !== "standalone");
 	assert.deepEqual(others.map((s) => s.kind), ["context", "task", "command"]);
@@ -771,7 +774,7 @@ test("a server's series: the next run is announced with its standalone steps, an
 	const announced = pushed.find((e) => e.type === "schedule.instance_created" && e.remote_id === next.remoteId)!;
 	const [task, own] = (announced.payload as { steps: Json[] }).steps;
 	assert.deepEqual([own!.step_key, own!.kind, own!.use_subagent], ["k_own", "standalone", false]);
-	assert.deepEqual(Object.fromEntries(keysNamed(own!).map((k) => [k, own![k]])), { ...SAFE_WIRE, standalone_model: null });
+	assert.deepEqual(Object.fromEntries(keysNamed(own!).map((k) => [k, own![k]])), { ...SAFE_WIRE, standalone_model: null, standalone_effort: null });
 	assert.deepEqual([task!.step_key, ...keysNamed(task!)], ["k_task"], "an agent step is announced as before");
 
 	await apply("step.edit", next.remoteId!, { step_key: "k_own", standalone_model: "opus" });
@@ -788,4 +791,154 @@ test("a scheduled series: a step the operator said yes to stays, and stays out o
 	assert.deepEqual(settings(steps(next.id)[0]!), ["standalone", null, null, "acceptEdits", null]);
 	await refuse("step.edit", next.remoteId!, { step_key: "k_more", description: "reworded" }, /Only the operator/);
 	assert.equal(steps(next.id)[0]!.description, "does more than the workflow");
+});
+
+// --- 7. agent effort: standalone_effort on the wire, templates and the catalog (rows E3, E5) ---
+
+/** A step's standalone effort, by step_key. */
+function effortOf(remoteId: string, stepKey: string): string | null {
+	return keyed(remoteId, stepKey).standaloneEffort;
+}
+
+test("effort: the plan carries a standalone step's standalone_effort as set, and an explicit null once cleared", () => {
+	const workflow = workflowWith();
+	const own = addStep(workflow.id, "its own level", { kind: "standalone", standaloneEffort: "high" });
+	const inherits = addStep(workflow.id, "inherits", { kind: "standalone" });
+	const agent = addStep(workflow.id, "an agent step");
+	const of = (id: string) => plan(workflow.id).find((s) => s.step_id === id)!;
+	assert.equal(of(own.id).standalone_effort, "high");
+	assert.ok("standalone_effort" in of(inherits.id), "null, not left out: that is what inherited looks like");
+	assert.equal(of(inherits.id).standalone_effort, null);
+	assert.equal("standalone_effort" in of(agent.id), false, "only a standalone step has it");
+
+	editStep(workflow.id, own.id, own.description, { standaloneEffort: null });
+	assert.ok("standalone_effort" in of(own.id), "a clear goes out as an explicit null");
+	assert.equal(of(own.id).standalone_effort, null);
+});
+
+test("effort: step.add and step.edit carry standalone_effort; absent = unchanged, null = cleared; a level its agent lacks is refused", async () => {
+	const where = remote();
+	await apply("step.add", where.remoteId, { step_key: "k", kind: "standalone", description: "its own level", standalone_effort: "high" });
+	assert.equal(effortOf(where.remoteId, "k"), "high");
+
+	await apply("step.edit", where.remoteId, { step_key: "k", description: "new text" });
+	assert.equal(effortOf(where.remoteId, "k"), "high", "an edit without it keeps it");
+	await apply("step.edit", where.remoteId, { step_key: "k", standalone_model: "opus" });
+	assert.equal(effortOf(where.remoteId, "k"), "high", "another setting changes, it stays");
+	await apply("step.edit", where.remoteId, { step_key: "k", standalone_effort: null });
+	assert.equal(effortOf(where.remoteId, "k"), null, "an explicit null clears it");
+	await apply("step.edit", where.remoteId, { step_key: "k", standalone_effort: "low" });
+	assert.equal(effortOf(where.remoteId, "k"), "low");
+
+	await refuse("step.edit", where.remoteId, { step_key: "k", standalone_effort: "minimal" }, /invalid standaloneEffort "minimal" for claude \(allowed: low, medium, high, xhigh, max\)/);
+	await refuse(
+		"step.edit",
+		where.remoteId,
+		{ step_key: "k", standalone_runner: "cursor", standalone_model: null },
+		/cursor has no effort levels: its effort goes in the model id/,
+	);
+	await refuse("step.edit", where.remoteId, { step_key: "k", standalone_effort: 7 }, /standalone_effort must be a string or null/);
+	assert.equal(effortOf(where.remoteId, "k"), "low", "nothing refused changed it");
+	assert.equal(keyed(where.remoteId, "k").standaloneRunner, null);
+
+	await refuse("step.add", where.remoteId, { step_key: "t", description: "an agent step", standalone_effort: "high" }, /only a standalone step has standaloneEffort/);
+	assert.throws(() => keyed(where.remoteId, "t"), /no step 't'/, "nothing was added");
+
+	const created = `rwf_${++seq}`;
+	await apply("workflow.create_with_steps", created, {
+		name: "QA effort with steps",
+		steps: [{ step_key: "s", kind: "standalone", description: "on copilot", standalone_runner: "copilot", standalone_effort: "minimal" }],
+	});
+	assert.equal(effortOf(created, "s"), "minimal");
+});
+
+test("effort: a server series' next run keeps standalone_effort and is announced with it", async () => {
+	const where = remote();
+	await apply("step.add", where.remoteId, { step_key: "k_own", kind: "standalone", description: "its own level", standalone_effort: "high" });
+	await apply("step.add", where.remoteId, { step_key: "k_inherits", kind: "standalone", description: "inherits" });
+	await apply("workflow.set_schedule", where.remoteId, { series_id: "series_effort", ...DAILY });
+	recordServerCapabilities({ server_capabilities: { events: ["schedule.instance_created"] } });
+	const next = fire(where.id);
+	assert.deepEqual(steps(next.id).map((s) => s.standaloneEffort), ["high", null]);
+
+	await syncTick();
+	await syncTick();
+	const announced = pushed.find((e) => e.type === "schedule.instance_created" && e.remote_id === next.remoteId)!;
+	const [own, inherits] = (announced.payload as { steps: Json[] }).steps;
+	assert.equal(own!.standalone_effort, "high");
+	assert.ok("standalone_effort" in inherits!);
+	assert.equal(inherits!.standalone_effort, null);
+	await apply("step.edit", next.remoteId!, { step_key: "k_inherits", standalone_effort: "max" });
+	assert.equal(effortOf(next.remoteId!, "k_inherits"), "max", "and the server can go on setting it");
+});
+
+const EFFORT_TEMPLATE = [
+	{ description: "on copilot", kind: "standalone", standaloneRunner: "copilot", standaloneEffort: "minimal" },
+	{ description: "the workflow's agent", kind: "standalone", standaloneEffort: "high" },
+	{ description: "inherits", kind: "standalone" },
+];
+const EFFORT_LEVELS_SET = ["minimal", "high", null];
+
+test("effort: a template keeps standaloneEffort through save, use, export and import", async () => {
+	const saved = await saveTemplate(EFFORT_TEMPLATE);
+	assert.deepEqual(saved.steps.map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+	assert.deepEqual((await readTemplate(saved.id)).steps.map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+
+	// Used: a new workflow from it, its steps appended to one, and the server applying it.
+	const created = await api("POST", "/api/workflows", { name: "QA effort from template", workdir: fs.mkdtempSync(path.join(tmpHome, "wd-")), templateId: saved.id });
+	assert.equal(created.status, 200, JSON.stringify(created.json));
+	assert.deepEqual(steps((created.json.workflow as Workflow).id).map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+	const workflow = workflowWith();
+	assert.equal((await api("POST", `/api/workflows/${workflow.id}/steps/from-template`, { templateId: saved.id })).status, 200);
+	assert.deepEqual(steps(workflow.id).map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+	const applied = `rwf_${++seq}`;
+	await apply("workflow.apply_template", applied, { template_id: saved.id, name: "QA effort applied" });
+	assert.deepEqual(steps(getWorkflowByRemoteId(applied)!.id).map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+
+	// Exported and imported.
+	const { json: bundle } = await api("GET", `/api/templates/${saved.id}/export`);
+	const exported = (bundle.templates as TemplateJson[])[0]!;
+	assert.deepEqual(exported.steps.map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+	const imported = await api("POST", "/api/templates/import", bundle);
+	assert.equal(imported.status, 200, JSON.stringify(imported.json));
+	const copy = (imported.json.templates as TemplateJson[])[0]!;
+	assert.deepEqual((await readTemplate(copy.id)).steps.map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+
+	// A level is the agent's: used in a workflow on another agent it is refused, like a model id.
+	const cursor = workflowWith({ runner: "cursor" });
+	const refused = await api("POST", `/api/workflows/${cursor.id}/steps/from-template`, { templateId: saved.id });
+	assert.equal(refused.status, 400);
+	assert.match(String(refused.json.error), /template step "the workflow's agent": invalid standaloneEffort: cursor has no effort levels/);
+	assert.deepEqual(steps(cursor.id), [], "nothing was added");
+});
+
+test("effort: an older bundle without standaloneEffort still imports, and its steps inherit", async () => {
+	const saved = await saveTemplate(EFFORT_TEMPLATE);
+	const { json: bundle } = await api("GET", `/api/templates/${saved.id}/export`);
+	// What a hub from before efforts wrote: the same file without the field.
+	const older = JSON.parse(JSON.stringify(bundle).replace(/,"standaloneEffort":(null|"[a-z]+")/g, "")) as Json;
+	const olderSteps = (older.templates as TemplateJson[])[0]!.steps;
+	assert.ok(olderSteps.every((s) => !("standaloneEffort" in s)), "the field is really gone");
+	const imported = await api("POST", "/api/templates/import", older);
+	assert.equal(imported.status, 200, JSON.stringify(imported.json));
+	const copy = await readTemplate((imported.json.templates as TemplateJson[])[0]!.id);
+	assert.deepEqual(copy.steps.map((s) => s.standaloneEffort), [null, null, null]);
+	assert.deepEqual(copy.steps.map((s) => s.standaloneRunner), ["copilot", null, null], "the rest of each step is as it was");
+});
+
+test("effort: the catalog sync keeps a server template's standaloneEffort, all the way into a workflow", async () => {
+	await linked(async () => {
+		const result = await pullCatalog([catalogTemplate("srv-effort", EFFORT_TEMPLATE)]);
+		assert.equal(result.templates.added, 1);
+		assert.deepEqual(getTemplate("srv-effort")!.steps.map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+		// An older server, without the field: the copy is replaced, its steps inherit.
+		await pullCatalog([catalogTemplate("srv-effort", EFFORT_TEMPLATE.map(({ standaloneEffort: _e, ...rest }) => rest))]);
+		assert.deepEqual(getTemplate("srv-effort")!.steps.map((s) => s.standaloneEffort), [null, null, null]);
+		await pullCatalog([catalogTemplate("srv-effort", EFFORT_TEMPLATE)]);
+
+		const workflow = workflowWith();
+		const applied = await api("POST", `/api/workflows/${workflow.id}/steps/from-template`, { templateId: "srv-effort" });
+		assert.equal(applied.status, 200, JSON.stringify(applied.json));
+		assert.deepEqual(steps(workflow.id).map((s) => s.standaloneEffort), EFFORT_LEVELS_SET);
+	});
 });
