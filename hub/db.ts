@@ -3499,20 +3499,24 @@ export function rejectWaitingStep(stepId: string, error: string): boolean {
  */
 export function overrideStepStatus(id: string, status: OverridableStepStatus): boolean {
 	const now = new Date().toISOString();
-	return (
-		open()
-			.prepare(
-				`UPDATE steps SET status = ?,
-				 finished_at = CASE WHEN ? = 'pending' THEN NULL ELSE COALESCE(finished_at, ?) END,
-				 error = CASE WHEN ? = 'done' THEN NULL
-				              WHEN ? = 'pending' THEN NULL
-				              ELSE COALESCE(error, 'Marked failed manually.') END,
-				 status_manual = 1, status_manual_at = ?, retry_at = NULL,
-				 ${DESELECT_IF_STATUS_DONE}
-				 WHERE id = ?`,
-			)
-			.run(status, status, now, status, status, now, status, id).changes > 0
-	);
+	return atomically(() => {
+		const changed =
+			open()
+				.prepare(
+					`UPDATE steps SET status = ?,
+					 finished_at = CASE WHEN ? = 'pending' THEN NULL ELSE COALESCE(finished_at, ?) END,
+					 error = CASE WHEN ? = 'done' THEN NULL
+					              WHEN ? = 'pending' THEN NULL
+					              ELSE COALESCE(error, 'Marked failed manually.') END,
+					 status_manual = 1, status_manual_at = ?, retry_at = NULL,
+					 ${DESELECT_IF_STATUS_DONE}
+					 WHERE id = ?`,
+				)
+				.run(status, status, now, status, status, now, status, id).changes > 0;
+		// A step set back to pending for a new attempt ends the run record of the attempt before, as the other resets do.
+		if (changed && status === "pending") open().prepare("UPDATE steps SET run_record = NULL WHERE id = ?").run(id);
+		return changed;
+	});
 }
 
 /** Why a step showed up in the timeout sweep: no sign of activity, the absolute ceiling, or a queue wait that never started. */

@@ -26,7 +26,9 @@ import {
 	type TargetPauseOutcome,
 } from "./targets-store.ts";
 import { noteHeldWakes } from "./target-wake.ts";
-import { engineLaunchInFlight, holdRetryWaitsOf, releaseRetryWaits } from "./workflow.ts";
+import { engineLaunchInFlight, holdRetryWaitsOf, recoveryHeldByPause, releaseRetryWaits, waitHoldingRecovery } from "./workflow.ts";
+import { launchPastGuard } from "./target-guard.ts";
+import { seriesMembersOf } from "./targets-store.ts";
 
 /** What a run in flight is: a step's own work, its judge, a command step's pipeline, its branch agent, or a Failure recovery. */
 export type RunningKind = "step" | "judge" | "pipeline" | "branch" | "recovery";
@@ -92,6 +94,12 @@ function inFlightKindOf(step: Step): RunningKind | null {
 		if (operation === "branch") return "branch";
 		return "step";
 	}
+	// A launch that passed the guard and is still preparing (its image build, its capability check) is under way.
+	if (launchPastGuard(step.id)) {
+		if (step.phase === "judge") return "judge";
+		if (step.phase === "on_success" || step.phase === "on_failure") return "branch";
+		return "step";
+	}
 	if (step.status !== "running" && step.status !== "queued") return null;
 	if (step.phase === "judge") return "judge";
 	if (step.phase === "on_success" || step.phase === "on_failure") return "branch";
@@ -105,8 +113,11 @@ function inFlightKindOf(step: Step): RunningKind | null {
  */
 export function runningOperationsOf(targetId: string): RunningOperation[] {
 	const running: RunningOperation[] = [];
-	const recoveries = listRunningRecoveries();
-	for (const workflowId of targetWorkflowIds(targetId)) {
+	// A recovery a pause holds, or a quota wait holds, keeps its running row but no run is going: it is not in flight.
+	const recoveries = listRunningRecoveries().filter((r) => !recoveryHeldByPause(r) && waitHoldingRecovery(r) === null);
+	// A scheduled run of a linked workflow is a clone in no milestone: the guard covers it through its series, so its detail does too.
+	const workflowIds = [...new Set(targetWorkflowIds(targetId).flatMap((id) => [id, ...seriesMembersOf(id)]))];
+	for (const workflowId of workflowIds) {
 		const workflow = getWorkflow(workflowId);
 		if (!workflow) continue;
 		const steps = listSteps(workflowId);

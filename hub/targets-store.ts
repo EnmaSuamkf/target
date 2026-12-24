@@ -2037,6 +2037,18 @@ export function pausedTargetOfWorkflow(workflowId: string): Target | null {
 }
 
 /**
+ * The other workflows of a workflow's schedule series (its clones, the armed occurrence): a paused
+ * Target's guard covers them through the series (`pausedTargetOfWorkflow`), so its detail lists them too.
+ */
+export function seriesMembersOf(workflowId: string): string[] {
+	ensureTargetsSchema();
+	const rows = open()
+		.prepare("SELECT id FROM workflows WHERE series_id IS NOT NULL AND series_id = (SELECT series_id FROM workflows WHERE id = ?) AND id != ?")
+		.all(workflowId, workflowId) as Record<string, unknown>[];
+	return rows.map((row) => String(row.id));
+}
+
+/**
  * Whether a workflow holds an operation of a paused Target. Its badge is owned by
  * that hold: the status repairs and reads leave it alone (workflow.ts reconcileStatus).
  */

@@ -81,6 +81,30 @@ export function holdLaunchIfPaused(workflowId: string, launch: HeldLaunch, log: 
 	return true;
 }
 
+/**
+ * The launches that passed the guard and have not returned yet, by step. A launch counts from the
+ * guard on until its dispatch returns, so the pause detail lists it while it prepares (its image
+ * build, its capability check) and before its request is recorded. Returns the end of that launch.
+ */
+const launchesPastGuard = new Map<string, number>();
+
+export function beginLaunchPastGuard(stepId: string): () => void {
+	launchesPastGuard.set(stepId, (launchesPastGuard.get(stepId) ?? 0) + 1);
+	let ended = false;
+	return () => {
+		if (ended) return;
+		ended = true;
+		const left = (launchesPastGuard.get(stepId) ?? 0) - 1;
+		if (left > 0) launchesPastGuard.set(stepId, left);
+		else launchesPastGuard.delete(stepId);
+	};
+}
+
+/** Whether a launch of this step has passed the guard and has not returned yet. */
+export function launchPastGuard(stepId: string): boolean {
+	return launchesPastGuard.has(stepId);
+}
+
 /** Whether a workflow holds an operation of a paused Target: its status is owned by that hold (see `reconcileStatus`). */
 export function holdsOperation(workflowId: string): boolean {
 	return holdsOperationOf(workflowId);

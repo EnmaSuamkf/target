@@ -65,7 +65,7 @@ import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
 import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
 import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
-import { holdLaunchIfPaused } from "./target-guard.ts";
+import { beginLaunchPastGuard, holdLaunchIfPaused } from "./target-guard.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
@@ -724,7 +724,29 @@ export type DispatchOutcome =
  * usable reading) logs one line and launches. Command pipelines never come
  * here. The answer says which of those happened.
  */
+/**
+ * One launch of a step (the dispatch of docs/targets.md, "Pausing a Target"). The guard of a paused
+ * Target comes first, with no await before it; from the guard on, the launch counts as under way
+ * (`launchPastGuard`) until it returns, so the pause detail lists it while it prepares (an image build,
+ * a capability check) and before its request is recorded.
+ */
 export async function dispatchStep(
+	step: Step,
+	workflow: Workflow,
+	cfg: HubConfig,
+	log: Logger,
+	options: Parameters<typeof dispatchStepPastGuard>[4] = {},
+): Promise<DispatchOutcome> {
+	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
+	const endLaunch = beginLaunchPastGuard(step.id);
+	try {
+		return await dispatchStepPastGuard(step, workflow, cfg, log, options);
+	} finally {
+		endLaunch();
+	}
+}
+
+async function dispatchStepPastGuard(
 	step: Step,
 	workflow: Workflow,
 	cfg: HubConfig,
@@ -781,10 +803,9 @@ export async function dispatchStep(
 		for (let round = 1; ; round++) {
 			const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
 			check = isPendingGate(pending) ? await pending : pending;
-			// Asked again after each reading that was awaited: a pause that came while it was read holds the launch.
-			if (isPendingGate(pending) && holdIfTargetPaused(step, workflow, options, log)) return "held";
 			if (!isPendingGate(pending)) break;
-			// The reading took a while: act only on the step as it still is.
+			// The reading took a while: act only on the step as it still is. A step settled meanwhile is neither
+			// launched nor held, so the freshness check comes before the guard.
 			const fresh = getStep(step.id);
 			if (
 				!fresh ||
@@ -798,6 +819,8 @@ export async function dispatchStep(
 				return "cancelled";
 			}
 			step = fresh;
+			// Asked again for the step as it now is: a pause that came while it was read holds the launch.
+			if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 			// Its runner, model or Copilot account changed meanwhile (an edited standalone step, a new
 			// workflow model): the decision was about another account or family, so
 			// the quota is read again for the one the launch would now use.
@@ -1081,6 +1104,9 @@ export async function dispatchStep(
 				log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted, but its pre-start check already deferred it (quota wait ${record.deferredWaitId})`);
 				return "deferred";
 			}
+			// Held by the pause while its answer was on its way: the pre-start check gave its dispatch back and
+			// holds the run. It is not marked queued, and its reports stay undelivered.
+			if (record?.tokenHash === tokenHash && record.targetHeld && !record.startedAnyway) return "held";
 			// In judge mode the step is already `running` in its judge phase, so
 			// this is a no-op (it only acts on a `pending` step) — the exec dispatch
 			// is what it's really for. Mark the step `queued` (NOT `running`): the

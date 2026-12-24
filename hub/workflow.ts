@@ -77,6 +77,7 @@ import {
 	type StartPlan,
 	type Target,
 } from "./targets-store.ts";
+import { listHeldOperations } from "./targets-store.ts";
 import { holdLaunchIfPaused, holdsOperation, isRetryHold, refuseIfTargetPaused, TARGET_PAUSED_ANSWER, type HeldLaunch } from "./target-guard.ts";
 import {
 	dropHeldOperation,
@@ -533,7 +534,7 @@ export function expireStale(cfg: HubConfig, log: Logger): void {
 	}
 	for (const workflowId of failedWorkflowIds) {
 		const workflow = getWorkflow(workflowId);
-		if (workflow?.status === "running" && !holdsOperation(workflowId)) {
+		if (workflow?.status === "running") {
 			setWorkflowStatus(workflowId, "failed");
 			log(`workflow ${workflowId} failed: a step timed out`, "error");
 		}
@@ -802,6 +803,11 @@ async function decideStepPreflight(stepId: string, token: string, claim: () => b
 	// one its dispatch took may still be in the 60 s cache and say nothing of now.
 	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken, refresh: preflightNeedsFreshReading(record.dispatchedAt) });
 	const check = isPendingGate(pending) ? await pending : pending;
+	// Asked again after the reading: a pause that came while it was read holds the run, and the answer says why.
+	if (pausedTargetOfWorkflow(workflow.id)) {
+		if (!claim()) return PROCEED;
+		return holdQueuedRunForPause(step, workflow, record, log) ? TARGET_PAUSED_ANSWER : PROCEED;
+	}
 	const where = `step ${stepId}, workflow ${workflow.id}, pre-start check of its ${record.operation.kind}`;
 	if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where, "the queued run starts"), "warning");
 	if (check.gate.decision !== "wait") return PROCEED;
@@ -1015,6 +1021,11 @@ async function decideRecoveryPreflight(recoveryId: string, token: string, claim:
 		.reduce((latest, at) => (at > latest ? at : latest), before.recovery.startedAt);
 	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken, refresh: preflightNeedsFreshReading(queuedSince) });
 	const check = isPendingGate(pending) ? await pending : pending;
+	// Asked again after the reading: a pause that came while it was read holds the recovery, and the answer says why.
+	if (pausedTargetOfWorkflow(before.workflow.id)) {
+		if (!claim()) return PROCEED;
+		return holdQueuedRecoveryForPause(before.recovery, before.workflow, before.step, log) ? TARGET_PAUSED_ANSWER : PROCEED;
+	}
 	const where = `recovery ${recoveryId} of step ${before.step.id}, workflow ${before.workflow.id}, pre-start check`;
 	if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where, "the queued recovery starts"), "warning");
 	if (check.gate.decision !== "wait") return PROCEED;
@@ -1070,18 +1081,22 @@ function holdQueuedRecoveryForPause(recovery: Recovery, workflow: Workflow, step
 	return atomically(() => {
 		const fresh = getRecovery(recovery.id);
 		if (!fresh || fresh.status !== "running" || fresh.runStartedAt !== null || fresh.callbackToken !== recovery.callbackToken) return false;
-		releaseRecoveryCount(step.id);
+		// The continuation of a recovery the usage limit cut keeps its cut (its session, its count), as the quota
+		// path does; one that never ran gives its count back while it is held.
+		const lastCut = cutWaitsOfRecovery(recovery).at(-1);
+		const neverRan = !lastCut?.replay.cut;
+		if (neverRan) releaseRecoveryCount(step.id);
 		holdLaunchIfPaused(
 			workflow.id,
 			{
 				stepId: step.id,
 				kind: "recovery",
 				replay: {
-					...recoveryReplay(step, workflow, recovery.failureKind, recovery.reason),
+					...(lastCut?.replay.cut ? lastCut.replay : recoveryReplay(step, workflow, recovery.failureKind, recovery.reason)),
 					recoveryId: recovery.id,
 					recoveryHeld: true,
 					recoveryRelaunchSent: false,
-					recoveryCountReleased: true,
+					recoveryCountReleased: neverRan,
 					tokenBeforeLaunch: null,
 				},
 			},
@@ -1099,7 +1114,7 @@ function recoveryHeldOp(recovery: Recovery): (HeldOperation & { replay: QuotaWai
 	return held ? (held as HeldOperation & { replay: QuotaWaitReplay }) : null;
 }
 
-function recoveryHeldByPause(recovery: Recovery): boolean {
+export function recoveryHeldByPause(recovery: Recovery): boolean {
 	return recoveryHeldOp(recovery) !== null;
 }
 
@@ -1396,7 +1411,7 @@ export const RECOVERY_USAGE_LIMIT_CONTINUE_PROMPT =
 	"Your previous turn as this workflow's Failure recovery agent was cut off by the provider's usage limit before it finished. The quota has renewed, so continue now — but do not start over. Your recovery token and the recovery API are still valid. First look at what you already did (read the workflow and its steps again, and the notes and changes you already made) and do not repeat any of it. Then finish only what is missing: relaunch the workflow or give up, as your instructions say.";
 
 /** The active quota wait that holds this recovery (cut by the usage limit), or null. */
-function waitHoldingRecovery(recovery: Recovery): QuotaWait | null {
+export function waitHoldingRecovery(recovery: Recovery): QuotaWait | null {
 	const wait = getActiveQuotaWait(recovery.workflowId);
 	return wait && wait.operation.kind === "recovery" && wait.replay.recoveryId === recovery.id ? wait : null;
 }
@@ -2567,6 +2582,8 @@ export function forceWorkflowStatus(workflowId: string, status: OverridableWorkf
 		}
 	}
 	setWorkflowStatus(workflowId, status, { manual: true });
+	// A run the operator completed, failed or reset to draft has nothing left to launch: its holds are dropped.
+	if (status === "completed" || status === "failed" || status === "draft") dropHeldOperationsOfWorkflow(workflowId);
 	writeStatusMd(workflowId);
 	log(`workflow ${workflowId} status set manually to ${status}`);
 	const updated = getWorkflow(workflowId);
@@ -6226,8 +6243,11 @@ function waitForRetry(
 	log: Logger,
 ): Promise<boolean> {
 	if (pausedTargetOfWorkflow(workflowId)) {
-		const held = launch();
-		if (held) holdLaunchIfPaused(workflowId, held, log);
+		// The step may have been settled while the wait was starting (an abort, a reset, a forced status): then nothing is held.
+		if (retryStillScheduled(getStep(stepId), scheduledRetryAt)) {
+			const held = launch();
+			if (held) holdLaunchIfPaused(workflowId, held, log);
+		}
 		return Promise.resolve(false);
 	}
 	return new Promise((resolve) => {
@@ -6427,6 +6447,8 @@ function holdWorkOfPausedTargets(log: Logger): number {
 	let held = 0;
 	for (const workflow of listWorkflows()) {
 		if (!pausedTargetOfWorkflow(workflow.id)) continue;
+		// A quota wait owns its workflow's launch (rearmQuotaWaits re-arms it after this repair): nothing is held here.
+		if (getActiveQuotaWait(workflow.id)) continue;
 		const steps = listSteps(workflow.id);
 		for (const step of steps) {
 			if (step.status !== "pending" || step.retryAt === null) continue;
@@ -6438,7 +6460,7 @@ function holdWorkOfPausedTargets(log: Logger): number {
 		// its own dispatch (not started, not deferred to a quota wait, not held by a Target) has its run in flight:
 		// it is marked `queued`, so the broker's callbacks are accepted, and the queued safety net fails it if the
 		// broker never had the run. Nothing is held for it. A workflow that holds an operation is left alone.
-		if (!holdsOperation(workflow.id)) {
+		if (workflow.status === "running" && !holdsOperation(workflow.id)) {
 			for (const step of steps) {
 				if (step.status !== "pending" || step.retryAt !== null || step.kind === "command") continue;
 				const record = getStepRunRecord(step.id);
@@ -7636,6 +7658,8 @@ export async function abortStep(workflowId: string, stepId: string, log?: Logger
 	// the operator aborted it (as a quota-held one does). A recovery held for it is settled.
 	if (heldOperationsOfStep(stepId).length > 0 && step.status !== "running" && step.status !== "queued") {
 		const runningRecovery = getRunningRecovery(workflowId);
+		// A ▶ run's held operation carries its manual flag: its workflow gets its status back, as the quota-held abort does.
+		const manualHold = heldOperationsOfStep(stepId).find((h) => (h.replay as { manual?: boolean } | null)?.manual === true);
 		dropHeldOperationsOfStep(stepId);
 		if (runningRecovery && runningRecovery.stepId === stepId) {
 			await settleRecoveryGaveUp(runningRecovery.id, "aborted by the operator", log ?? (() => {}));
@@ -7650,7 +7674,12 @@ export async function abortStep(workflowId: string, stepId: string, log?: Logger
 				error: reportError(aborted, aborted.phase, "aborted", "aborted by the operator while its launch was held"),
 			});
 		}
-		if (getWorkflow(workflowId)?.status !== "failed") setWorkflowStatus(workflowId, "failed");
+		if (manualHold) {
+			setWorkflowStatus(workflowId, manualStatus(manualHold.replay as QuotaWaitReplay));
+			reconcileStatus(workflowId, log ?? (() => {}));
+		} else if (getWorkflow(workflowId)?.status !== "failed") {
+			setWorkflowStatus(workflowId, "failed");
+		}
 		writeStatusMd(workflowId);
 		const held = getWorkflow(workflowId);
 		if (!held) throw new WorkflowError("workflow disappeared");
@@ -8221,7 +8250,18 @@ export async function abortRecovery(workflowId: string, log: Logger): Promise<Wo
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
 	const recovery = getRunningRecovery(workflowId);
-	if (!recovery) throw new WorkflowError("no Failure recovery is running on this workflow");
+	if (!recovery) {
+		// A recovery the pause held before it had a row: nothing runs, so its hold is dropped and the run fails.
+		const target = pausedTargetOfWorkflow(workflowId);
+		const held = target ? listHeldOperations(target.id).find((h) => h.workflowId === workflowId && h.kind === "recovery") : undefined;
+		if (!held) throw new WorkflowError("no Failure recovery is running on this workflow");
+		dropHeldOperation(held.id);
+		setWorkflowStatus(workflowId, "failed");
+		writeStatusMd(workflowId);
+		const after = getWorkflow(workflowId);
+		if (!after) throw new WorkflowError("workflow disappeared");
+		return after;
+	}
 	await abortAwbRun(`${workflow.hookUrl}-recovery`, workflow.secret, recovery.id, log);
 	dropRecoveryHold(recovery);
 	await settleRecoveryGaveUp(recovery.id, "aborted by the operator", log);
