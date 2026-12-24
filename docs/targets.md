@@ -30,7 +30,7 @@ installs it in every agent harness with the other Target skills.
 
 | Table | Columns |
 | --- | --- |
-| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)) |
+| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)), and the Start attempt of [Start Target](#start-target): `start_phase`, `start_step_id`, `start_cause`, `start_at` and `start_plan` (JSON: the ticked steps and the planner's status before the launch), all nullable; added in place by `ensureTargetsSchema()` |
 | `milestones` | `id`, `target_id`, `position`, `title`, `description`, `created_by` (`operator`/`planner`), `skipped` (0/1), `created_at`, `updated_at` |
 | `target_releases` | `id`, `target_id`, `milestone_id`, `version`, `tag`, `notes`, `links` (JSON `[{label, url}]`), `created_at` |
 | `target_log` | `id`, `target_id`, `milestone_id` (nullable), `kind`, `message`, `created_at`, `reported_at` (nullable, see [Reporting](#reporting)) |
@@ -86,6 +86,142 @@ Archived workflows still count: they are still in the milestone. In the list,
 `milestonesDone` counts `done` milestones and `currentMilestone` is the first
 milestone, by position, that is neither `done` nor `skipped`.
 
+## Start Target
+
+`POST /api/targets/:id/start` (no body) launches the planner's first work and
+makes the Target active. The rule is in `hub/target-start.ts`, the launch in
+`dispatchStep` (`hub/runner.ts`) and the engine's side of a launch in
+`hub/workflow.ts`; the button is in the Target's detail.
+
+**Permissions.** `client.targets.manage` **and** `client.workflows.execute`
+(both are asked for; a missing one is a 403 naming it).
+
+**Answers.**
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | `{ target, started, activated }` | The planner was launched, or it was already at work and the Target is now active. `target` is the detail (with `start`). `started` is true only for the request that launched the planner's steps; a launch that a quota wait holds counts as launched. `activated` is true only for the request that made the Target active. |
+| 404 | `unknown_target` | No such Target. |
+| 409 | `target_start_blocked`, `reason`, `message` | A prerequisite is missing (the `start` field, below), or the Target is `achieved` (`target_achieved`) or `abandoned` (`target_abandoned`). Nothing changed, nothing ran. |
+| 502 | `planner_launch_failed`, `message` | The launch was refused: the broker certainly did not take it. The Target keeps its status and the planner is as it was before the click. State `failed`. |
+| 502 | `planner_launch_unconfirmed`, `message` | The launch may have reached the broker and got no answer in time. State `unconfirmed`. |
+
+**What it does.**
+
+1. Checks that Start applies (the `start` field, below).
+2. Claims the Target for one launch. A second request while the first runs waits
+   for it and answers 200 with `started: false` (the check and the claim are one
+   synchronous step). A Start on the planner's own page, or a wake, that is
+   already launching is waited for first, so a Target is never activated on a
+   launch that is about to be refused.
+3. Launches the planner's ticked pending steps, in order, in the planner's own
+   conversation, as Start on the planner's page does. It never ticks a step the
+   operator left unticked, never resets a finished step and never drops the
+   session. The context step is the first of them when it is ticked.
+4. Makes the Target `active` once the broker accepted the launch (or a quota
+   wait holds it). Until then it stays `draft`.
+5. Delivers the Target's pending wakes after the initial work, in order.
+6. Writes one log entry of kind `wake`: `Target started → planner (step <n>)`,
+   or `Target started → planner already at work (no step launched)`. A refused or
+   unconfirmed launch writes one entry of kind `fail` with its reason.
+
+It touches no other Target, no milestone and no linked workflow. Exactly once is
+kept by the engine as well: a second dispatch of the same planner step is refused
+while its launch is in flight (`engineLaunchInFlight` in `hub/workflow.ts`).
+
+**The `start` field** of the detail, `{ state, reason, message, at } | null`:
+
+- `null`: Start does not apply. The Target is achieved or abandoned; or it is
+  active and has no planner, or its planner already began its work.
+- `ready`: it can be pressed. Its message says what it launches, or, when the
+  planner is already at work, that it only makes the Target active.
+- `blocked`, with its `reason` and a message that says what is missing and what to
+  do:
+  - `target_archived`: the Target is archived. Unarchive it.
+  - `no_planner`: create the planner with `/target`.
+  - `planner_archived`: the planner workflow is archived. Unarchive it.
+  - `planner_scheduled`: the planner is the armed instance of a schedule. Cancel the schedule.
+  - `planner_paused`: the planner-only pause (Pause planner). Start never lifts it: Resume planner.
+  - `planner_workflow_paused`: the planner workflow was paused. Resume it on its page.
+  - `planner_failed`: a step of the planner failed. Reopen or restart it on its page.
+  - `no_pending_work`: no pending step besides the context.
+  - `nothing_selected`: there are pending steps and none is ticked.
+- `starting`: a launch is under way (this hub's, or the planner's own launch).
+- `failed`: the last launch did not start (see below). `at` is when. Start can be
+  pressed again.
+- `unconfirmed`: the last launch may have reached the broker and gave no answer.
+  Start asks the broker to cancel that run first (below).
+
+A blocker that appeared since a failed or unconfirmed launch wins over it. An
+active Target whose planner never began its work gets the same checks as a draft
+one, so a Target activated by hand can still be started.
+
+**A failed launch (`failed`) and an unconfirmed one (`unconfirmed`).** Both are
+stored on the Target (`start_phase` and the columns of [Storage](#storage)), so
+they survive a restart.
+
+- *Refused* (`failed`): the broker certainly did not take the run: it is stopped,
+  refuses the connection, answers an HTTP error, or the hook, sandbox image or
+  token is missing. The launch's failed steps go back to pending and the planner's
+  status is restored. The launch changes no tick, so the ticks are as the operator
+  left them; the context step and the session are untouched. The next Start
+  launches everything once, and the failure is cleared. An active Target stays active.
+- *Unconfirmed* (`unconfirmed`): no answer within the time limit (10 s, the
+  dispatch time limit of `hub/runner.ts`), or the connection broke after the request
+  went out. The launched step stays `failed`, so the stale-step sweep cannot launch
+  it again, and keeps its run token. A late `started` or `result` callback of that
+  run, with that token, is followed: the Target becomes active and the planner goes
+  on. A run that reports in before the time limit is taken as launched at once (its
+  callbacks are not dropped while the answer is out), and the Start answers 200.
+  Any other failed step's late callbacks are still dropped. A new Start first
+  asks the broker to cancel that run (`POST /hook/<name>/abort`): `killed`,
+  `cancelled_queued` or `not_running` lead to one launch; any other answer, or an
+  unreachable broker, is 502 `planner_launch_unconfirmed` and nothing is launched.
+  The cancel goes to the hook that run was dispatched to (a standalone step has its
+  own hook). A late callback that arrives while that cancel is being asked is
+  followed too, and the Start then launches nothing: the run is not launched twice.
+- *Broker lost between the context and the first real step*: the context was
+  taken, so the Target is active; the state is `failed`; the next Start runs only
+  the steps that never ran, in the same conversation.
+- *A hub that stops at any moment of a launch*: the boot resolves the launch that
+  was left in flight from what was stored, and dispatches nothing. A launch whose
+  request was sent is `unconfirmed`; one that was not sent is `failed` (the planner
+  goes back); a launch the broker accepted whose Target was not yet active is
+  activated. No Target is left in `starting`.
+- An attempt stays open until the first real step of the planner is taken. A
+  failure before that is the Start's (`failed` or `unconfirmed`); a failure after
+  it is an ordinary planner failure, and Start is not offered. Once the Target is
+  active the attempt is `launched`, and a restart never activates that Target
+  again, even when the operator has set it back to `draft`.
+- The planner's own work supersedes a failed or unconfirmed attempt: its Start on
+  the planner's page, a step of a wake, or a command step closes the attempt, and
+  the wakes held meanwhile go on. The run of an unconfirmed attempt is not
+  cancelled by that; only a Start Target does, so it may still be on the broker.
+- Changing the planner ends the attempt: it is about the planner it launched.
+
+**Start Target and activating by hand.** PATCH to `active` only changes the
+status. It never starts the planner, and it delivers the pending wakes, as it did
+before. Start Target is the one that launches the planner's first work, then
+activates the Target.
+
+**The button** (the Target's detail, first in its actions): *Start Target* is the
+primary button when the state is `ready`, `failed` or `unconfirmed`. It is
+disabled and says *Starting…* while the state is `starting` or its request runs,
+so a second press sends nothing. When `blocked` it is disabled and its message is
+shown on the page, with an *Open the planner* link where the way out is the
+planner; for `no_planner` only the `/target` hint is shown. A `failed` or
+`unconfirmed` launch shows an alert with its message and its time, and it goes
+away when a start works. A missing permission disables it and its tooltip names
+the missing one. A detail without `start` (an older hub) shows no button and no
+error. Achieved, abandoned and unknown Targets have no button. Pause planner and
+Resume planner are unchanged.
+
+**Reporting.** `target.snapshot` and the other `target.*` events keep their keys
+and meanings. The launch and its state are not reported.
+
+**Time limit.** 10 s (`dispatchTiming.timeoutMs` in `hub/runner.ts`). Tests lower
+it; normal use keeps it.
+
 ## HTTP API
 
 In `hub/server.ts`, after the operator gate. GET routes are never
@@ -108,6 +244,7 @@ permission-gated; every write needs `client.targets.manage` (see
 | `PUT` | `/api/targets/:id/planner` | `{ workflowId }` (null clears it) | `{ target }` |
 | `POST` | `/api/targets/:id/planner/pause` | | `{ target }`; wakes queue until resume |
 | `POST` | `/api/targets/:id/planner/resume` | | `{ target }`, after the queued wakes are delivered in order |
+| `POST` | `/api/targets/:id/start` | (none) | `{ target, started, activated }`; 404, 409 `target_start_blocked`, 502 `planner_launch_failed` or `planner_launch_unconfirmed` ([Start Target](#start-target)) |
 | `PATCH` | `/api/workflows/:id/milestone` | `{ milestoneId, order? }` (null takes it out) | `{ workflow }` |
 
 The detail (`GET /api/targets/:id`) is `{ id, name, status, displayStatus,
@@ -115,8 +252,10 @@ plannerPaused, goal, doneCriteria, instructions, workdirs, releaseTagPattern,
 planner: { workflowId, name, status } | null, milestones: [{ id, position,
 title, description, createdBy, skipped, status, workflows: [{ id, name, status,
 order, progress }], release: { id, version, tag, createdAt } | null }],
-releases, log, queuedWakes: [{ id, milestoneId, reason, summary, createdAt }], createdAt, updatedAt, archivedAt }`. Releases and log are newest
-first; the log returns at most 200 entries.
+releases, log, queuedWakes: [{ id, milestoneId, reason, summary, createdAt }], start: { state, reason, message, at } | null, createdAt, updatedAt, archivedAt }`.
+Releases and log are newest first; the log returns at most 200 entries. `start`
+is what [Start Target](#start-target) would answer now, computed by the same
+function the start route uses.
 
 `POST /api/workflows` and `POST /api/workflows/:id/clone` take an optional
 `milestoneId` (an unknown one is a 404 before anything is created). Every
@@ -132,7 +271,8 @@ Errors are `{ error: "<code>", ... }`:
 | 401 | `login_required` (no session and no admin token) |
 | 403 | `forbidden`, with `permission` (a linked hub whose owner lacks it) |
 | 404 | `unknown_target`, `unknown_milestone`, `unknown_workflow` |
-| 409 | `milestone_not_empty` (with `workflowIds`), `workflow_is_planner`, `workflow_in_milestone` |
+| 409 | `milestone_not_empty` (with `workflowIds`), `workflow_is_planner`, `workflow_in_milestone`, `target_start_blocked` (with `reason` and `message`; the start route only) |
+| 502 | `planner_launch_failed` (refused: nothing was launched), `planner_launch_unconfirmed` (no answer: the broker may have the run); the start route only |
 
 ## MCP tools
 
@@ -166,6 +306,10 @@ granted. Reads take any authenticated caller and are never blocked. Linking a
 workflow (`PATCH /api/workflows/:id/milestone`) is both a Targets and a workflow
 edit, so it accepts `client.targets.manage` **or** `client.workflows.manage`.
 Creating or cloning a workflow with `milestoneId` needs only the create
+permission. Start Target (`POST /api/targets/:id/start`) needs **both**
+`client.targets.manage` and `client.workflows.execute`: it changes a Target and
+runs the planner's work. A missing one answers 403 with `permission` naming it.
+Creating or cloning a workflow with `milestoneId` needs only the create
 permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#targets).
 
 ## UI
@@ -175,8 +319,9 @@ permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#
   display status, "n of m milestones · M<k> title" and a segment bar coloured by
   each milestone's status (skipped ones are left out). An empty hub shows what a
   Target is and a New target button.
-- **Target detail**: Pause or Resume planner (or the hint "Create the planner
-  with /target" when there is none), Add milestone, Edit goal, Archive and
+- **Target detail**: **Start Target** first in the actions (see [Start
+  Target](#start-target)); then Pause or Resume planner (or the hint "Create the
+  planner with /target" when there is none), Add milestone, Edit goal, Archive and
   Delete; the facts Planner, Agent (the planner's agent, model and reasoning
   effort, e.g. "claude · claude-opus-5-5 · high effort"), Progress and Release
   tags; Goal, Done when
@@ -294,6 +439,11 @@ An operator note sent through the Target MCP (`X-Target-Client: mcp`) while the
 planner is answering another operator note wakes nobody: it may be the planner's
 own, and waking on it could go on forever. It stays in the log, followed by a
 `wake` entry that says so. Notes from the Targets tab or the API always wake.
+
+While a Start attempt is in flight, failed, unconfirmed or being cancelled, the
+wakes wait. They are delivered when the attempt closes: when its launch is taken,
+when the planner's own work supersedes it, or after the Start that retries it
+([Start Target](#start-target)).
 
 Only an `active`, unarchived Target with a planner wakes it. Draft, achieved and
 abandoned Targets never do (a `fail` entry is still logged), and a Target
@@ -414,13 +564,13 @@ The code is `hub/target-report.ts`.
 ```json
 {
   "target_id": "…",
-  "name": "LFC AI Planner",
+  "name": "Example Planner",
   "status": "active",
   "planner_paused": false,
   "goal": "…",
   "done_criteria": "…",
   "planner_workflow_id": "… or null",
-  "release_tag_pattern": "lfc-ai-planner-v0.N.0",
+  "release_tag_pattern": "example-planner-v0.N.0",
   "milestones": [
     {
       "milestone_id": "…",
@@ -430,7 +580,7 @@ The code is `hub/target-report.ts`.
       "created_by": "planner",
       "skipped": false,
       "workflow_ids": ["…", "…"],
-      "release": { "version": "v0.1.0", "tag": "lfc-ai-planner-v0.1.0", "created_at": "…" }
+      "release": { "version": "v0.1.0", "tag": "example-planner-v0.1.0", "created_at": "…" }
     }
   ],
   "updated_at": "…"

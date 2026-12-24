@@ -20,6 +20,7 @@ import { initSyncStateCache, runSyncTick } from "./sync.ts";
 import { createServer } from "./server.ts";
 import { reportTargets } from "./target-report.ts";
 import { deliverAllPendingWakes, installTargetWakes } from "./target-wake.ts";
+import { installTargetStart, resolveStartAttemptsAtBoot } from "./target-start.ts";
 import { retryRemoteDisconnect } from "./device-link-client.ts";
 import {
 	announceWorkflows,
@@ -79,6 +80,15 @@ export function startHub(): void {
 	// Target's planner (target-wake.ts). Installed before the restart checks
 	// below, which can fail a workflow — and with it a milestone.
 	installTargetWakes(cfg, log);
+	// Start Target (target-start.ts): a launch the previous process left in flight is
+	// resolved from what was stored, before anything can launch. Nothing is dispatched here.
+	installTargetStart(cfg, log);
+	try {
+		const resolved = resolveStartAttemptsAtBoot(log);
+		if (resolved > 0) log(`resolved ${resolved} Start Target launch(es) left by the previous run`, "warning");
+	} catch (err) {
+		log(`Start Target restart check failed: ${String(err)}`, "warning");
+	}
 	// Existing copilot docker workflows pick up the token the hub resolves now
 	// (best effort; every dispatch refreshes it again).
 	try {

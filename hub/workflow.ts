@@ -63,12 +63,18 @@ import { storeStandaloneReport } from "./standalone-report.ts";
 import { listWorkflowResourceSelections, setWorkflowResourceSelections } from "./rci-store.ts";
 import { listWorkflowTcpSelections, setWorkflowTcpSelections } from "./tcp-store.ts";
 import {
+	clearStartAttempt,
 	deleteTarget,
 	getMilestone,
 	livePlannerIds,
 	requireMilestoneForLink,
+	setStartAttemptPhase,
 	setWorkflowMilestone,
+	startAttemptOfPlanner,
+	startAttemptOfStep,
 	watchMilestones,
+	type StartAttempt,
+	type StartPlan,
 	type Target,
 } from "./targets-store.ts";
 import { readTokenUsage, sessionTranscriptFile, transcriptPath, usageSnapshot } from "./transcript.ts";
@@ -196,6 +202,8 @@ import {
 	markStepRunning,
 	promoteQueuedToRunning,
 	releaseRecoveryCount,
+	reopenFailedStepForFollow,
+	resetFailedStepToPending,
 	restartRecoveryRun,
 	resumeHeldStep,
 	setPendingReport,
@@ -211,6 +219,7 @@ import {
 	getStepRunRecord,
 	hashRunToken,
 	isDispatchInFlight,
+	noteRunReportedIn,
 	PROCEED,
 	stepRunRecordFor,
 	updateStepRunRecord,
@@ -4856,6 +4865,7 @@ async function startCommandStep(step: Step, workflow: Workflow, cfg: HubConfig, 
 		max_retries: started.maxRetries,
 	});
 	writeStatusMd(workflow.id);
+	commandStarted(workflow.id);
 
 	const entry: CommandRun = { controller: new AbortController(), abortRequested: false, done: Promise.resolve() };
 	commandRuns.set(step.id, entry);
@@ -5316,6 +5326,9 @@ export function failCommandStepsLeftByRestart(log: Logger): number {
 async function advance(workflowId: string, cfg: HubConfig, log: Logger): Promise<void> {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow || workflow.status !== "running") return;
+	// The next step's launch is under way (see `inEngineLaunch`): it is still `pending`
+	// until the broker answers, so the checks below cannot see it.
+	if (launchesInFlight.has(workflowId)) return;
 	const steps = listSteps(workflowId);
 	if (steps.some((s) => s.status === "running" || s.status === "queued")) return; // a step is already in flight (running or queued on the workdir lock)
 	// A step held at its manual-review gate stops the run just as firmly as one
@@ -5368,32 +5381,78 @@ async function advance(workflowId: string, cfg: HubConfig, log: Logger): Promise
 }
 
 /**
+ * The workflows whose next engine step is being dispatched right now. The step
+ * stays `pending` until the broker answers (or a quota gate defers it), so the
+ * status checks of `advance` cannot see the launch: a second start of the same
+ * workflow, from its own page or from a Target's Start, would pick the same step
+ * and dispatch it twice. Keyed by workflow id; only the dispatch is inside the
+ * window, so the `advance` that follows a cancelled launch runs after it.
+ */
+const launchesInFlight = new Map<string, Promise<void>>();
+
+/** The dispatch of `workflowId`'s next engine step still under way, if any. Its promise settles when the dispatch returns. */
+export function engineLaunchInFlight(workflowId: string): Promise<void> | null {
+	return launchesInFlight.get(workflowId) ?? null;
+}
+
+async function inEngineLaunch<T>(workflowId: string, launch: () => Promise<T>): Promise<T> {
+	let settle: () => void = () => {};
+	const mine = new Promise<void>((resolve) => {
+		settle = resolve;
+	});
+	launchesInFlight.set(workflowId, mine);
+	try {
+		return await launch();
+	} finally {
+		if (launchesInFlight.get(workflowId) === mine) launchesInFlight.delete(workflowId);
+		settle();
+	}
+}
+
+/**
  * The engine's launch of its next agent step: shared by `advance` and the
  * resume of an engine step a quota wait deferred (`quotaCleared`).
  */
 async function launchEngineStep(next: Step, workflow: Workflow, cfg: HubConfig, log: Logger, quotaCleared = false): Promise<void> {
 	const workflowId = workflow.id;
-	const launch = await dispatchStep(next, workflow, cfg, log, {
-		quotaCleared,
-		// Only once the quota gate let it through, and only while the engine still
-		// owns the run (a pause while the quota was being read stops it here).
-		onLaunch: (launching) => {
-			if (getWorkflow(workflowId)?.status !== "running") return null;
-			reportStepEvent(launching, "step.started", {
-				phase: "exec",
-				use_subagent: launching.useSubagent,
-				attempt: launching.retryCount + 1,
-				max_retries: launching.maxRetries,
-			});
-			return launching;
-		},
-	});
-	if (launch === "cancelled" && getStep(next.id)?.selected === false && getWorkflow(workflowId)?.status === "running") {
-		// Deselected while its quota was read: the engine carries on with what is still selected.
-		await advance(workflowId, cfg, log);
+	const dispatch = () =>
+		dispatchStep(next, workflow, cfg, log, {
+			quotaCleared,
+			// Only once the quota gate let it through, and only while the engine still
+			// owns the run (a pause while the quota was being read stops it here).
+			onLaunch: (launching) => {
+				if (getWorkflow(workflowId)?.status !== "running") return null;
+				reportStepEvent(launching, "step.started", {
+					phase: "exec",
+					use_subagent: launching.useSubagent,
+					attempt: launching.retryCount + 1,
+					max_retries: launching.maxRetries,
+				});
+				return launching;
+			},
+		});
+	const before = startAttemptOfPlanner(workflowId);
+	beforeAttemptDispatch(workflowId, next);
+	let launch: LaunchOutcome;
+	try {
+		launch = await inEngineLaunch(workflowId, dispatch);
+	} catch (err) {
+		// The dispatch threw instead of answering: an open attempt must not stay in flight.
+		settleStrandedAttempt(workflowId, log, "the launch ended with an error");
+		throw err;
+	}
+	afterAttemptDispatch(workflowId, next.id, launch, log);
+	if (launch === "cancelled") {
+		// Called off before anything was sent. Deselected while its quota was read, the engine
+		// carries on with what is still selected; then the attempt is settled (see below).
+		if (getStep(next.id)?.selected === false && getWorkflow(workflowId)?.status === "running") {
+			await advance(workflowId, cfg, log);
+		}
+		settleCalledOffLaunch(workflowId, next.id, before, log);
+		writeStatusMd(workflowId);
 		return;
 	}
-	if (launch === "deferred" || launch === "cancelled") {
+	if (launch === "deferred") {
 		writeStatusMd(workflowId);
 		return;
 	}
@@ -5403,16 +5462,191 @@ async function launchEngineStep(next: Step, workflow: Workflow, cfg: HubConfig, 
 	// what that does to the WORKFLOW; the step's own failure is reported here,
 	// because this is the only place that knows it happened.
 	const dispatched = getStep(next.id);
-	if (dispatched?.status === "failed") {
-		reportStepEvent(dispatched, "step.failed", {
-			phase: "exec",
-			duration_ms: stepDurationMs(dispatched),
-			retry_count: dispatched.retryCount,
-			max_retries: dispatched.maxRetries,
-			error: reportError(dispatched, "exec", "dispatch_failed", dispatched.error ?? "dispatch failed"),
-		});
-	}
+	if (dispatched?.status === "failed") reportDispatchFailure(dispatched);
 	writeStatusMd(workflowId);
+	// The run reported in while its dispatch waited for the hook, and its result finished the step:
+	// the advance that result asked for was held back by this launch, so it is asked for again now.
+	if (launch === "dispatched" && dispatched?.status === "done") await advance(workflowId, cfg, log);
+}
+
+/** What one engine dispatch came to (`dispatchStep`). */
+type LaunchOutcome = Awaited<ReturnType<typeof dispatchStep>>;
+
+/** A step's failed dispatch, reported as the engine reports one. */
+function reportDispatchFailure(step: Step): void {
+	reportStepEvent(step, "step.failed", {
+		phase: "exec",
+		duration_ms: stepDurationMs(step),
+		retry_count: step.retryCount,
+		max_retries: step.maxRetries,
+		error: reportError(step, "exec", "dispatch_failed", step.error ?? "dispatch failed"),
+	});
+}
+
+// --- Start attempts (target-start.ts) ----------------------------------------
+//
+// A Start attempt watches its planner's dispatches from the launch until the first
+// real step is taken (targets-store.ts, "Start attempt"). These hooks are the
+// engine's side of it: a refused dispatch puts the planner back as it was, an
+// unconfirmed one keeps its step, so a late callback of that run can be followed.
+
+/**
+ * A run reported in (a `started` or `result` callback) while its dispatch was still
+ * waiting for the hook's answer: the step is `pending` until that answer, so the
+ * callback would be dropped. The broker has the run, so the step is queued, as the
+ * answer would have made it; the callback then applies to it as to any run.
+ */
+export function acceptInFlightRun(stepId: string): void {
+	if (!isDispatchInFlight(stepId)) return;
+	const step = getStep(stepId);
+	if (!step) return;
+	// The run is the one the step's current token names (the callback was checked against it).
+	if (step.status === "pending") markStepQueued(stepId, step.manualRun);
+	noteRunReportedIn(stepId, hashRunToken(step.callbackToken));
+}
+
+/** Planners whose Start attempt a planner's own dispatch superseded: their held wakes are released after it. */
+const supersededAttempts = new Set<string>();
+
+/**
+ * A planner step is about to be dispatched. An attempt the Start made and the broker
+ * took (`accepted`, `launched`) is in flight again. A refused or unconfirmed one is
+ * superseded: the planner's own work goes on without it, so it is closed (an
+ * unconfirmed run is not cancelled by this; only a Start Target asks the broker to).
+ */
+function beforeAttemptDispatch(workflowId: string, step: Step): void {
+	const attempt = startAttemptOfPlanner(workflowId);
+	if (!attempt) return;
+	if (attempt.phase === "accepted" || attempt.phase === "launched") {
+		setStartAttemptPhase(attempt.targetId, "starting", { stepId: step.id, cause: null });
+	} else if (attempt.phase === "failed" || attempt.phase === "unconfirmed") {
+		clearStartAttempt(attempt.targetId);
+		supersededAttempts.add(workflowId);
+	}
+}
+
+/** A planner step's dispatch came to `launch`: the attempt takes the answer. */
+function afterAttemptDispatch(workflowId: string, stepId: string, launch: LaunchOutcome, log: Logger): void {
+	const superseded = supersededAttempts.delete(workflowId);
+	const attempt = startAttemptOfPlanner(workflowId);
+	const step = getStep(stepId);
+	if (attempt?.phase === "starting" && (launch === "dispatched" || launch === "deferred")) {
+		// Taken, or held by a quota wait: launched. The context is the first of the
+		// launch; the first real step closes the attempt. Wakes held meanwhile go on.
+		if (step?.kind === "context") setStartAttemptPhase(attempt.targetId, "accepted", { stepId });
+		else clearStartAttempt(attempt.targetId);
+		attemptSettled(workflowId);
+		return;
+	}
+	if (superseded) attemptSettled(workflowId);
+	if (!attempt || attempt.phase !== "starting") return;
+	if (launch === "failed") {
+		// Certainly not taken: the step goes back to pending, and the planner with it.
+		const cause = step?.error ?? "the hook refused it";
+		if (step) reportDispatchFailure(step);
+		rollBackStartAttempt(workflowId, attempt.plan, stepId);
+		setStartAttemptPhase(attempt.targetId, "failed", { stepId, cause });
+		log(`workflow ${workflowId}: the launch of step ${stepId} did not start: ${cause}`, "error");
+		return;
+	}
+	if (launch === "unconfirmed") {
+		// The hook gave no answer: the broker may have the run, so the step stays
+		// failed, with its token, until a late callback follows it or a Start cancels it.
+		const cause = "no answer from the broker";
+		setStartAttemptPhase(attempt.targetId, "unconfirmed", { stepId, cause });
+		log(`workflow ${workflowId}: the launch of step ${stepId} gave no answer: ${cause}`, "warning");
+		return;
+	}
+	// `cancelled`: nothing went out. The caller settles it once it knows the engine goes no further.
+}
+
+/** A launch that stopped before any answer (the attempt is still in flight with nothing running) is refused. */
+function settleStrandedAttempt(workflowId: string, log: Logger, why: string): void {
+	const attempt = startAttemptOfPlanner(workflowId);
+	if (!attempt || attempt.phase !== "starting") return;
+	const cause = `${why}, before the broker was asked`;
+	rollBackStartAttempt(workflowId, attempt.plan, attempt.stepId);
+	setStartAttemptPhase(attempt.targetId, "failed", { cause });
+	log(`workflow ${workflowId}: the launch was not sent (${why})`, "warning");
+}
+
+/**
+ * Puts a planner back as a Start attempt found it: the failed steps of its plan
+ * are pending again, and the planner's status is as it was. Steps that ran are
+ * never touched. Ticks are not touched either: the launch keeps every tick as it
+ * is (target-start.ts), so a tick the operator changed since is the operator's.
+ */
+export function rollBackStartAttempt(workflowId: string, plan: StartPlan, stepId: string | null = null): void {
+	for (const id of new Set([...plan.stepIds, ...(stepId ? [stepId] : [])])) resetFailedStepToPending(id);
+	const workflow = getWorkflow(workflowId);
+	if (workflow && workflow.status !== plan.preStatus) setWorkflowStatus(workflowId, plan.preStatus);
+	writeStatusMd(workflowId);
+}
+
+/**
+ * A launch the engine called off before anything was sent. The attempt it left in
+ * `starting` goes back to what it was before that dispatch: a context already taken
+ * stays taken (the attempt is `accepted`, or `launched` once its Target is active);
+ * otherwise the launch is refused and the planner is put back.
+ */
+function settleCalledOffLaunch(workflowId: string, stepId: string, before: StartAttempt | null, log: Logger): void {
+	const attempt = startAttemptOfPlanner(workflowId);
+	if (!attempt || attempt.phase !== "starting" || attempt.stepId !== stepId || launchesInFlight.has(workflowId)) return;
+	if (before && (before.phase === "accepted" || before.phase === "launched")) {
+		setStartAttemptPhase(attempt.targetId, before.phase, { stepId: before.stepId });
+		log(`workflow ${workflowId}: the launch of step ${stepId} was called off; the launch already taken stands`, "warning");
+		return;
+	}
+	settleStrandedAttempt(workflowId, log, "the launch was called off");
+}
+
+let attemptSettledListener: ((workflowId: string) => void) | null = null;
+
+/** target-start.ts registers this: a planner's Start attempt stopped holding its Target's wakes, so they may go on. */
+export function setAttemptSettledListener(listener: ((workflowId: string) => void) | null): void {
+	attemptSettledListener = listener;
+}
+
+function attemptSettled(workflowId: string): void {
+	attemptSettledListener?.(workflowId);
+}
+
+/**
+ * The planner's pipeline started (a command step): the work has begun, so an open Start
+ * attempt is taken as launched, and a refused or unconfirmed one is superseded.
+ */
+function commandStarted(workflowId: string): void {
+	const attempt = startAttemptOfPlanner(workflowId);
+	if (!attempt || attempt.phase === "cancelling") return;
+	clearStartAttempt(attempt.targetId);
+	attemptSettled(workflowId);
+}
+
+let launchFollowListener: ((targetId: string) => void) | null = null;
+
+/** target-start.ts registers this: a followed launch activates its Target and delivers what waits for it. */
+export function setLaunchFollowListener(listener: ((targetId: string) => void) | null): void {
+	launchFollowListener = listener;
+}
+
+/**
+ * A late `started` or `result` callback of an unconfirmed launch that Start made
+ * arrived: the run reported in, so its step is followed as a run of its own (queued
+ * again, and the callback moves it on), the planner goes on, and the attempt closes.
+ * Only the step of an unconfirmed attempt is followed; every other failed step's late
+ * callbacks are still dropped.
+ */
+export function followUnconfirmedLaunch(stepId: string): boolean {
+	const attempt = startAttemptOfStep(stepId);
+	if (!attempt) return false;
+	if (!reopenFailedStepForFollow(stepId, new Date().toISOString())) return false;
+	clearStartAttempt(attempt.targetId);
+	// The run goes on, but an operator's pause since the launch still holds the planner.
+	const status = getWorkflow(attempt.plannerWorkflowId)?.status;
+	if (status !== "running" && status !== "paused") setWorkflowStatus(attempt.plannerWorkflowId, "running");
+	writeStatusMd(attempt.plannerWorkflowId);
+	launchFollowListener?.(attempt.targetId);
+	return true;
 }
 
 export async function startWorkflow(
@@ -6314,8 +6548,11 @@ export async function onStepResult(
 	cfg: HubConfig,
 	log: Logger,
 ): Promise<void> {
-	const step = getStep(stepId);
+	acceptInFlightRun(stepId);
+	let step = getStep(stepId);
 	if (!step) return;
+	// The result of an unconfirmed Start launch that reported in: the step is followed (followUnconfirmedLaunch).
+	if (step.status === "failed" && followUnconfirmedLaunch(stepId)) step = getStep(stepId) ?? step;
 	// A step only awaits a result callback while it's `running` or `queued`. If
 	// it's neither it was already resolved another way — aborted via the
 	// "Abort" action (`failRunningStep`), timed out by the stale-step sweep

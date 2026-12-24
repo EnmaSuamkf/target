@@ -17,9 +17,11 @@ const {
 	milestoneSummary,
 	movedMilestoneOrder,
 	parseWorkdirs,
+	startButtonView,
 	stepsLabel,
 	targetProgress,
 } = await import("./ui/src/lib/targets.ts");
+import type { TargetStart, TargetStartBlockReason } from "./ui/src/api/types.ts";
 
 const uiRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "ui");
 const read = (rel: string): string => fs.readFileSync(path.join(uiRoot, "src", rel), "utf8");
@@ -208,4 +210,218 @@ test("a paused planner shows paused and its queued wakes; resume empties them (t
 	for (const label of ["milestone done", "milestone failed", "operator note"]) {
 		assert.ok(view.includes(`"${label}"`), `a queued wake is labelled "${label}"`);
 	}
+});
+
+// --- Start Target (hub/target-start.ts; lib/targets.ts startButtonView) ----------
+
+const ALL = { manage: true, execute: true };
+const NONE = { manage: false, execute: false };
+const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
+type Input = Parameters<typeof startButtonView>[0];
+/** A view input for `start`, with everything else the way a plain, idle, permitted press sees it. */
+const input = (start: Input["start"], overrides: Partial<Input> = {}): Input => ({
+	start,
+	granted: ALL,
+	hasPlanner: true,
+	requesting: false,
+	busy: false,
+	...overrides,
+});
+const blocked = (reason: TargetStartBlockReason, message = `The ${reason} message.`): TargetStart => ({
+	state: "blocked",
+	reason,
+	message,
+	at: null,
+});
+
+test("no start field, or a null one, shows no Start button and no message", () => {
+	for (const start of [undefined, null] as const) {
+		const view = startButtonView(input(start));
+		assert.equal(view.visible, false, `start ${String(start)}`);
+		assert.equal(view.message, null);
+		assert.equal(view.alert, null);
+	}
+});
+
+test("ready: Start Target is the primary button, enabled, with no message and no alert", () => {
+	const view = startButtonView(input({ state: "ready", reason: null, message: "Start Target launches the planner.", at: null }));
+	assert.deepEqual(
+		{ visible: view.visible, label: view.label, primary: view.primary, busy: view.busy, disabled: view.disabled, title: view.title, message: view.message, alert: view.alert },
+		{ visible: true, label: "Start Target", primary: true, busy: false, disabled: false, title: null, message: null, alert: null },
+	);
+});
+
+test("ready while its own Start request runs: Starting…, spinner, and no second press", () => {
+	const view = startButtonView(input({ state: "ready", reason: null, message: "m", at: null }, { requesting: true }));
+	assert.equal(view.label, "Starting…");
+	assert.equal(view.busy, true);
+	assert.equal(view.disabled, true, "the button cannot send another request");
+});
+
+test("another write of the view disables Start without saying Starting…", () => {
+	const view = startButtonView(input({ state: "ready", reason: null, message: "m", at: null }, { busy: true }));
+	assert.equal(view.label, "Start Target", "the label says only what the Start itself is doing");
+	assert.equal(view.busy, false, "no spinner for someone else's write");
+	assert.equal(view.disabled, true);
+});
+
+test("blocked: disabled, its message on the page, and a planner link only where the way out is the planner", () => {
+	const onPlanner: TargetStartBlockReason[] = [
+		"planner_archived",
+		"planner_scheduled",
+		"planner_workflow_paused",
+		"planner_failed",
+		"no_pending_work",
+		"nothing_selected",
+	];
+	for (const reason of onPlanner) {
+		const view = startButtonView(input(blocked(reason)));
+		assert.equal(view.visible, true, reason);
+		assert.equal(view.disabled, true, reason);
+		assert.equal(view.primary, false, reason);
+		assert.equal(view.message, `The ${reason} message.`, `${reason}: the message is on the page`);
+		assert.equal(view.plannerLink, true, `${reason}: the way out is the planner`);
+		assert.equal(view.title, null, `${reason}: the message is visible, not only in a tooltip`);
+	}
+	for (const reason of ["target_archived", "planner_paused"] as const) {
+		const view = startButtonView(input(blocked(reason)));
+		assert.equal(view.disabled, true, reason);
+		assert.equal(view.message, `The ${reason} message.`, `${reason}: its message is shown`);
+		assert.equal(view.plannerLink, false, `${reason}: the way out (Unarchive, Resume planner) is on this page`);
+	}
+	assert.equal(startButtonView(input(blocked("planner_failed"), { hasPlanner: false })).plannerLink, false, "no planner to link to");
+});
+
+test("an archived draft Target is blocked with target_archived: the disabled button and its message", () => {
+	const view = startButtonView(input(blocked("target_archived", "This Target is archived. Unarchive it to start it.")));
+	assert.equal(view.visible, true);
+	assert.equal(view.disabled, true);
+	assert.equal(view.message, "This Target is archived. Unarchive it to start it.");
+});
+
+test("blocked with no_planner: disabled, no message, so the /target hint is not said twice", () => {
+	const view = startButtonView(input(blocked("no_planner", "This Target has no planner. Create the planner with /target."), { hasPlanner: false }));
+	assert.equal(view.visible, true);
+	assert.equal(view.disabled, true);
+	assert.equal(view.message, null, "the page already shows the /target hint");
+	assert.equal(view.title, "Needs a planner first.");
+	assert.equal(view.plannerLink, false);
+});
+
+test("starting: Starting…, busy and disabled, whoever started it", () => {
+	const view = startButtonView(input({ state: "starting", reason: null, message: "Starting.", at: ago(1000) }));
+	assert.equal(view.label, "Starting…");
+	assert.equal(view.busy, true);
+	assert.equal(view.disabled, true);
+	assert.equal(view.primary, false);
+	assert.equal(view.alert, null);
+});
+
+test("failed: an alert with the hub's message and when it happened, and the button enabled to start again", () => {
+	const at = ago(120_000);
+	const message = "The last launch did not start (hook unreachable). Start again to launch it.";
+	const view = startButtonView(input({ state: "failed", reason: null, message, at }));
+	assert.equal(view.disabled, false, "Start can be pressed again");
+	assert.equal(view.primary, true);
+	assert.equal(view.label, "Start Target");
+	assert.deepEqual(view.alert, { tone: "error", text: message, at, when: "2m ago" });
+	assert.equal(view.message, null, "the alert carries the message; no second copy");
+});
+
+test("unconfirmed: a warning alert with its message and time, and the button enabled", () => {
+	const at = ago(30_000);
+	const view = startButtonView(input({ state: "unconfirmed", reason: null, message: "The last launch may have reached the broker.", at }));
+	assert.equal(view.disabled, false);
+	assert.equal(view.alert?.tone, "warn");
+	assert.equal(view.alert?.text, "The last launch may have reached the broker.");
+	assert.equal(view.alert?.when, "just now");
+});
+
+test("without a permission the button is disabled, and its tooltip names the missing one", () => {
+	const start: TargetStart = { state: "ready", reason: null, message: "m", at: null };
+	assert.equal(startButtonView(input(start, { granted: { manage: false, execute: true } })).title, "Requires client.targets.manage");
+	assert.equal(startButtonView(input(start, { granted: { manage: true, execute: false } })).title, "Requires client.workflows.execute");
+	const both = startButtonView(input(start, { granted: NONE }));
+	assert.equal(both.title, "Requires client.targets.manage and client.workflows.execute");
+	for (const granted of [{ manage: false, execute: true }, { manage: true, execute: false }, NONE]) {
+		assert.equal(startButtonView(input(start, { granted })).disabled, true);
+	}
+	assert.equal(startButtonView(input(start)).title, null, "permitted: no tooltip");
+});
+
+test("a missing permission keeps the failure alert on the page", () => {
+	const view = startButtonView(
+		input({ state: "failed", reason: null, message: "The last launch did not start.", at: ago(5000) }, { granted: NONE }),
+	);
+	assert.equal(view.disabled, true);
+	assert.equal(view.alert?.text, "The last launch did not start.", "the state is still shown");
+});
+
+const readSource = (rel: string): string => fs.readFileSync(path.join(uiRoot, "src", rel), "utf8");
+const allUiSource = (dir = path.join(uiRoot, "src")): string =>
+	fs
+		.readdirSync(dir, { withFileTypes: true })
+		.map((entry) => {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) return allUiSource(full);
+			return /\.(tsx?|css)$/.test(entry.name) ? fs.readFileSync(full, "utf8") : "";
+		})
+		.join("\n");
+
+test("the detail shows Start Target first in the actions, before Pause planner and Resume planner", () => {
+	const view = readSource("views/TargetsView.tsx");
+	const actions = view.indexOf("className={styles.actions}");
+	const start = view.indexOf("data-start-target");
+	assert.ok(actions > 0 && start > actions, "the button is in the actions row");
+	assert.ok(start < view.indexOf("Pause planner"), "Start Target comes before Pause planner");
+	assert.ok(start < view.indexOf("Resume planner"), "and before Resume planner");
+	assert.ok(start < view.indexOf("Add milestone"), "and before the other actions");
+	assert.ok(view.includes("Pause planner") && view.includes("Resume planner"), "Pause planner and Resume planner are unchanged");
+	assert.ok(view.includes("Create the planner with /target"), "the /target hint is still shown");
+});
+
+test("the blocker's message is on the page, with a planner link, and the alert names its time", () => {
+	const view = readSource("views/TargetsView.tsx");
+	assert.match(view, /data-start-message/, "the message is a visible paragraph, not a tooltip");
+	assert.match(view, /Open the planner/);
+	assert.match(view, /onOpenWorkflow\(target\.planner\.workflowId\)/, "the link opens the planner's workflow");
+	assert.match(view, /role="alert" data-start-alert=\{start\.alert\.tone\}/, "the failed or unconfirmed launch is an alert");
+	assert.match(view, /<time dateTime=\{start\.alert\.at\}>/, "with the time it happened");
+});
+
+test("a refused or unconfirmed start reads the Target at once, and a double press sends one request", () => {
+	const view = readSource("views/TargetsView.tsx");
+	assert.match(view, /const startInFlight = useRef\(false\);/);
+	assert.match(view, /if \(startInFlight\.current\) return;/, "a second press while one runs is dropped before React re-renders");
+	assert.match(view, /const result = await startTarget\(target\.id\);/);
+	assert.match(view, /err\.status === 409 \|\| err\.status === 502[\s\S]{0,120}await refreshDetail\(target\.id\)/, "409 and 502 re-read the Target now");
+	assert.match(view, /disabled=\{start\.disabled\}/);
+	assert.match(view, /aria-busy=\{start\.busy \|\| undefined\}/);
+});
+
+test("the permissions are the two Start needs, each checked on its own", () => {
+	const view = readSource("views/TargetsView.tsx");
+	assert.match(view, /const EXECUTE = "client\.workflows\.execute";/);
+	assert.match(view, /const canExecute = can\(EXECUTE\);/, "can() answers any id, so each permission is asked for alone");
+	assert.match(view, /granted: \{ manage: canManage, execute: canExecute \}/);
+	const lib = readSource("lib/targets.ts");
+	assert.match(lib, /START_PERMISSIONS = \["client\.targets\.manage", "client\.workflows\.execute"\]/);
+	assert.match(lib, /Requires \$\{ids\[0\]\}/, "the tooltip wording is the one usePermissions' requires() uses");
+	assert.match(readSource("hooks/usePermissions.ts"), /`Requires \$\{ids\[0\]\}`/);
+});
+
+test("the UI client calls POST /api/targets/:id/start with the admin path, and types the start field", () => {
+	const client = readSource("api/client.ts");
+	assert.match(client, /export function startTarget\(targetId: string\): Promise<StartTargetResult>/);
+	assert.match(client, /\$\{targetPath\(targetId\)\}\/start`, \{ method: "POST", admin: true \}/);
+	const types = readSource("api/types.ts");
+	assert.match(types, /export type TargetStart =/);
+	assert.match(types, /start\?: TargetStart \| null;/, "absent on an older hub, so the button is simply not there");
+	for (const state of ["ready", "blocked", "starting", "failed", "unconfirmed"]) {
+		assert.ok(types.includes(`state: "${state}"`), `the ${state} state is typed`);
+	}
+});
+
+test("nothing about Pause Target or Resume Target appears in the UI", () => {
+	assert.doesNotMatch(allUiSource(), /Pause Target|Resume Target|pause target|resume target/);
 });

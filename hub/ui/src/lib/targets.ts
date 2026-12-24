@@ -4,7 +4,8 @@
  * milestone reorder, and the small labels. Kept free of React so they can be
  * tested on their own (hub/ui-targets-view.test.ts).
  */
-import type { MilestoneStatus, TargetMilestone, TargetSummary, Workflow } from "../api/types.ts";
+import type { MilestoneStatus, TargetMilestone, TargetStart, TargetStartBlockReason, TargetSummary, Workflow } from "../api/types.ts";
+import { relativeTime } from "./format.ts";
 
 /** The list card's progress: skipped milestones are left out, as they are not work to do. */
 export function targetProgress(target: Pick<TargetSummary, "milestoneStatuses" | "currentMilestone" | "status">): {
@@ -110,4 +111,116 @@ export function targetsOfWorkflows(workflows: readonly Pick<Workflow, "target" |
 		if (target) byId.set(target.id, target.name);
 	}
 	return [...byId.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// --- Start Target (hub/target-start.ts; the button of the detail's actions) ----
+
+/** The permissions Start Target needs, in the order the hub names them: it changes a Target and runs work. Both are required. */
+export const START_PERMISSIONS = ["client.targets.manage", "client.workflows.execute"] as const;
+
+const START_LABEL = "Start Target";
+const STARTING_LABEL = "Starting…";
+
+/**
+ * The blockers whose way out is the planner's own page: the message gets a link
+ * to it. The others are answered on this page (Unarchive, Resume planner) or by
+ * the /target hint, which the page already shows.
+ */
+const PLANNER_WAY_OUT: ReadonlySet<TargetStartBlockReason> = new Set<TargetStartBlockReason>([
+	"planner_archived",
+	"planner_scheduled",
+	"planner_workflow_paused",
+	"planner_failed",
+	"no_pending_work",
+	"nothing_selected",
+]);
+
+export interface StartButtonInput {
+	/** The detail's `start`: undefined on a hub that predates Start Target, null when Start does not apply. */
+	start: TargetStart | null | undefined;
+	/** Whether the operator holds each of START_PERMISSIONS. */
+	granted: { manage: boolean; execute: boolean };
+	/** Whether a planner is linked (the planner link needs one). */
+	hasPlanner: boolean;
+	/** This Target's Start request is running (the button says Starting… until the answer comes). */
+	requesting: boolean;
+	/** Another write of the view is running: the button waits for it, without saying Starting…. */
+	busy: boolean;
+}
+
+export interface StartButtonView {
+	/** False: no button and no message (the hub sent no `start`, or Start does not apply). */
+	visible: boolean;
+	label: string;
+	/** The filled button: the one action the Target needs next. */
+	primary: boolean;
+	/** The start is under way (the button shows its spinner and says Starting…). */
+	busy: boolean;
+	/** The button cannot be pressed: a launch is under way, another write runs, it is blocked, or a permission is missing. */
+	disabled: boolean;
+	/** The tooltip: the missing permission, or the hint of a Target without a planner; null otherwise. */
+	title: string | null;
+	/** The blocker's message, visible on the page; null when there is none to show (no planner: the /target hint says it). */
+	message: string | null;
+	/** Whether the message links to the planner, because the way out is there. */
+	plannerLink: boolean;
+	/** A launch that did not go through: its message, and when (`at` and how long ago). */
+	alert: { tone: "error" | "warn"; text: string; at: string; when: string } | null;
+}
+
+/**
+ * The tooltip wording of missing permissions: the same as hooks/usePermissions.ts `requires` for one.
+ * Several are joined with "and" when the route needs all of them (Start Target does), else "or".
+ */
+function requiresTitle(ids: readonly string[], joiner: "and" | "or"): string {
+	return ids.length === 1 ? `Requires ${ids[0]}` : `Requires ${ids.join(` ${joiner} `)}`;
+}
+
+/**
+ * What the Start Target button shows for a Target's `start`. Pure, so the view
+ * and the tests decide the same thing: which button, its text, its tooltip, the
+ * message and alert on the page, and whether it can be pressed.
+ */
+export function startButtonView(input: StartButtonInput): StartButtonView {
+	const { start } = input;
+	const hidden: StartButtonView = {
+		visible: false,
+		label: START_LABEL,
+		primary: false,
+		busy: false,
+		disabled: true,
+		title: null,
+		message: null,
+		plannerLink: false,
+		alert: null,
+	};
+	if (!start) return hidden;
+
+	const missing: string[] = [];
+	if (!input.granted.manage) missing.push(START_PERMISSIONS[0]);
+	if (!input.granted.execute) missing.push(START_PERMISSIONS[1]);
+	const starting = input.requesting || start.state === "starting";
+	const blocked = start.state === "blocked";
+	// The route needs both permissions (requireAllPermissions): a missing one is named, and both when both are missing.
+	const denied = missing.length > 0 ? requiresTitle(missing, "and") : null;
+
+	return {
+		visible: true,
+		label: starting ? STARTING_LABEL : START_LABEL,
+		primary: start.state === "ready" || start.state === "failed" || start.state === "unconfirmed",
+		busy: starting,
+		disabled: starting || input.busy || blocked || missing.length > 0,
+		title: denied ?? (start.state === "blocked" && start.reason === "no_planner" ? "Needs a planner first." : null),
+		message: start.state === "blocked" && start.reason !== "no_planner" ? start.message : null,
+		plannerLink: start.state === "blocked" && PLANNER_WAY_OUT.has(start.reason) && input.hasPlanner,
+		alert:
+			start.state === "failed" || start.state === "unconfirmed"
+				? {
+						tone: start.state === "failed" ? "error" : "warn",
+						text: start.message,
+						at: start.at,
+						when: relativeTime(start.at),
+					}
+				: null,
+	};
 }

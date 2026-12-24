@@ -51,6 +51,7 @@ import {
 	operatorNotesSince,
 	recordTargetLog,
 	setMilestoneStatusListener,
+	startAttemptOf,
 	targetsWithPendingWakes,
 	type Milestone,
 	type MilestoneStatus,
@@ -372,11 +373,20 @@ function scheduleDelivery(targetId: string): void {
 	scheduled.add(pending);
 }
 
+/**
+ * The Start attempt phases that hold the wakes: a launch in flight delivers them
+ * itself once it is accepted, and a failed or unconfirmed one must not be taken
+ * over by a wake (the Start that retries it does).
+ */
+const WAKE_HOLDING_PHASES = new Set(["starting", "cancelling", "failed", "unconfirmed"]);
+
 async function drain(targetId: string, rt: WakeRuntime): Promise<number> {
 	let delivered = 0;
 	for (;;) {
 		const target = getTarget(targetId);
 		if (!target || !wakesPlanner(target) || target.plannerPaused) return delivered;
+		const attempt = startAttemptOf(targetId);
+		if (attempt && WAKE_HOLDING_PHASES.has(attempt.phase)) return delivered;
 		const wake = listTargetWakes(targetId, "pending")[0];
 		if (!wake) return delivered;
 		try {

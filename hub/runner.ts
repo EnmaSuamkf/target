@@ -68,7 +68,7 @@ import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknown
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
-	clearDispatchInFlight,
+	endDispatch,
 	getStepRunRecord,
 	hashRunToken,
 	markDispatchInFlight,
@@ -78,7 +78,31 @@ import { standaloneResultsNote, stepResultPath, stepResultsNote } from "./step-r
 
 export type Logger = (message: string, type?: "info" | "warning" | "error") => void;
 
-const DISPATCH_TIMEOUT_MS = 10_000;
+/**
+ * How long a dispatch waits for the hook's answer. Past it the dispatch is
+ * unconfirmed: the broker may have taken the run. 10 s in normal use; the tests
+ * lower it, so a timeout needs no real wait.
+ */
+export const dispatchTiming = { timeoutMs: 10_000 };
+
+/** Errors of a connection that never reached the broker: nothing was sent, so nothing can be running. */
+const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EADDRNOTAVAIL", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/**
+ * Whether a dispatch that threw left the run possibly taken: `refused` when the
+ * connection never opened (nothing was sent), `unconfirmed` for everything else:
+ * the time limit, a connection that broke, and any error that carries no code
+ * (the fetch layer rejects some requests before connecting, but an error with no
+ * code is not known to be one of those, so the outcome is left open). Decided by
+ * the error's name and code, never by its text.
+ */
+export function dispatchFailureKind(err: unknown): "refused" | "unconfirmed" {
+	const error = err as { name?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
+	// AbortSignal.timeout: the hook gave no answer within the time limit.
+	if (error?.name === "TimeoutError") return "unconfirmed";
+	const code = error?.cause?.code ?? error?.code;
+	return typeof code === "string" && NEVER_CONNECTED.has(code) ? "refused" : "unconfirmed";
+}
 
 export const SUBAGENT_SUFFIX =
 	"\n\nImportant: run this step by delegating the work to a subagent (the Task tool) instead of solving it yourself directly in this thread — this same session is reused sequentially for every step of the workflow, and delegating keeps the main thread lightweight.";
@@ -638,8 +662,10 @@ export function shouldInjectAttachmentCatalog(
 export type DispatchOutcome =
 	/** The hook accepted the run. */
 	| "dispatched"
-	/** The dispatch died here (hook down or refused, no image, no hook): the step is `failed`. */
+	/** The dispatch died here, and nothing can be running: the hook is down, refused it, or no image or hook is there. The step is `failed`. */
 	| "failed"
+	/** The hook gave no answer (time limit, or the connection broke after the request went out): the broker may have the run. The step is `failed` all the same. */
+	| "unconfirmed"
 	/** The quota gate said wait: nothing was launched, the operation is held by a quota wait. */
 	| "deferred"
 	/** Nothing was launched and nothing was recorded: the step is gone, changed while its quota was read, or `onLaunch` called it off. */
@@ -1016,10 +1042,10 @@ export async function dispatchStep(
 				startedCallbackUrl,
 				...(preflight ? { preflightUrl: preflightCallbackUrl } : {}),
 			}),
-			signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+			signal: AbortSignal.timeout(dispatchTiming.timeoutMs),
 		});
 		if (res.ok) {
-			clearDispatchInFlight(step.id);
+			endDispatch(step.id, tokenHash);
 			// A broker that was not busy may have asked the pre-start check before
 			// this answer was handled, and the check may have deferred the run: the
 			// quota wait holds the step now. Nothing of the dispatch is recorded
@@ -1036,7 +1062,8 @@ export async function dispatchStep(
 			// waiting on the workdir `flock` behind another run. The broker's
 			// `started` callback flips it to `running` and starts the timeout clock
 			// at the real run start (fair to queued steps).
-			markStepQueued(step.id, options.manual ?? false);
+			// A ▶ run's retry keeps its manual flag: the step's own flag, unless this dispatch says otherwise.
+			markStepQueued(step.id, options.manual ?? step.manualRun);
 			// Only now does the agent have them: a rejected or unreachable dispatch
 			// leaves the reports undelivered, so the retry carries them again.
 			if (reports.length > 0) markReportsDelivered(reports.map((r) => r.stepId));
@@ -1050,14 +1077,20 @@ export async function dispatchStep(
 			log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted (queued)`);
 			return "dispatched";
 		}
-		clearDispatchInFlight(step.id);
+		// The run may have reported in while its answer was out (acceptInFlightRun): then the
+		// broker took it, and it is not this dispatch's to fail.
+		if (endDispatch(step.id, tokenHash)) return "dispatched";
 		completeStep(step.id, { ok: false, error: `hook answered ${res.status}` });
 		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' rejected (${res.status})`, "error");
 		return "failed";
 	} catch (err) {
-		clearDispatchInFlight(step.id);
+		// The run may have reported in while the answer was out (acceptInFlightRun): the broker
+		// took it, so the time limit ends the wait, not the step.
+		if (endDispatch(step.id, tokenHash)) return "dispatched";
+		// The outcome, not the text, says whether the run may be on the broker (`unconfirmed`).
+		const kind = dispatchFailureKind(err);
 		completeStep(step.id, { ok: false, error: `hook unreachable: ${String(err)}` });
 		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' unreachable: ${String(err)}`, "error");
-		return "failed";
+		return kind === "refused" ? "failed" : "unconfirmed";
 	}
 }

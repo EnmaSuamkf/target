@@ -656,6 +656,28 @@ export interface QueuedWake {
 	createdAt: string;
 }
 
+/**
+ * Why Start Target does not apply, or where its launch stands (hub/target-start.ts,
+ * `startStateOf`). `blocked` names the blocker in `reason`; `failed` and
+ * `unconfirmed` carry the cause in `message` and the time in `at`.
+ */
+export type TargetStartBlockReason =
+	| "target_archived"
+	| "no_planner"
+	| "planner_archived"
+	| "planner_scheduled"
+	| "planner_paused"
+	| "planner_workflow_paused"
+	| "planner_failed"
+	| "no_pending_work"
+	| "nothing_selected";
+export type TargetStart =
+	| { state: "ready"; reason: null; message: string; at: null }
+	| { state: "blocked"; reason: TargetStartBlockReason; message: string; at: null }
+	| { state: "starting"; reason: null; message: string; at: string | null }
+	| { state: "failed"; reason: null; message: string; at: string }
+	| { state: "unconfirmed"; reason: null; message: string; at: string };
+
 /** GET /api/targets/:id. */
 export interface TargetDetail {
 	id: string;
@@ -676,6 +698,8 @@ export interface TargetDetail {
 	log: TargetLogEntry[];
 	/** Wakes not delivered yet, oldest first (absent on a hub before planner wakes). */
 	queuedWakes?: QueuedWake[];
+	/** Start Target's state; null when Start does not apply, absent on a hub that predates it. */
+	start?: TargetStart | null;
 	createdAt: string;
 	updatedAt: string;
 	archivedAt?: string | null;
