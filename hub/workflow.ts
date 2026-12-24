@@ -77,7 +77,7 @@ import {
 	type StartPlan,
 	type Target,
 } from "./targets-store.ts";
-import { listHeldOperations } from "./targets-store.ts";
+import { listHeldOperations, refuseRemovalWhilePaused } from "./targets-store.ts";
 import { holdLaunchIfPaused, holdsOperation, isRetryHold, refuseIfTargetPaused, TARGET_PAUSED_ANSWER, type HeldLaunch } from "./target-guard.ts";
 import {
 	dropHeldOperation,
@@ -4145,6 +4145,8 @@ export function setConversationContext(workflowId: string, context: string | nul
 export function removeWorkflow(workflowId: string): void {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
+	// The planner of a paused Target, or one of its milestone's workflows, stays until the resume (P7).
+	refuseRemovalWhilePaused(workflowId);
 	// Deleting the armed instance ends its series: it was the only thing that
 	// would ever run next. Cancelled through the same path as an explicit
 	// cancel so the transition is observed the same way; past instances stay.

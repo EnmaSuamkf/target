@@ -2037,6 +2037,26 @@ export function pausedTargetOfWorkflow(workflowId: string): Target | null {
 }
 
 /**
+ * Refuses removing a workflow that a paused Target holds: removing its planner would clear the planner,
+ * and removing one of its milestone's workflows would unlink it. Both wait for the resume (P7). Changes
+ * nothing. A database that never had Targets has nothing paused, and its tables are not created here.
+ */
+export function refuseRemovalWhilePaused(workflowId: string): void {
+	const table = open().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'targets'").get();
+	if (!table) return;
+	ensureTargetsSchema();
+	const held = open()
+		.prepare(
+			`SELECT id FROM targets WHERE paused_at IS NOT NULL AND (
+			   planner_workflow_id = ?1
+			   OR id IN (SELECT m.target_id FROM milestones m JOIN workflows w ON w.milestone_id = m.id WHERE w.id = ?1)
+			 ) LIMIT 1`,
+		)
+		.get(workflowId);
+	if (held) throw pausedRefusal();
+}
+
+/**
  * The other workflows of a workflow's schedule series (its clones, the armed occurrence): a paused
  * Target's guard covers them through the series (`pausedTargetOfWorkflow`), so its detail lists them too.
  */

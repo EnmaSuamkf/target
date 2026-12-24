@@ -108,15 +108,24 @@ if (judge) {
 	process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify({ ok: true, reason: "QA fake judge accepts" }), session_id: session }));
 	process.exit(0);
 }
-const holdRun = d.hold !== undefined || fs.existsSync(path.join(state, "hold-" + key));
+const holdName = (recovery ? "recovery-" : "") + key; // a recovery run has its own hold, apart from its step's run
+const holdRun = d.hold !== undefined || fs.existsSync(path.join(state, "hold-" + holdName));
 if (holdRun) {
 	fs.writeFileSync(path.join(state, "held-" + key + "-" + n), "1");
-	waitFor(path.join(state, "release-" + key));
+	waitFor(path.join(state, "release-" + holdName));
 }
 if (d.fail !== undefined && n <= Number(d.fail)) {
 	process.stdout.write(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "QA fake fails on purpose", session_id: session }));
 	process.stderr.write("QA fake: failing on purpose (run " + n + ")\n");
 	process.exit(1);
+}
+if (recovery && fs.existsSync(path.join(state, "relaunch-" + holdName))) {
+	// As its prompt tells it: the relaunch with the recovery's own token, at the base URL the prompt gives.
+	const token = (prompt.match(/Token: ([0-9a-f]{32,})/) ?? [])[1]; // the prompt may carry its newlines escaped
+	const base = (prompt.match(/(https?:\/\/[^\s']+)\/relaunch/) ?? [])[1];
+	const res = await fetch(base + "/relaunch", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ summary: "QA fake recovery relaunches" }) });
+	const answer = await res.text();
+	fs.writeFileSync(path.join(state, "relaunched-" + holdName + "-" + n), res.status + " " + answer.slice(0, 400));
 }
 process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "QA-OK " + id, session_id: session }));
 process.exit(0);

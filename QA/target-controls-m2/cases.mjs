@@ -45,6 +45,7 @@
  *   D  C7 (the queue)                  E  C10 (usage simulated over the threshold)
  *   F  C13, then C9 (the hub is killed and started again)                 G  C14 (browser)
  *   H  C3's timeout retry, a pair of its own with short time limits (started by C3)
+ *   K  C9's timed-out retry, a pair of its own with short time limits (its hub is restarted too)
  *
  * Launches are counted from what the fake `claude` recorded (lib/fakes.mjs), pipelines from the
  * lines they wrote, reports from the captured events. The operator's hub (8893), broker (8890) and
@@ -194,11 +195,11 @@ async function setUpPair(pair) {
 		}
 		await pair.setUp();
 		await pair.up();
-		if (pair.name === "C" || pair.name === "G") {
+		if (pair.name === "C" || pair.name === "F" || pair.name === "G") {
 			pair.password = `QA-TC-m2-pass-${Math.random().toString(36).slice(2)}`;
 			ctx.tokens.add(pair.password);
 			const cookie = await signIn(pair, pair.password);
-			if (pair.name === "C") pair.cookie = cookie;
+			if (pair.name === "C" || pair.name === "F") pair.cookie = cookie;
 		}
 	} catch (err) {
 		setupErrors[pair.name] = String(err?.message ?? err);

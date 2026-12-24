@@ -36,7 +36,7 @@ const {
 	open,
 } = await import("./db.ts");
 const { endDispatch, hashRunToken, markDispatchInFlight, writeStepRunRecord } = await import("./quota-preflight.ts");
-const { onStepResult, startWorkflow } = await import("./workflow.ts");
+const { onStepResult, removeWorkflow, startWorkflow } = await import("./workflow.ts");
 const {
 	TARGET_PAUSED_LOG_MESSAGE,
 	addMilestone,
@@ -433,4 +433,31 @@ test("the report snapshot keeps its keys, and planner_paused is true under eithe
 
 	setTargetPlannerPaused(target.id, true);
 	assert.equal(buildTargetSnapshot(source()).planner_paused, true, "both pauses at once");
+});
+
+// --- Removing a workflow of a paused Target -----------------------------------
+
+test("removing the planner or a milestone's workflow of a paused Target is refused and changes nothing", () => {
+	const target = createTarget({ name: "removal while paused", status: "active" });
+	const planner = hooked("planner of the removal", ["plan"]);
+	setTargetPlanner(target.id, planner);
+	const milestone = addMilestone(target.id, { title: "Removal" });
+	const linked = hooked("linked to the removal", ["work"]);
+	setWorkflowMilestone(linked, milestone.id);
+	const free = hooked("free of any Target", ["work"]);
+	pauseTarget(target.id);
+	const before = getTarget(target.id)!;
+	for (const id of [planner, linked]) {
+		assert.throws(
+			() => removeWorkflow(id),
+			(err: unknown) => err instanceof TargetStoreError && err.code === "target_paused",
+			"a removal the pause holds is refused with 409 target_paused",
+		);
+		assert.ok(getWorkflow(id), "the refused workflow is still there");
+	}
+	assert.equal(getTarget(target.id)!.plannerWorkflowId, planner, "the planner is not cleared");
+	assert.equal(getWorkflow(linked)!.milestoneId, milestone.id, "the workflow stays linked");
+	assert.equal(getTarget(target.id)!.updatedAt, before.updatedAt, "the Target is not touched");
+	removeWorkflow(free);
+	assert.ok(!getWorkflow(free), "a workflow of no paused Target is removed as before");
 });

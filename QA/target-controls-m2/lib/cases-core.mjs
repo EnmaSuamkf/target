@@ -6,6 +6,9 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { Capture, Pair, sleep } from "../../target-controls-m1/lib/stack.mjs";
 import { alive, countRuns, pidsOf, stopFakes } from "./fakes.mjs";
 import { trustedPipeline } from "./api.mjs";
@@ -47,6 +50,58 @@ const FORBIDDEN_TARGET = "00000000-0000-4000-8000-000000000000";
 const heldKeys = (pause) => (pause?.held ?? []).map((h) => `${h.workflowId}|${h.stepId ?? "turn"}|${h.kind}`);
 /** The held operations of one workflow, as (step, kind) pairs. */
 const heldOfWf = (pause, wfId) => (pause?.held ?? []).filter((h) => h.workflowId === wfId).map((h) => [h.stepId ?? null, h.kind]);
+
+/** A pipeline that waits for its release file, then runs `after` (its exit decides the outcome). */
+const holdingPipelineYaml = (name, release, after) =>
+	`name: ${name}\nsteps:\n  - run: "while [ ! -f ${path.join(S.state, release)} ]; do sleep 0.2; done; echo ran >> runs.txt; ${after}"\n`;
+/** A command step that runs a saved pipeline. */
+const commandOf = (pipelineId, extra = {}) => ({ kind: "command", pipelineId, pipelineInputs: {}, ...extra });
+/** The runs a workflow's pipelines wrote: one line each in runs.txt of its folder. */
+const linesOf = (wf) => {
+	const file = path.join(wf.dir, "runs.txt");
+	return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
+};
+/** `true` once a wake of this reason is queued on the Target (for `until`), else `null`. */
+const wakeQueued = async (pair, targetId, reason) => ((await targetDetail(pair, targetId)).queuedWakes.some((w) => w.reason === reason) ? true : null);
+/** The hub's database of a pair, read only. */
+function hubDb(pair) {
+	return new DatabaseSync(path.join(pair.targetHome, "target.db"), { readOnly: true });
+}
+/** The replays of the operations a step holds, read from the hub's database (the API does not show them). */
+function heldReplayOf(pair, stepId) {
+	const db = hubDb(pair);
+	try {
+		return db.prepare("SELECT kind, replay FROM target_held WHERE step_id = ?").all(stepId).map((r) => ({ kind: r.kind, replay: JSON.parse(String(r.replay)) }));
+	} finally {
+		db.close();
+	}
+}
+/** The event kinds the hub's source named on main, before this change (lowercase literals): a kind outside them is new. */
+function baselineKinds() {
+	const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+	const out = execFileSync("git", ["-C", repo, "grep", "-h", "-o", "-E", '"[a-z][a-z_.]*"', "main", "--", "hub/*.ts", ":!hub/*.test.ts"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+	return new Set(out.split("\n").map((x) => x.replace(/^main:/, "").replace(/"/g, "").trim()).filter(Boolean));
+}
+/**
+ * C9's timed-out retry: its own pair, with short time limits (the hub reads them from its config
+ * file). Its run is in flight and the pause is stored before the timeout ends it.
+ */
+async function startTimeoutPair(c, kp) {
+	await kp.setUp();
+	const cfgPath = path.join(kp.targetHome, "config.json");
+	const base = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+	fs.writeFileSync(cfgPath, JSON.stringify({ ...base, stepIdleTimeoutMs: 3000, stepHardTimeoutMs: 3000 }, null, 2));
+	await kp.up();
+	const tk = await targetOf(c, kp, "C9 timeout target", { status: "active" });
+	const mk = await milestoneOf(kp, tk, "C9 timeout milestone");
+	const wk = await workflow(c, kp, "c9 timeout");
+	await linkWf(kp, wk.id, mk);
+	const sk = await addStep(kp, wk.id, "[[QA-FAKE id=c9-k hold]] runs until it times out", { maxRetries: 1, retryIntervalSeconds: 0 });
+	check((await startWf(kp, wk.id, [sk])).status === 200, "start the timeout workflow");
+	await until("the timeout run is in flight", () => runsOfId("c9-k").length >= 1, 60_000);
+	eqJson((await pauseTarget(kp, tk)).json.paused, true, "pause the timeout Target before its run times out");
+	return { tk, sk, wk };
+}
 
 // C1 -----------------------------------------------------------------------------------
 
@@ -146,11 +201,12 @@ export async function c2(c, pair) {
 	const t2plan = await planner(c, pair, "c2 last planner", [`[[QA-FAKE id=c2-lp]] the planner of the last milestone`]);
 	const t2 = await targetOf(c, pair, "C2 last", { status: "active", planner: t2plan.id });
 	const m2 = await milestoneOf(pair, t2, "C2 last milestone");
+	const m3 = await milestoneOf(pair, t2, "C2 failed milestone");
 	const last = await workflow(c, pair, "c2 last");
 	await linkWf(pair, last.id, m2);
 	const lastStep = await addStep(pair, last.id, `[[QA-FAKE id=c2-last hold]] the last step`);
 	const bad = await workflow(c, pair, "c2 bad");
-	await linkWf(pair, bad.id, m2);
+	await linkWf(pair, bad.id, m3);
 	const badStep = await addStep(pair, bad.id, `[[QA-FAKE id=c2-bad hold fail=1]] breaks`);
 	check((await startWf(pair, last.id, [lastStep])).status === 200, "start the last step");
 	check((await startWf(pair, bad.id, [badStep])).status === 200, "start the failing step");
@@ -160,11 +216,13 @@ export async function c2(c, pair) {
 	stateFile("release-c2-bad");
 	await waitStatus(pair, last.id, lastStep, ["done"], "the last step");
 	eqJson(await statusOf(pair, last.id), "completed", "the last step completes its workflow");
-	const t2d = await targetDetail(pair, t2);
-	eqJson(t2d.milestones.find((x) => x.id === m2)?.status, "failed", "its milestone is failed once the failing step ends");
-	check(t2d.queuedWakes.some((w) => w.reason === "milestone_done") || t2d.queuedWakes.some((w) => w.reason === "milestone_failed"), `a wake is queued: ${short(t2d.queuedWakes)}`);
+	await until("the milestone_done wake is queued", () => wakeQueued(pair, t2, "milestone_done"), 30_000);
+	eqJson((await targetDetail(pair, t2)).milestones.find((x) => x.id === m2)?.status, "done", "its milestone is done");
 	await waitStatus(pair, bad.id, badStep, ["failed"], "the failing step", 60_000);
 	eqJson(await statusOf(pair, bad.id), "failed", "a final failure fails the workflow");
+	await until("the milestone_failed wake is queued", () => wakeQueued(pair, t2, "milestone_failed"), 30_000);
+	const t2d = await targetDetail(pair, t2);
+	eqJson(t2d.milestones.find((x) => x.id === m3)?.status, "failed", "the failing workflow's milestone is failed");
 }
 
 // C6 -----------------------------------------------------------------------------------
@@ -291,6 +349,8 @@ export async function c3(c, pair) {
 		const step = (await detailOf(pair, w.id)).steps.find((x) => x.id === s);
 		eqJson(step.retryCount, 0, "the retry is counted once, and given back while held");
 		check(fakeFiles(`judge-rejected-${w.label}`).length === 1, "the judge rejected");
+		// The held retry keeps the judge's reason in its replay, which the API does not show: read it from the hub's database.
+		check(heldReplayOf(pair, s).some((h) => h.kind === "retry" && JSON.stringify(h.replay).includes("QA fake judge rejects on purpose")), "the held retry keeps the judge's reason");
 	}
 	// (c) a retry already waiting its interval when the pause came is held by the pause, and its timer does nothing.
 	{
@@ -342,19 +402,15 @@ export async function c3(c, pair) {
 export async function c4(c, pair) {
 	if (!pair.cookie) throw new CaseFailure("the pipelines' account is not signed in");
 	// A holding pipeline waits for its own release file, then appends a line to runs.txt of its folder (its runs).
-	const holding = (name, release, after) =>
-		`name: ${name}\nsteps:\n  - run: "while [ ! -f ${path.join(S.state, release)} ]; do sleep 0.2; done; echo ran >> runs.txt; ${after}"\n`;
+	const holding = holdingPipelineYaml;
 	const plain = (name) => `name: ${name}\nsteps:\n  - run: "echo ran >> runs.txt"\n`;
 	const okPipe = await trustedPipeline(pair, pair.cookie, plain("qa-ok"));
 	const holdOk = await trustedPipeline(pair, pair.cookie, holding("qa-hold-ok", "release-c4a", "true"));
 	const holdRetry = await trustedPipeline(pair, pair.cookie, holding("qa-hold-retry", "release-c4b", "exit 1"));
 	const holdFail = await trustedPipeline(pair, pair.cookie, holding("qa-hold-fail", "release-c4c", "exit 1"));
 
-	const lines = (wf) => {
-		const file = path.join(wf.dir, "runs.txt");
-		return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
-	};
-	const cmd = (pipelineId, extra = {}) => ({ kind: "command", pipelineId, pipelineInputs: {}, ...extra });
+	const lines = linesOf;
+	const cmd = commandOf;
 
 	// (a) a running pipeline finishes; its on-success agent and the next pipeline are held.
 	{
@@ -441,16 +497,27 @@ export async function c5(c, pair) {
 		await linkWf(pair, w.id, m);
 		const s = await addStep(pair, w.id, "[[QA-FAKE id=c5b-f]] breaks", { acceptanceCriteria: "exact", recoverOnFailure: true, maxRecoveries: 1, maxRetries: 0 });
 		stateFile(`judge-reject-${w.label}`, "1");
-		stateFile(`hold-${w.label}`); // the recovery agent (its folder's name) holds
+		// The recovery run is held under its own name (recovery-<step id>), so it is in flight at the pause.
+		stateFile("hold-recovery-c5b-f");
+		stateFile("relaunch-recovery-c5b-f"); // and, once released, it relaunches the workflow as its prompt asks
 		check((await startWf(pair, w.id, [s])).status === 200, "start");
 		await until("the recovery runs", () => recoveriesOf(w.label).length >= 1, 90_000);
+		eqJson(await statusOf(pair, w.id), "recovering", "the recovery is in flight before the pause");
 		eqJson((await pauseTarget(pair, t)).json.paused, true, "pause while the recovery runs");
 		const taskRuns = runsOf(w.label).length;
-		release(w.label);
-		await sleep(4000);
+		release("recovery-c5b-f");
+		await until("the recovery relaunched the workflow", () => fakeFiles("relaunched-recovery-c5b-f").length >= 1, 60_000);
+		const [answerFile] = fakeFiles("relaunched-recovery-c5b-f");
+		const answer = answerFile ? fs.readFileSync(path.join(S.state, answerFile), "utf8") : "";
+		check(answer.startsWith("200 "), `the recovery's relaunch answered 200: ${short(answer)}`);
+		await sleep(3000);
 		eqJson(runsOf(w.label).length, taskRuns, "the relaunch of the step did not run");
 		eqJson(recoveriesOf(w.label).length, 1, "the recovery ran once");
 		eqJson((await detailOf(pair, w.id)).steps.find((x) => x.id === s).recoveryCount, 1, "its recovery is counted once");
+		// The recovery reopened its step: it waits, and the relaunch is the engine's turn, held, not run.
+		eqJson((await detailOf(pair, w.id)).steps.find((x) => x.id === s).status, "pending", "the recovery reopened its step");
+		const heldAfterRelaunch = heldOfWf((await targetDetail(pair, t)).pause, w.id);
+		check(heldAfterRelaunch.some(([st, k]) => st === null && k === "exec"), `the relaunch is held as the engine's turn: ${short(heldAfterRelaunch)}`);
 	}
 }
 
@@ -505,16 +572,19 @@ export async function c8(c, pair) {
 	await until("the three runs are in flight", () => runsOfId("c8-p").length >= 1 && runsOfId("c8-a").length >= 1 && runsOfId("c8-b").length >= 1, 60_000);
 	eqJson((await pauseTarget(pair, t)).json.paused, true, "pause the Target");
 	await pair.api("POST", `/api/targets/${t}/log`, { kind: "operator", message: "Check the second milestone." });
+	// In order: the note was queued while paused; then the milestones end one after the other.
 	stateFile("release-c8-a");
-	stateFile("release-c8-b");
-	stateFile("release-c8-p");
 	await waitDone(pair, la.id, [sa], "the done workflow");
+	await until("the done milestone's wake is queued", () => wakeQueued(pair, t, "milestone_done"), 30_000);
+	stateFile("release-c8-b");
 	await waitStatus(pair, lb.id, sb, ["failed"], "the failing workflow", 60_000);
+	await until("the failed milestone's wake is queued", () => wakeQueued(pair, t, "milestone_failed"), 30_000);
+	stateFile("release-c8-p");
 	await waitDone(pair, p.id, [p.steps[0].id], "the planner's step in flight");
 	await sleep(2000);
 	const d = await targetDetail(pair, t);
 	const reasons = d.queuedWakes.map((w) => w.reason);
-	check(reasons.includes("milestone_done") && reasons.includes("milestone_failed") && reasons.includes("operator_note"), `the wakes queued: ${short(reasons)}`);
+	eqJson(reasons, ["operator_note", "milestone_done", "milestone_failed"], "the wakes are queued in order: the note, then the milestones as they ended");
 	eqJson(runsOfId("c8-p").length, 1, "the planner's run was not repeated");
 	eqJson(allRunsOf(p.label).filter((r) => r.kind === "task").length, 1, "the planner did not wake (no run of its folder but the step)");
 	const logLinesQueued = await logLines(pair, t, "wake queued (Target paused)");
@@ -537,7 +607,10 @@ export async function c8(c, pair) {
 export async function c9(c, pair) {
 	const t = await targetOf(c, pair, "C9 target", { status: "active" });
 	const m = await milestoneOf(pair, t, "C9 milestone");
-	// Held before the stop: a turn, a judge, a waiting retry, a queued wake, and a run in flight.
+	if (!pair.cookie) throw new CaseFailure("the pipelines' account is not signed in");
+	// Held before the stop, one operation of each kind: a turn (exec), a judge, a waiting retry, a
+	// pipeline's retry, a branch agent and a recovery; a timed-out retry (its own pair, below) and a run
+	// in flight are there too; and a queued wake.
 	const turn = await workflow(c, pair, "c9 turn");
 	await linkWf(pair, turn.id, m);
 	const st1 = await addStep(pair, turn.id, "[[QA-FAKE id=c9-t1 hold]] first");
@@ -553,51 +626,109 @@ export async function c9(c, pair) {
 	await linkWf(pair, flight.id, m);
 	const sf1 = await addStep(pair, flight.id, "[[QA-FAKE id=c9-f1 hold]] in flight at the stop");
 	const sf2 = await addStep(pair, flight.id, "[[QA-FAKE id=c9-f2]] after it");
+	const failing = await trustedPipeline(pair, pair.cookie, holdingPipelineYaml("qa-c9-failing", "release-c9-pipe", "exit 1"));
+	const passing = await trustedPipeline(pair, pair.cookie, holdingPipelineYaml("qa-c9-passing", "release-c9-ok", "true"));
+	const pipe = await workflow(c, pair, "c9 pipeline");
+	await linkWf(pair, pipe.id, m);
+	const sp = await addStep(pair, pipe.id, "run the failing checks", commandOf(failing, { maxRetries: 1, retryIntervalSeconds: 0 }));
+	const branch = await workflow(c, pair, "c9 branch");
+	await linkWf(pair, branch.id, m);
+	const sbr = await addStep(pair, branch.id, "run the passing checks", commandOf(passing, { onSuccessTask: "summarize the run" }));
+	const rec = await workflow(c, pair, "c9 recovery");
+	await linkWf(pair, rec.id, m);
+	const srec = await addStep(pair, rec.id, "[[QA-FAKE id=c9-rc]] breaks", { acceptanceCriteria: "exact", recoverOnFailure: true, maxRecoveries: 1, maxRetries: 0 });
+	stateFile(`judge-reject-${rec.label}`, "1");
+	stateFile(`judge-hold-${rec.label}`);
 
-	check((await startWf(pair, turn.id, [st1, st2])).status === 200, "start the turn");
-	check((await startWf(pair, judge.id, [sj])).status === 200, "start the judged step");
-	check((await startWf(pair, retry.id, [sr])).status === 200, "start the retried step");
-	check((await startWf(pair, flight.id, [sf1, sf2])).status === 200, "start the step in flight");
-	await until("the retry is waiting its interval", async () => (await detailOf(pair, retry.id)).steps.find((x) => x.id === sr)?.retryAt, 90_000);
-	await until("the step in flight runs", () => runsOfId("c9-f1").length >= 1, 60_000);
-	await until("the first turn step runs", () => runsOfId("c9-t1").length >= 1, 60_000);
-	await until("the judged exec runs", () => runsOfId("c9-j").length >= 1, 60_000);
-	eqJson((await pauseTarget(pair, t)).json.paused, true, "pause the Target");
-	release("c9-t1");
-	release("c9-j");
-	await waitDone(pair, turn.id, [st1], "the first turn step");
-	await until("the judge is held", async () => ((await targetDetail(pair, t)).pause?.held ?? []).some((h) => h.workflowId === judge.id && h.kind === "judge"), 60_000);
-	await pair.api("POST", `/api/targets/${t}/log`, { kind: "operator", message: "Queued while paused." });
-	await sleep(1500);
-	const before = await targetDetail(pair, t);
-	const keysBefore = heldKeys(before.pause);
-	const runsBefore = { turn: allRunsOf(turn.label).length, judge: allRunsOf(judge.label).length, retry: allRunsOf(retry.label).length, flight: allRunsOf(flight.label).length };
-	const wakesBefore = before.queuedWakes.map((w) => w.reason);
-	check(keysBefore.length >= 3, `held before the stop: ${short(keysBefore)}`);
-	check(before.pause.at, "the pause has its time");
+	const kp = new Pair("K", S.ctx);
+	try {
+		check((await startWf(pair, turn.id, [st1, st2])).status === 200, "start the turn");
+		check((await startWf(pair, judge.id, [sj])).status === 200, "start the judged step");
+		check((await startWf(pair, retry.id, [sr])).status === 200, "start the retried step");
+		check((await startWf(pair, flight.id, [sf1, sf2])).status === 200, "start the step in flight");
+		check((await startWf(pair, pipe.id, [sp])).status === 200, "start the failing pipeline");
+		check((await startWf(pair, branch.id, [sbr])).status === 200, "start the passing pipeline");
+		check((await startWf(pair, rec.id, [srec])).status === 200, "start the step that will recover");
+		await until("the retry is waiting its interval", async () => (await detailOf(pair, retry.id)).steps.find((x) => x.id === sr)?.retryAt, 90_000);
+		await until("the step in flight runs", () => runsOfId("c9-f1").length >= 1, 60_000);
+		await until("the first turn step runs", () => runsOfId("c9-t1").length >= 1, 60_000);
+		await until("the judged exec runs", () => runsOfId("c9-j").length >= 1, 60_000);
+		await until("the recovering step's judge is in flight", () => fakeFiles(`judge-held-${rec.label}`).length >= 1, 90_000);
+		await until("the failing pipeline runs", async () => (await statusesOf(pair, pipe.id))[sp] === "running", 60_000);
+		await until("the passing pipeline runs", async () => (await statusesOf(pair, branch.id))[sbr] === "running", 60_000);
+		const kt = await startTimeoutPair(c, kp);
+		eqJson((await pauseTarget(pair, t)).json.paused, true, "pause the Target");
+		release("c9-t1");
+		release("c9-j");
+		release("c9-pipe");
+		release("c9-ok");
+		stateFile(`release-judge-${rec.label}`);
+		await waitDone(pair, turn.id, [st1], "the first turn step");
+		await until("the judge is held", async () => ((await targetDetail(pair, t)).pause?.held ?? []).some((h) => h.workflowId === judge.id && h.kind === "judge"), 60_000);
+		await until("the pipeline's retry, the branch agent and the recovery are held", async () => {
+			const kinds = new Set(((await targetDetail(pair, t)).pause?.held ?? []).map((h) => h.kind));
+			return ["retry", "pipeline", "branch", "recovery"].every((k) => kinds.has(k)) ? true : null;
+		}, 90_000);
+		await pair.api("POST", `/api/targets/${t}/log`, { kind: "operator", message: "Queued while paused." });
+		await sleep(1500);
+		const before = await targetDetail(pair, t);
+		const keysBefore = heldKeys(before.pause);
+		const kindsBefore = [...new Set(before.pause.held.map((h) => h.kind))].sort();
+		eqJson(kindsBefore, ["branch", "exec", "judge", "pipeline", "recovery", "retry"], "one operation of each kind is held");
+		const wakesBefore = before.queuedWakes.map((w) => w.reason);
+		check(before.pause.at, "the pause has its time");
+		eqJson((await detailOf(pair, pipe.id)).steps.find((x) => x.id === sp).retryCount, 0, "the pipeline's retry is counted once, given back while held");
+		const countsNow = () => ({
+			turn: allRunsOf(turn.label).length,
+			judge: allRunsOf(judge.label).length,
+			retry: allRunsOf(retry.label).length,
+			flight: allRunsOf(flight.label).length,
+			pipelineRuns: linesOf(pipe),
+			branchRuns: linesOf(branch),
+			branchAgent: allRunsOf(branch.label).length,
+			recovery: allRunsOf(rec.label).length,
+			recoveries: recoveriesOf(rec.label).length,
+		});
+		const countsBefore = countsNow();
 
-	// The stop: the hub is killed with the step in flight, and started again.
-	await pair.restartHub();
-	const after = await targetDetail(pair, t);
-	eqJson(after.pause?.at, before.pause.at, "the pause keeps its time after the restart");
-	eqJson(heldKeys(after.pause), keysBefore, "the same held operations, in the same order, after the restart");
-	eqJson(after.queuedWakes.map((w) => w.reason), wakesBefore, "the queued wakes are the same after the restart");
-	eqJson({ turn: allRunsOf(turn.label).length, judge: allRunsOf(judge.label).length, retry: allRunsOf(retry.label).length, flight: allRunsOf(flight.label).length }, runsBefore, "nothing launched by the restart");
-	for (const wf of [turn, judge, retry]) check((await statusOf(pair, wf.id)) !== "paused", `${wf.label} is not paused by the restart`);
+		// The stop: the hub is killed with the work in flight, and started again.
+		await pair.restartHub();
+		const after = await targetDetail(pair, t);
+		eqJson(after.pause?.at, before.pause.at, "the pause keeps its time after the restart");
+		eqJson(heldKeys(after.pause), keysBefore, "the same held operations, in the same order, after the restart");
+		eqJson(after.queuedWakes.map((w) => w.reason), wakesBefore, "the queued wakes are the same after the restart");
+		eqJson(countsNow(), countsBefore, "nothing launched by the restart");
+		for (const wf of [turn, judge, retry, pipe, branch, rec]) check((await statusOf(pair, wf.id)) !== "paused", `${wf.label} is not paused by the restart`);
 
-	// The run that was in flight reports in after the restart: its result is stored and what follows is held.
-	release("c9-f1");
-	await waitDone(pair, flight.id, [sf1], "the step in flight after the restart");
-	await sleep(1500);
-	eqJson((await detailOf(pair, flight.id)).steps.find((x) => x.id === sf1).result, "QA-OK c9-f1", "its result is stored after the restart");
-	check(heldKeys((await targetDetail(pair, t)).pause).some((k) => k.startsWith(`${flight.id}|`)), "what follows it is held");
+		// The run that was in flight reports in after the restart: its result is stored and what follows is held.
+		release("c9-f1");
+		await waitDone(pair, flight.id, [sf1], "the step in flight after the restart");
+		await sleep(1500);
+		eqJson((await detailOf(pair, flight.id)).steps.find((x) => x.id === sf1).result, "QA-OK c9-f1", "its result is stored after the restart");
+		check(heldKeys((await targetDetail(pair, t)).pause).some((k) => k.startsWith(`${flight.id}|`)), "what follows it is held");
 
-	// A second restart: the same held list again, nothing launched.
-	const second = (await targetDetail(pair, t)).pause;
-	await pair.restartHub();
-	eqJson(heldKeys((await targetDetail(pair, t)).pause), heldKeys(second), "the same held list after a second restart");
-	eqJson(allRunsOf(flight.label).length, runsBefore.flight, "nothing launched by the second restart");
-	c.details.held = keysBefore.length;
+		// A second restart: the same held list again, nothing launched.
+		const second = (await targetDetail(pair, t)).pause;
+		const countsSecond = countsNow();
+		await pair.restartHub();
+		eqJson(heldKeys((await targetDetail(pair, t)).pause), heldKeys(second), "the same held list after a second restart");
+		eqJson(countsNow(), countsSecond, "nothing launched by the second restart");
+
+		// The timed-out retry is held by its own hub, and a restart of that hub changes nothing either.
+		await until("the timed-out retry is held", async () => ((await targetDetail(kp, kt.tk)).pause?.held ?? []).some((x) => x.kind === "timeout_retry" && x.stepId === kt.sk), 60_000);
+		eqJson((await detailOf(kp, kt.wk.id)).steps.find((x) => x.id === kt.sk).retryCount, 0, "the timed-out retry is counted once, given back while held");
+		const kKeys = heldKeys((await targetDetail(kp, kt.tk)).pause);
+		const kRuns = runsOfId("c9-k").length;
+		await kp.restartHub();
+		eqJson(heldKeys((await targetDetail(kp, kt.tk)).pause), kKeys, "the timed-out retry is held after the restart of its hub");
+		eqJson(runsOfId("c9-k").length, kRuns, "nothing launched by the restart of the timed-out run's hub");
+		check((await statusOf(kp, kt.wk.id)) !== "paused", "the timed-out workflow is not paused by the restart");
+		c.details.held = keysBefore.length;
+		c.details.kinds = kindsBefore;
+	} finally {
+		stateFile("release-c9-k");
+		await kp.stopAll().catch(() => {});
+	}
 }
 
 // C10 ----------------------------------------------------------------------------------
@@ -619,8 +750,9 @@ export async function c10(c, pair) {
 	pair.writeSimulation();
 	const recheck = await pair.api("POST", `/api/workflows/${w.id}/quota-wait/recheck`);
 	check(recheck.status === 200 || recheck.status === 409, `the recheck answers: HTTP ${recheck.status}`);
-	await sleep(3000);
-	eqJson(runsOfId("c10-q").length, 0, "nothing ran when the usage fell and was rechecked");
+	// Longer than the quota tick (30 s): the hub's own tick has its turn too, and must launch nothing.
+	await sleep(35_000);
+	eqJson(runsOfId("c10-q").length, 0, "nothing ran when the usage fell, on the tick or on Recheck now");
 	eqJson((await detailOf(pair, w.id)).workflow.status, "quota_wait", "the wait is still there");
 	c.details.recheck = recheck.status;
 }
@@ -664,8 +796,12 @@ export async function c11(c, pair) {
 
 	// The changes of P7 are refused and change nothing.
 	const refusedBefore = await targetDetail(pair, paused);
+	const replacement = await workflow(c, pair, "c11 replacement planner");
 	const attempts = [
 		["PATCH", `/api/targets/${paused}`, { status: "abandoned" }],
+		["PATCH", `/api/targets/${paused}`, { status: "draft" }],
+		["PATCH", `/api/targets/${paused}`, { status: "achieved" }],
+		["PUT", `/api/targets/${paused}/planner`, { workflowId: replacement.id }],
 		["PATCH", `/api/targets/${paused}`, { archived: true }],
 		["DELETE", `/api/targets/${paused}`, undefined],
 		["PUT", `/api/targets/${paused}/planner`, { workflowId: null }],
@@ -744,6 +880,8 @@ export async function c13(c, pair) {
 	eqJson([after.data.status, after.data.planner_paused], ["active", true], "active and planner_paused true after the pause");
 	eqJson(Object.keys(after.data).sort(), keys, "the same keys after the pause");
 	const kinds = [...new Set(cap.events.map((e) => e.kind))].sort();
-	check(!kinds.some((k) => /pause|resume/i.test(k)), `no new event kind: ${short(kinds)}`);
+	const known = baselineKinds();
+	check(kinds.every((k) => known.has(k)), `every event kind is one the hub named on main before this change: ${short(kinds.filter((k) => !known.has(k)))}`);
+	check(!kinds.some((k) => /pause|resume/i.test(k)), `no pause or resume kind: ${short(kinds)}`);
 	c.details.kinds = kinds;
 }

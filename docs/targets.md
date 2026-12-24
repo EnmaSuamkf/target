@@ -325,8 +325,9 @@ not rolled back.
 **Refused meanwhile.** These answer `409 target_paused` with a message, and
 nothing changes: another status for the Target (draft, achieved, abandoned),
 archiving or deleting it, replacing or clearing its planner (naming the planner it
-already has is not a change), unlinking one of its workflows, and moving one to
-another Target. Editing the texts, adding milestones, notes and releases, linking
+already has is not a change), unlinking one of its workflows, deleting its planner or
+one of its milestone's workflows (each would clear the planner or unlink a workflow),
+and moving one to another Target. Editing the texts, adding milestones, notes and releases, linking
 new workflows and moving a workflow between milestones of the same Target all
 work as before.
 
