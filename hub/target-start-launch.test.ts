@@ -1046,3 +1046,29 @@ test("a late callback of an unconfirmed launch of an archived Target is followed
 	assert.equal(getTarget(target)?.status, "draft", "a late callback does not activate an archived Target");
 	assert.notEqual(getTarget(target)?.archivedAt, null);
 });
+
+test("an active Target whose planner is dispatching its next step has no start state: its planner began its work", async () => {
+	answer = "accept";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T dispatching next", planner);
+	const outcome = await startTarget(target, cfg, silent);
+	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
+	const context = contextOf(planner);
+	const heldBefore = held.length;
+
+	// The context's result arrives; the broker holds the planner's next step, which is in flight.
+	answer = "hold";
+	let finishing: Promise<void> | null = null;
+	try {
+		finishing = onStepResult(context.id, { ok: true, result: "READY", sessionId: "conv-next" }, cfg, silent);
+		await waitFor(() => held.length === heldBefore + 1, 2_000);
+		const state = startStateOf(getTarget(target) as NonNullable<ReturnType<typeof getTarget>>);
+		assert.equal(state, null, "the planner's own next step is in flight: the Target has nothing to start, and no Starting is shown");
+	} finally {
+		answer = "accept";
+	}
+	answerHeldDispatch(200, { ok: true });
+	await finishing;
+	await whenTargetWakesIdle();
+	assert.equal(startStateOf(getTarget(target) as NonNullable<ReturnType<typeof getTarget>>), null, "still nothing once the step is taken");
+});

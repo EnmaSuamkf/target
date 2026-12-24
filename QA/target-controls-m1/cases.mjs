@@ -184,6 +184,10 @@ const PAIRS = {
 	G: new Pair("G", ctx),
 };
 const REPORT_TOKEN = "qa-tc-report-token";
+// The screenshots of C11 to C14 (one per case and size), kept outside the run's folder for the QA report.
+const SHOTS = process.env.QA_SHOTS_DIR ? path.resolve(process.env.QA_SHOTS_DIR) : fs.mkdtempSync(path.join(TMP_PARENT, "QA-target-controls-shots-"));
+fs.mkdirSync(SHOTS, { recursive: true, mode: 0o700 });
+process.stdout.write(`screenshots: ${SHOTS}\n`);
 ctx.tokens.add(REPORT_TOKEN);
 
 // A signal stops only this run's processes (by PID) and removes its folder.
@@ -574,6 +578,7 @@ async function c5(c, pair) {
 		eqJson([res2.status, res2.json?.started], [200, true], "the broker back: Start runs everything");
 		await waitDone(pair, p.id, p.steps.map((s) => s.id), "the planner finishes");
 		eqJson(runsOfId("c5b-ctx").length + runsOfId("c5b-s1").length, 2, "each step ran once");
+		check((await targetDetail(pair, t)).start === null, "the failure is cleared");
 	}
 	// (c) the broker lost between the context and the first real step
 	{
@@ -639,6 +644,7 @@ async function c6(c, pair) {
 		eqJson(runsOfId("c6b-ctx").length, 1, "the queued run was cancelled: one run of the context");
 		check((await targetDetail(pair, t)).status === "active", "the Target is active");
 		c.details.cancel = (fs.readFileSync(path.join(LOGS, `${pair.name}-hub.log`), "utf8").match(/result=(cancelled_queued|killed|not_running)/g) ?? []);
+		check(c.details.cancel.includes("result=cancelled_queued"), `the broker cancelled the queued run: ${short(c.details.cancel)}`);
 	}
 	// (c) the broker unreachable: nothing is launched, still unconfirmed.
 	{
@@ -822,6 +828,14 @@ async function c10(c, pair) {
 
 const browser = makeBrowser();
 
+/** A screenshot of the window now, for the case and size being run. Returns its file name. */
+function shot(c, name) {
+	const file = `${c.id}-${c.size ?? "run"}-${name}.jpg`.replace(/[^A-Za-z0-9._-]+/g, "_");
+	browser.screenshot(path.join(SHOTS, file));
+	c.details.shots = [...(c.details.shots ?? []), file];
+	return file;
+}
+
 /** Runs `fn` at each size; each size is one entry of the case. */
 async function forEachSize(c, fn) {
 	for (const size of SIZES) {
@@ -908,6 +922,7 @@ async function c11(c, pair) {
 		const after = browser.page(`const title = $("section[aria-label='Target'] h3"); return { title: textOf(title), button: Boolean(startBtn()) };`, {}, PRELUDE);
 		check(/active/i.test(after.title ?? ""), `the Target shows active: ${short(after.title)}`);
 		check(!after.button, "the button is gone once the planner runs");
+		shot(c, "active-planner-running");
 		eqJson(runsOfId(`c11-${size.w}-s1`).length, 1, "the planner's step launched once");
 		fs.writeFileSync(path.join(STATE, `release-c11-${size.w}-s1`), "1");
 		await waitDone(pair, p.id, p.steps.map((s) => s.id), "the planner finishes");
@@ -948,6 +963,7 @@ async function c12(c, pair) {
 				eqJson(state.planterLink, BLOCKED_LINKS.has(sc.reason), `${sc.reason} (${label}): the planner link only where the way out is there`);
 			}
 			fits(state);
+			if (sc.reason === "planner_failed") shot(c, "blocked-planner_failed");
 		}
 		for (const nb of noButton) {
 			goTargets(pair, nb.id, `QA-TC-${c.id}-${nb.name}`);
@@ -978,6 +994,7 @@ async function c13(c, pair) {
 			check(/did not start/.test(alert.alert.text) && alert.alert.time, `the alert has the cause and the time: ${short(alert.alert)}`);
 			check(alert.alert.role === "alert", "the alert is role=alert");
 			check((await targetDetail(pair, t)).start?.state === "failed", "the hub says failed");
+			shot(c, "failed-alert");
 			goTargets(pair, t, `QA-TC-${c.id}-C13 failed ${size.w}px`);
 			check((await waitFor("the alert after a reload", async () => pageStart().alert, 30_000).catch(() => null)), "the alert did not survive a reload");
 			setMode(pair, "normal");
@@ -1055,6 +1072,7 @@ async function c14(c, pair) {
 				return s.button && s.title && s.title.includes(permission) ? s : null;
 			}, 15_000);
 			check(state.disabled === true, `${permission} missing (${label}): the button is disabled`);
+			if (permission === "client.workflows.execute") shot(c, "missing-workflows-execute");
 			eqJson(state.title, `Requires ${permission}`, `${permission} missing (${label}): the tooltip names it`);
 			check(browser.page(`return Boolean($$("section[aria-label='Target'] button").find((b) => b.textContent.trim() === "Pause planner" || b.textContent.trim() === "Resume planner"));`, {}, PRELUDE), `${permission} missing (${label}): Pause planner stays on the page`);
 			browser.page(`window.fetch = window.__qaOrig; return true;`, {}, PRELUDE);

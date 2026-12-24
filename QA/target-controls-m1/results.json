@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-24T14:22:09.776Z",
+  "generatedAt": "2026-12-24T15:31:55.078Z",
   "selected": [
     "C1",
     "C2",
@@ -19,7 +19,7 @@
   "planned": 14,
   "passed": 14,
   "failed": 0,
-  "durationMs": 111753,
+  "durationMs": 110400,
   "bridge": {
     "branch": "main"
   },
@@ -34,7 +34,7 @@
       "title": "Start: a draft Target with the context and three steps, one unticked: started, active, the ticked steps once each in order, one conversation",
       "pair": "A",
       "pass": true,
-      "durationMs": 3885,
+      "durationMs": 3917,
       "entries": [
         {
           "size": null,
@@ -64,7 +64,7 @@
       "title": "Double: ten requests at once and two later: one launch, one started:true, the rest false",
       "pair": "A",
       "pass": true,
-      "durationMs": 422,
+      "durationMs": 314,
       "entries": [
         {
           "size": null,
@@ -79,7 +79,7 @@
       "title": "Races: with the planner's own Start, with PATCH to active, with a wake pending: one launch each time, the wake after it",
       "pair": "A",
       "pass": true,
-      "durationMs": 9094,
+      "durationMs": 8277,
       "entries": [
         {
           "size": null,
@@ -94,7 +94,7 @@
       "title": "Prerequisites: every reason of the start state: 409 with the reason and a message, the same in the detail, nothing changed; after the fix Start works",
       "pair": "A",
       "pass": true,
-      "durationMs": 21376,
+      "durationMs": 21508,
       "entries": [
         {
           "size": null,
@@ -121,7 +121,7 @@
       "title": "Refused: a stopped broker and a broker answering an error: 502, draft, the planner as it was, failed after a restart; the broker back: everything once",
       "pair": "B",
       "pass": true,
-      "durationMs": 16134,
+      "durationMs": 23055,
       "entries": [
         {
           "size": null,
@@ -136,7 +136,7 @@
       "title": "Unconfirmed: a late answer followed; a queued run cancelled by a new Start; an unreachable broker launches nothing",
       "pair": "C",
       "pass": true,
-      "durationMs": 109489,
+      "durationMs": 108739,
       "entries": [
         {
           "size": null,
@@ -155,7 +155,7 @@
       "title": "Restart: the hub killed during a launch, before and after the broker took it: clear after the boot, nothing twice, finished by Start",
       "pair": "D",
       "pass": true,
-      "durationMs": 12014,
+      "durationMs": 15875,
       "entries": [
         {
           "size": null,
@@ -170,7 +170,7 @@
       "title": "Quota: over the threshold the Target is active, the planner in quota_wait and Start not offered; when usage falls it runs once",
       "pair": "E",
       "pass": true,
-      "durationMs": 3574,
+      "durationMs": 3910,
       "entries": [
         {
           "size": null,
@@ -185,7 +185,7 @@
       "title": "Unchanged: PATCH to active starts nothing; Start works after; milestone, note, pause and resume as before; another Target untouched",
       "pair": "A",
       "pass": true,
-      "durationMs": 2358,
+      "durationMs": 2058,
       "entries": [
         {
           "size": null,
@@ -200,7 +200,7 @@
       "title": "Report: target.snapshot has exactly the documented keys, draft to active, planner_paused does not move",
       "pair": "F",
       "pass": true,
-      "durationMs": 3819,
+      "durationMs": 4160,
       "entries": [
         {
           "size": null,
@@ -228,7 +228,7 @@
       "title": "(browser) Ready: the button, one request on a double click, active and the planner running without a reload, then gone",
       "pair": "G",
       "pass": true,
-      "durationMs": 3873,
+      "durationMs": 4206,
       "entries": [
         {
           "size": "390x844",
@@ -241,14 +241,19 @@
           "reason": null
         }
       ],
-      "details": {}
+      "details": {
+        "shots": [
+          "C11-390x844-active-planner-running.jpg",
+          "C11-1440x900-active-planner-running.jpg"
+        ]
+      }
     },
     {
       "id": "C12",
       "title": "(browser) Blocked: the disabled button and its message for each blocker, the /target hint once, no button when the start does not apply",
       "pair": "G",
       "pass": true,
-      "durationMs": 26804,
+      "durationMs": 26305,
       "entries": [
         {
           "size": "390x844",
@@ -261,14 +266,19 @@
           "reason": null
         }
       ],
-      "details": {}
+      "details": {
+        "shots": [
+          "C12-390x844-blocked-planner_failed.jpg",
+          "C12-1440x900-blocked-planner_failed.jpg"
+        ]
+      }
     },
     {
       "id": "C13",
       "title": "(browser) Failed and unconfirmed: the alert, also after a reload; Start works from there and the alert goes away",
       "pair": "G",
       "pass": true,
-      "durationMs": 28462,
+      "durationMs": 27799,
       "entries": [
         {
           "size": "390x844",
@@ -281,14 +291,19 @@
           "reason": null
         }
       ],
-      "details": {}
+      "details": {
+        "shots": [
+          "C13-390x844-failed-alert.jpg",
+          "C13-1440x900-failed-alert.jpg"
+        ]
+      }
     },
     {
       "id": "C14",
       "title": "(browser) Permission and older hub: each missing permission disables the button and is named; a detail without start works as before",
       "pair": "G",
       "pass": true,
-      "durationMs": 16660,
+      "durationMs": 16681,
       "entries": [
         {
           "size": "390x844",
@@ -301,7 +316,12 @@
           "reason": null
         }
       ],
-      "details": {}
+      "details": {
+        "shots": [
+          "C14-390x844-missing-workflows-execute.jpg",
+          "C14-1440x900-missing-workflows-execute.jpg"
+        ]
+      }
     }
   ]
 }

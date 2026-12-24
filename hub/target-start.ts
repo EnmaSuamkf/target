@@ -250,13 +250,17 @@ export function startStateOf(target: Target): TargetStart | null {
 	const planner = target.plannerWorkflowId ? getWorkflow(target.plannerWorkflowId) : null;
 	const launching = planner !== null && engineLaunchInFlight(planner.id) !== null;
 	const attempt = startAttemptOf(target.id);
+	// An active Target whose planner began its work has no start state while the planner's own next
+	// step is dispatched: that launch is the planner's, not a Start Target's (S3). A failed or unconfirmed
+	// launch is still shown below.
+	const began = target.status === "active" && planner !== null && planner.status !== "draft";
 	if (attempt?.phase === "starting" || attempt?.phase === "cancelling") {
 		// In flight: starting. With nothing in flight it is a leftover of an interrupted launch,
 		// shown as what it resolves to (startTarget settles it before any launch).
-		if (launching) return starting(attempt.at);
+		if (launching) return began ? null : starting(attempt.at);
 		return attempt.phase === "starting" ? failedState(attempt) : unconfirmedState(attempt);
 	}
-	if (launching) return starting(null);
+	if (launching && !began) return starting(null);
 	if (attempt?.phase === "failed" || attempt?.phase === "unconfirmed") {
 		const blocker = attemptBlockerOf(target, planner, attempt);
 		if (blocker) return blocked(blocker);

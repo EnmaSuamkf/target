@@ -17,7 +17,7 @@ export function makeBrowser() {
 	function fb(args, timeoutMs = 45_000) {
 		const run = () =>
 			execFileSync(FREE_BROWSER, args, {
-				env: { ...process.env, FREE_BROWSER_SESSION: SESSION, AGENT_BROWSER_ARGS: "--no-sandbox" },
+				env: { ...process.env, FREE_BROWSER_SESSION: SESSION, AGENT_BROWSER_ARGS: "--no-sandbox", AGENT_BROWSER_SCREENSHOT_FORMAT: "jpeg" },
 				encoding: "utf8",
 				timeout: timeoutMs,
 				stdio: ["ignore", "pipe", "pipe"],
@@ -58,6 +58,10 @@ return JSON.stringify(__out === undefined ? null : __out); })()`;
 				}
 			}
 			return value;
+		},
+		/** A screenshot of the page as it is now, written to `file` (a .jpg or .png name). */
+		screenshot(file) {
+			fb(["raw", "screenshot", file], 60_000);
 		},
 		/** The page's uncaught errors so far (free-browser's own log). */
 		errors() {
