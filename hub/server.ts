@@ -76,7 +76,8 @@
  *   POST   /api/memory/:name/history/:id/restore       → bring an entry back {baseVersion,reason} (client.memory.edit)
  *   GET    /api/targets                                → Targets list with milestone progress; ?q= filters by name/goal, ?archived=exclude|include|only
  *   POST   /api/targets                                → create {name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?, status?} → 201 (client.targets.manage)
- *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner, queuedWakes
+ *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner, queuedWakes, start (target-start.ts)
+ *   POST   /api/targets/:id/start                      → Start Target (target-start.ts): launch the planner's ticked steps, make it active → 200 {target, started, activated}; 404; 409 target_start_blocked {reason, message}; 502 planner_launch_failed (refused) or planner_launch_unconfirmed (no answer) (client.targets.manage and client.workflows.execute)
  *   PATCH  /api/targets/:id                            → edit the same fields (+ archived) (client.targets.manage)
  *   DELETE /api/targets/:id                            → delete; its workflows are unlinked, its planner archived (client.targets.manage)
  *   POST   /api/targets/:id/milestones                 → add {title, description?, position?, createdBy?} → 201 (client.targets.manage)
@@ -329,6 +330,13 @@ import {
 } from "./targets-store.ts";
 import { reportTargetRemoved } from "./target-report.ts";
 import { deliverPendingWakes, queueOperatorNoteWake } from "./target-wake.ts";
+import {
+	PlannerLaunchFailed,
+	PlannerLaunchUnconfirmed,
+	startTarget,
+	targetDetailWithStart,
+	TargetStartBlocked,
+} from "./target-start.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
@@ -439,6 +447,8 @@ import {
 	checkStandaloneSettings,
 	templateStepOptions,
 	WorkflowEscalationError,
+	acceptInFlightRun,
+	followUnconfirmedLaunch,
 } from "./workflow.ts";
 import {
 	getStep,
@@ -1526,6 +1536,27 @@ async function deliverHeldWakes(cfg: HubConfig, log: Logger, workflowId: string)
 	if (planned) await deliverWakes(cfg, log, planned.id);
 }
 
+/**
+ * The answer for a refused Start Target: 409 `target_start_blocked` with its
+ * reason (nothing changed), 502 `planner_launch_failed` (the Target keeps its
+ * status); anything else as the Targets routes answer it.
+ */
+function sendStartError(res: http.ServerResponse, err: unknown): void {
+	if (err instanceof TargetStartBlocked) {
+		sendJson(res, 409, { error: "target_start_blocked", reason: err.reason, message: err.message });
+		return;
+	}
+	if (err instanceof PlannerLaunchFailed) {
+		sendJson(res, 502, { error: "planner_launch_failed", message: err.message });
+		return;
+	}
+	if (err instanceof PlannerLaunchUnconfirmed) {
+		sendJson(res, 502, { error: "planner_launch_unconfirmed", message: err.message });
+		return;
+	}
+	sendTargetError(res, err);
+}
+
 function sendTargetError(res: http.ServerResponse, err: unknown): void {
 	if (err instanceof TargetStoreError) {
 		const payload: Record<string, unknown> = { error: err.code };
@@ -2191,6 +2222,10 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 401, { error: "unauthorized" });
 			return;
 		}
+		// A run that reports in while its dispatch still waits for the hook is taken as launched (workflow.ts).
+		acceptInFlightRun(step.id);
+		// The run of an unconfirmed Start launch reported in: its step is followed (workflow.ts).
+		followUnconfirmedLaunch(step.id);
 		let promoted = promoteQueuedToRunning(step.id);
 		// A run its pre-start check deferred, started all the same (the answer
 		// never reached the broker): the hub follows the run and drops the wait.
@@ -3446,12 +3481,22 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		}
 
 		if (!parts[3] && req.method === "GET") {
-			const target = getTargetDetail(targetId);
+			const target = targetDetailWithStart(targetId);
 			if (!target) {
 				sendJson(res, 404, { error: "unknown_target" });
 				return;
 			}
 			sendJson(res, 200, { target });
+			return;
+		}
+
+		// Start Target (target-start.ts): the planner's ticked steps launch once, then the Target is active.
+		if (parts[3] === "start" && !parts[4] && req.method === "POST") {
+			if (!requireAllPermissions(cfg, req, res, "client.targets.manage", "client.workflows.execute")) return;
+			startTarget(targetId, cfg, log).then(
+				(outcome) => sendJson(res, 200, { target: outcome.target, started: outcome.started, activated: outcome.activated }),
+				(err: unknown) => sendStartError(res, err),
+			);
 			return;
 		}
 

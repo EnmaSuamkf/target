@@ -11,6 +11,7 @@ import {
 	reorderMilestones,
 	resumeTargetPlanner,
 	setWorkflowMilestone,
+	startTarget,
 	updateMilestone,
 	updateTarget,
 } from "../api/client.ts";
@@ -42,6 +43,7 @@ import {
 	milestoneSummary,
 	movedMilestoneOrder,
 	parseWorkdirs,
+	startButtonView,
 	stepsLabel,
 	targetProgress,
 } from "../lib/targets.ts";
@@ -51,6 +53,8 @@ import styles from "./TargetsView.module.css";
 const POLL_INTERVAL_MS = 2000;
 
 const MANAGE = "client.targets.manage";
+/** Start Target also runs the planner's work: the hub asks for both (hub/target-start.ts). */
+const EXECUTE = "client.workflows.execute";
 /** Linking a workflow is both a Targets and a workflow edit: either permission will do. */
 const LINK_PERMISSIONS = ["client.targets.manage", "client.workflows.manage"] as const;
 
@@ -128,10 +132,14 @@ export function TargetsView({
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
 	const [dialog, setDialog] = useState<Dialog | null>(null);
 	const [busy, setBusy] = useState(false);
+	/** The Start Target request is running. The ref closes the window before React re-renders: a second click sends nothing. */
+	const [startBusy, setStartBusy] = useState(false);
+	const startInFlight = useRef(false);
 	const [message, setMessage] = useState<Message | null>(null);
 	const isMobile = useIsMobile();
 	const { can } = usePermissions();
 	const canManage = can(MANAGE);
+	const canExecute = can(EXECUTE);
 	const canLink = can(...LINK_PERMISSIONS);
 	const { confirm, dialog: confirmDialog } = useConfirm();
 	/** Guards a slow detail read against a target the operator already left. */
@@ -276,6 +284,36 @@ export function TargetsView({
 			setMessage({ tone: "error", text: describeError(err) });
 		} finally {
 			setBusy(false);
+		}
+	};
+
+	/**
+	 * Start Target. A refusal (409, 502) is the Target's state now: the detail is read
+	 * at once, so the blocker or the failed or unconfirmed launch shows without
+	 * waiting for the next poll.
+	 */
+	const handleStart = async (target: TargetDetail): Promise<void> => {
+		if (startInFlight.current) return;
+		startInFlight.current = true;
+		setStartBusy(true);
+		setMessage(null);
+		try {
+			const result = await startTarget(target.id);
+			if (selectedRef.current === result.target.id) setDetail(result.target);
+			await refreshList();
+			setMessage({
+				tone: "ok",
+				text: result.started ? "Planner started. The target is active." : "The target is active.",
+			});
+		} catch (err) {
+			if (err instanceof ApiError && (err.status === 409 || err.status === 502)) {
+				await refreshDetail(target.id);
+			} else {
+				setMessage({ tone: "error", text: describeError(err) });
+			}
+		} finally {
+			startInFlight.current = false;
+			setStartBusy(false);
 		}
 	};
 
@@ -432,10 +470,13 @@ export function TargetsView({
 							workflows={workflows}
 							expanded={expanded}
 							busy={busy}
+							startBusy={startBusy}
 							canManage={canManage}
+							canExecute={canExecute}
 							canLink={canLink}
 							onToggleMilestone={toggleMilestone}
 							onOpenWorkflow={onOpenWorkflow}
+							onStart={() => void handleStart(detail)}
 							onPause={() => void act(() => pauseTargetPlanner(detail.id), "Planner paused.")}
 							onResume={() => void act(() => resumeTargetPlanner(detail.id), "Planner resumed.")}
 							onAddMilestone={() => setDialog({ kind: "addMilestone" })}
@@ -524,10 +565,13 @@ function TargetDetailPane({
 	workflows,
 	expanded,
 	busy,
+	startBusy,
 	canManage,
+	canExecute,
 	canLink,
 	onToggleMilestone,
 	onOpenWorkflow,
+	onStart,
 	onPause,
 	onResume,
 	onAddMilestone,
@@ -543,10 +587,13 @@ function TargetDetailPane({
 	workflows: Workflow[];
 	expanded: ReadonlySet<string>;
 	busy: boolean;
+	startBusy: boolean;
 	canManage: boolean;
+	canExecute: boolean;
 	canLink: boolean;
 	onToggleMilestone: (milestoneId: string) => void;
 	onOpenWorkflow: (workflowId: string) => void;
+	onStart: () => void;
 	onPause: () => void;
 	onResume: () => void;
 	onAddMilestone: () => void;
@@ -570,6 +617,14 @@ function TargetDetailPane({
 	const quotaWaits = quotaWaitsById(workflows);
 	const archived = Boolean(target.archivedAt);
 	const queued = target.queuedWakes ?? [];
+	// Start Target: what the button shows for the Target's `start` (lib/targets.ts decides it).
+	const start = startButtonView({
+		start: target.start,
+		granted: { manage: canManage, execute: canExecute },
+		hasPlanner: target.planner !== null,
+		requesting: startBusy,
+		busy,
+	});
 
 	return (
 		<div className={styles.detail}>
@@ -580,6 +635,20 @@ function TargetDetailPane({
 					{archived && <span className={styles.archived}>Archived</span>}
 				</h3>
 				<div className={styles.actions}>
+					{start.visible && (
+						<button
+							type="button"
+							className={`btn btn--sm${start.primary ? " btn--primary" : ""}${start.busy ? " btn--busy" : ""}`}
+							onClick={onStart}
+							disabled={start.disabled}
+							title={start.title ?? undefined}
+							aria-busy={start.busy || undefined}
+							data-start-target
+						>
+							{start.busy && <span className="spinner" aria-hidden="true" />}
+							{start.label}
+						</button>
+					)}
 					{target.planner ? (
 						target.plannerPaused ? (
 							<button type="button" className="btn btn--sm" onClick={onResume} disabled={!canManage || busy} title={manageTitle}>
@@ -617,6 +686,34 @@ function TargetDetailPane({
 						Delete
 					</button>
 				</div>
+				{start.message && (
+					<p className="msg msg--warn" data-start-message>
+						{start.message}
+						{start.plannerLink && target.planner && (
+							<>
+								{" "}
+								<button
+									type="button"
+									className={styles.linkButton}
+									onClick={() => target.planner && onOpenWorkflow(target.planner.workflowId)}
+								>
+									Open the planner
+								</button>
+							</>
+						)}
+					</p>
+				)}
+				{start.alert && (
+					<p className={`msg ${start.alert.tone === "error" ? "msg--error" : "msg--warn"}`} role="alert" data-start-alert={start.alert.tone}>
+						{start.alert.text}
+						{start.alert.when && (
+							<>
+								{" · "}
+								<time dateTime={start.alert.at}>{start.alert.when}</time>
+							</>
+						)}
+					</p>
+				)}
 			</div>
 
 			<dl className={styles.facts}>

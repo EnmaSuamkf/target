@@ -3306,6 +3306,47 @@ export function completeStep(
 }
 
 /**
+ * Puts a `failed` step back as it was before its launch: `pending`, with the
+ * error, the timestamps, the result and the run record of that launch cleared.
+ * Only a failed step moves (a step that ran is never touched). Returns whether it did.
+ */
+export function resetFailedStepToPending(id: string): boolean {
+	return (
+		open()
+			.prepare(
+				`UPDATE steps SET status = 'pending', error = NULL, result = NULL, finished_at = NULL, started_at = NULL,
+				 queued_at = NULL, run_record = NULL, retry_at = NULL
+				 WHERE id = ? AND status = 'failed'`,
+			)
+			.run(id).changes > 0
+	);
+}
+
+/**
+ * Sets whether a step is ticked for the run (`selected`). Used to put a
+ * planner's ticks back as the launch found them.
+ */
+export function setStepSelected(id: string, selected: boolean): void {
+	open().prepare("UPDATE steps SET selected = ? WHERE id = ?").run(selected ? 1 : 0, id);
+}
+
+/**
+ * Reopens a `failed` step whose run the broker may still hold (an unconfirmed
+ * launch) because that run reported in: it is `queued` again, and its `started`
+ * or `result` callback moves it on as for any run. Returns whether it did.
+ */
+export function reopenFailedStepForFollow(id: string, at: string): boolean {
+	return (
+		open()
+			.prepare(
+				`UPDATE steps SET status = 'queued', queued_at = ?, error = NULL, finished_at = NULL, retry_at = NULL
+				 WHERE id = ? AND status = 'failed'`,
+			)
+			.run(at, id).changes > 0
+	);
+}
+
+/**
  * Starts an on-demand run (the ▶ button): marks the step `queued` right
  * now regardless of its position in the queue or its previous outcome
  * (pending/done/failed all qualify — this doubles as "rerun this step"),

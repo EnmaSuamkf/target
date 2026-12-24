@@ -1680,6 +1680,24 @@ export async function addTargetLog(targetId: string, input: TargetLogInput): Pro
 	return data.target;
 }
 
+/** POST /api/targets/:id/start: the Target's detail, and what this request did. */
+export interface StartTargetResult {
+	target: TargetDetail;
+	/** True only for the request that launched the planner's steps. */
+	started: boolean;
+	/** True only for the request that made the Target active. */
+	activated: boolean;
+}
+
+/**
+ * Start Target: launches the planner's ticked steps and makes the Target active.
+ * Refusals answer 409 `target_start_blocked` (nothing changed) and 502
+ * `planner_launch_failed` / `planner_launch_unconfirmed` (the state says why).
+ */
+export function startTarget(targetId: string): Promise<StartTargetResult> {
+	return request<StartTargetResult>(`${targetPath(targetId)}/start`, { method: "POST", admin: true });
+}
+
 /** Sets the Target's planner workflow, or clears it with null. */
 export async function setTargetPlanner(targetId: string, workflowId: string | null): Promise<TargetDetail> {
 	const data = await request<{ target: TargetDetail }>(`${targetPath(targetId)}/planner`, {

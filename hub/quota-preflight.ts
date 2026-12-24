@@ -162,6 +162,23 @@ const dispatchesInFlight = new Set<string>();
 
 export function markDispatchInFlight(stepId: string): void {
 	dispatchesInFlight.add(stepId);
+	runsReportedIn.delete(stepId);
+}
+
+/**
+ * The runs whose callbacks (`started` or `result`) arrived while their dispatch was
+ * still waiting for the hook's answer. The answer that comes later does not fail
+ * such a step: the broker took the run (runner.ts). Reset by the next dispatch.
+ */
+const runsReportedIn = new Set<string>();
+
+/** A run of this step reported in while its dispatch waits (workflow.ts `acceptInFlightRun`). */
+export function noteRunReportedIn(stepId: string): void {
+	runsReportedIn.add(stepId);
+}
+
+export function runReportedIn(stepId: string): boolean {
+	return runsReportedIn.has(stepId);
 }
 
 export function clearDispatchInFlight(stepId: string): void {

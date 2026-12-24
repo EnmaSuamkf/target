@@ -780,6 +780,16 @@ tools (`list_targets`, `create_target`, `add_milestone`,
 `set_workflow_milestone`, …), and writes need `client.targets.manage` on a
 linked hub. Full description: [`docs/targets.md`](docs/targets.md).
 
+The detail's first action is **Start Target**: it launches the planner's ticked
+steps, in the planner's own conversation, and makes the Target active. It is
+disabled, with the reason on the page, while the planner is not ready (an
+archived planner, a paused one, a failed step, nothing ticked, and so on), and it
+needs both `client.targets.manage` and `client.workflows.execute`. A launch that
+the broker refused leaves the planner as it was and shows the cause; one whose
+answer never came shows that the broker may have the run, and the next press asks
+the broker to cancel it before launching again. Activating a Target by hand never
+starts its planner. The rule is in [`docs/targets.md`](docs/targets.md#start-target).
+
 ### Stuck steps
 
 A step whose dispatch never calls back (a hung exec or judge) stays

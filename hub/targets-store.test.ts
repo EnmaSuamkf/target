@@ -170,6 +170,11 @@ test("an existing database without the tables and columns is upgraded in place b
 		"archived_at",
 		// What target-report.ts last queued for the report server.
 		"reported_digest",
+		"start_phase",
+		"start_step_id",
+		"start_cause",
+		"start_at",
+		"start_plan",
 	]);
 	assert.deepEqual(columns("milestones"), [
 		"id",

@@ -11,6 +11,7 @@
  */
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
@@ -135,6 +136,7 @@ test("every Targets route is 401 login_required without auth", async () => {
 		["PUT", "/api/targets/t1/planner", { workflowId: null }],
 		["POST", "/api/targets/t1/planner/pause"],
 		["POST", "/api/targets/t1/planner/resume"],
+		["POST", "/api/targets/t1/start"],
 		["PATCH", "/api/workflows/w1/milestone", { milestoneId: null }],
 	];
 	for (const [method, route, body] of routes) {
@@ -569,4 +571,172 @@ test("DELETE /api/targets/:id unlinks its workflows and archives its planner", a
 	assert.equal(planner.plannerOf, null);
 	assert.equal((await call("GET", `/api/targets/${t}`)).status, 404);
 	assert.ok(!(await call("GET", "/api/targets?archived=include")).json.targets.some((x: any) => x.id === t));
+});
+
+// --- POST /api/targets/:id/start and the detail's `start` (target-start.ts) ---
+
+const { insertStep, insertWorkflow, listSteps } = await import("./db.ts");
+const { setConversationContext } = await import("./workflow.ts");
+
+/** A fake broker: answers every dispatch 200 and records the job it was given. */
+const startDispatches: string[] = [];
+const startBroker = http.createServer((req, res) => {
+	let body = "";
+	req.on("data", (chunk: Buffer) => {
+		body += chunk.toString();
+	});
+	req.on("end", () => {
+		try {
+			const parsed = JSON.parse(body) as { jobId?: unknown };
+			if (typeof parsed.jobId === "string") startDispatches.push(parsed.jobId);
+		} catch {
+			// A probe, not a dispatch.
+		}
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify({ ok: true }));
+	});
+});
+await new Promise<void>((resolve) => startBroker.listen(0, "127.0.0.1", resolve));
+const startBrokerAddress = startBroker.address();
+if (!startBrokerAddress || typeof startBrokerAddress === "string") throw new Error("fake broker did not bind a port");
+const startHookUrl = `http://127.0.0.1:${startBrokerAddress.port}/hook/agent`;
+test.after(() => startBroker.close());
+
+/** A planner workflow with a context and one ticked step, dispatched to `hookUrl`. */
+function startPlanner(name: string, hookUrl: string): string {
+	const id = `wf-route-start-${name}`;
+	insertWorkflow({ id, name, agentName: `agent-${id}`, hookUrl, secret: "s3cret", mdPath: path.join(tmpHome, `${id}.md`) });
+	setConversationContext(id, "The charter.");
+	insertStep(id, "launch the first milestone");
+	return id;
+}
+
+test("POST /api/targets/:id/start needs both permissions, and its 403 names the one missing", async () => {
+	try {
+		linkWith(["client.read", "client.workflows.execute"]);
+		let res = await call("POST", "/api/targets/any/start");
+		assert.equal(res.status, 403, res.text);
+		assert.equal(res.json.permission, "client.targets.manage");
+
+		linkWith(["client.read", "client.targets.manage"]);
+		res = await call("POST", "/api/targets/any/start");
+		assert.equal(res.status, 403, res.text);
+		assert.equal(res.json.permission, "client.workflows.execute");
+
+		linkWith(["client.read", "client.targets.manage", "client.workflows.execute"]);
+		res = await call("POST", "/api/targets/any/start");
+		assert.equal(res.status, 404, res.text);
+		assert.equal(res.json.error, "unknown_target");
+	} finally {
+		deleteDeviceLink();
+	}
+});
+
+test("POST start without a planner is 409 target_start_blocked, and the detail's start names the same reason", async () => {
+	const created = await call("POST", "/api/targets", { name: "T start without planner" });
+	assert.equal(created.status, 201, created.text);
+	const id = created.json.target.id as string;
+
+	const res = await call("POST", `/api/targets/${id}/start`);
+	assert.equal(res.status, 409, res.text);
+	assert.equal(res.json.error, "target_start_blocked");
+	assert.equal(res.json.reason, "no_planner");
+	assert.match(res.json.message, /Create the planner with \/target/);
+
+	const read = await detail(id);
+	assert.equal(read.status, "draft", "nothing changed");
+	assert.deepEqual(read.start, { state: "blocked", reason: "no_planner", message: res.json.message, at: null });
+});
+
+test("POST start launches the planner once and activates the Target; a repeat launches nothing", async () => {
+	const planner = startPlanner("route-ok", startHookUrl);
+	const created = await call("POST", "/api/targets", { name: "T start route" });
+	const id = created.json.target.id as string;
+	assert.equal((await call("PUT", `/api/targets/${id}/planner`, { workflowId: planner })).status, 200);
+	const context = listSteps(planner).find((s) => s.kind === "context");
+	assert.ok(context, "the planner has its context step");
+
+	const first = await call("POST", `/api/targets/${id}/start`);
+	assert.equal(first.status, 200, first.text);
+	assert.equal(first.json.started, true);
+	assert.equal(first.json.activated, true);
+	assert.equal(first.json.target.status, "active");
+	assert.equal(first.json.target.start, null, "active, and the planner began: nothing to start");
+	assert.deepEqual(
+		startDispatches.filter((j) => j === context.id),
+		[context.id],
+		"the broker received the context once",
+	);
+	assert.ok(
+		first.json.target.log.some((e: any) => e.kind === "wake" && e.message === `Target started → planner (step ${context.orderIndex + 1})`),
+	);
+
+	const again = await call("POST", `/api/targets/${id}/start`);
+	assert.equal(again.status, 200, again.text);
+	assert.equal(again.json.started, false);
+	assert.equal(again.json.activated, false);
+	assert.equal(startDispatches.filter((j) => j === context.id).length, 1, "a repeat launches nothing");
+});
+
+test("POST start refused by the broker is 502 planner_launch_failed and the Target stays draft", async () => {
+	// A port that was open and is closed now: the broker is stopped, the connection is refused.
+	const deadPort = await new Promise<number>((resolve) => {
+		const closed = http.createServer();
+		closed.listen(0, "127.0.0.1", () => {
+			const { port } = closed.address() as { port: number };
+			closed.close(() => resolve(port));
+		});
+	});
+	const planner = startPlanner("route-refused", `http://127.0.0.1:${deadPort}/hook/agent`);
+	const created = await call("POST", "/api/targets", { name: "T start refused" });
+	const id = created.json.target.id as string;
+	assert.equal((await call("PUT", `/api/targets/${id}/planner`, { workflowId: planner })).status, 200);
+
+	const res = await call("POST", `/api/targets/${id}/start`);
+	assert.equal(res.status, 502, res.text);
+	assert.equal(res.json.error, "planner_launch_failed");
+	assert.equal((await detail(id)).status, "draft");
+});
+
+test("POST start on an achieved Target is 409 target_achieved, and its detail's start is null", async () => {
+	const created = await call("POST", "/api/targets", { name: "T start achieved", status: "achieved" });
+	assert.equal(created.status, 201, created.text);
+	const id = created.json.target.id as string;
+	const res = await call("POST", `/api/targets/${id}/start`);
+	assert.equal(res.status, 409, res.text);
+	assert.equal(res.json.error, "target_start_blocked");
+	assert.equal(res.json.reason, "target_achieved");
+	assert.equal((await detail(id)).start, null);
+});
+
+test("POST start whose broker never answers is 502 planner_launch_unconfirmed, and the state is unconfirmed", async () => {
+	// A broker that takes the dispatch and never answers it; the time limit is lowered for this test only.
+	const { dispatchTiming } = await import("./runner.ts");
+	const limit = dispatchTiming.timeoutMs;
+	dispatchTiming.timeoutMs = 200;
+	const held: http.ServerResponse[] = [];
+	const silent = http.createServer((req, res) => {
+		req.resume();
+		req.on("end", () => held.push(res));
+	});
+	await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+	try {
+		const port = (silent.address() as { port: number }).port;
+		const planner = startPlanner("route-silent", `http://127.0.0.1:${port}/hook/agent`);
+		const created = await call("POST", "/api/targets", { name: "T start silent" });
+		const id = created.json.target.id as string;
+		assert.equal((await call("PUT", `/api/targets/${id}/planner`, { workflowId: planner })).status, 200);
+
+		const res = await call("POST", `/api/targets/${id}/start`);
+		assert.equal(res.status, 502, res.text);
+		assert.equal(res.json.error, "planner_launch_unconfirmed");
+		const read = await detail(id);
+		assert.equal(read.status, "draft");
+		assert.equal(read.start?.state, "unconfirmed");
+		assert.equal(read.start?.reason, null);
+	} finally {
+		dispatchTiming.timeoutMs = limit;
+		for (const res of held) res.destroy();
+		silent.close();
+	}
 });

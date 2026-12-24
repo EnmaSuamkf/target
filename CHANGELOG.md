@@ -11,6 +11,20 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Start Target.** A Target's detail has a **Start Target** button, first in
+  its actions. `POST /api/targets/:id/start` launches the planner's ticked
+  pending steps, in order and in the planner's own conversation, and makes the
+  Target active once the broker accepts the launch (or a quota wait holds it);
+  the pending wakes go after the initial work. It needs both
+  `client.targets.manage` and `client.workflows.execute`. Answers: 200
+  `{ target, started, activated }`; 404; 409 `target_start_blocked` with the
+  reason (nothing changed); 502 `planner_launch_failed` (the broker refused: the
+  planner is as it was, state `failed`) and 502 `planner_launch_unconfirmed` (no
+  answer in time: state `unconfirmed`; a new Start asks the broker to cancel that
+  run first). The detail's `start` field gives the state, the blocker's reason and
+  its message. Both launch states are stored, survive a restart, and the boot
+  launches nothing. Documented in [`docs/targets.md`](docs/targets.md#start-target).
+  No change to the report events, the MCP tools or the skills.
 - **Workflows grouped by Target and program (web UI only).** The rail at the
   top of the Workflows view and the All workflows page now show which
   workflows belong together. A workflow in a Target's milestone (or its
@@ -154,6 +168,14 @@ The current version is reported by every instance to the central server (see
   them too. See `docs/pipelines.md`, "Branch agents".
 
 ### Fixed
+
+- **A run that reports in before the hook answers is no longer dropped.** The
+  `started` and `result` callbacks of a run whose dispatch was still waiting for
+  the hook's answer were dropped, because the step was still `pending`; the run
+  went on unseen, and a timed-out dispatch could fail a step that had finished.
+  Such a callback now marks the step as launched, and the dispatch that returns
+  later leaves a step that already moved on alone; the advance held back by the
+  wait is asked for again once it returns.
 
 - **Claude Opus 5.6 and Sonnet 5.6 in Settings > Agent models.** `claude-opus-5-6`
   and `claude-sonnet-5-6` are now in the Claude catalog (and in
