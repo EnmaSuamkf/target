@@ -222,6 +222,7 @@ test("Targets CRUD: create, list, detail, update and validation", async () => {
 	assert.equal(patched.json.target.releaseTagPattern, "t-v0.N.0");
 	assert.deepEqual(patched.json.target.workdirs, ["/tmp/a"]);
 	assert.equal(patched.json.target.status, "active");
+	assert.ok(Object.hasOwn(patched.json.target, "start"), "PATCH answers the detail with its start field");
 
 	const badStatus = await call("PATCH", `/api/targets/${ids.t1}`, { status: "paused" });
 	assert.equal(badStatus.status, 400);
@@ -375,6 +376,7 @@ test("planner: PUT planner, workflow_is_planner, plannerOf and workflow_in_miles
 	const set = await call("PUT", `/api/targets/${t}/planner`, { workflowId: planner.id });
 	assert.equal(set.status, 200, set.text);
 	assert.deepEqual(set.json.target.planner, { workflowId: planner.id, name: "PLANNER", status: "draft" });
+	assert.ok(Object.hasOwn(set.json.target, "start"), "PUT planner answers the detail with its start field");
 	assert.equal((await call("GET", "/api/targets")).json.targets.find((x: any) => x.id === t).plannerWorkflowId, planner.id);
 
 	const refused = await call("PATCH", `/api/workflows/${planner.id}/milestone`, { milestoneId: ids.M1 });

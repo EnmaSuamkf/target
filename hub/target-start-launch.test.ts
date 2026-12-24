@@ -59,6 +59,8 @@ const {
 const { endDispatch, hashRunToken, isDispatchInFlight, markDispatchInFlight, noteRunReportedIn } = await import("./quota-preflight.ts");
 const { queueOperatorNoteWake, whenTargetWakesIdle } = await import("./target-wake.ts");
 const { insertPipeline } = await import("./pipeline-store.ts");
+const { _quotaLaunchImpl } = await import("./quota-wait.ts");
+type QuotaReading = import("./quota.ts").QuotaReading;
 const { standaloneHookName } = await import("./awb.ts");
 
 const cfg = loadConfig();
@@ -131,15 +133,43 @@ const brokerPort = (broker.address() as { port: number }).port;
 // The hook is local to this hub (so a cancel can reach it) and has no runner, so the quota gate stays out.
 fs.writeFileSync(
 	path.join(tmpHome, "hooks.json"),
-	JSON.stringify({ host: "127.0.0.1", port: brokerPort, hooks: { "start-d2": {} } }),
+	JSON.stringify({ host: "127.0.0.1", port: brokerPort, hooks: { "start-d2": {}, "start-gate": { consumers: ["spawn:claude"] } } }),
 );
 const liveHook = `http://127.0.0.1:${brokerPort}/hook/start-d2`;
+/** A hook with a harness: its launches wait for a quota reading, as a real planner's do. */
+const gateHook = `http://127.0.0.1:${brokerPort}/hook/start-gate`;
+
+// --- a quota reader the gate hook's launches wait on (the reading is pending, as a real one is) --------------
+/** Runs once, during the next quota reading (before it answers): what changes while the quota is read. */
+let duringRead: (() => void) | null = null;
+const FIVE_HOUR_RESET = new Date(Date.now() + 2 * 3_600_000).toISOString();
+const WEEKLY_RESET = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
+_quotaLaunchImpl.read = async (runner): Promise<QuotaReading> => {
+	const hook = duringRead;
+	duringRead = null;
+	hook?.();
+	return {
+		runner,
+		accountKey: "0123456789abcdef0123456789abcdef",
+		plan: "max",
+		status: "ok",
+		reason: null,
+		source: "simulated",
+		fetchedAt: new Date().toISOString(),
+		ageSeconds: 0,
+		windows: [
+			{ kind: "five_hour", scope: null, usedPercent: 10, resetsAt: FIVE_HOUR_RESET, windowMinutes: 300 },
+			{ kind: "weekly", scope: null, usedPercent: 10, resetsAt: WEEKLY_RESET, windowMinutes: 10080 },
+		],
+	};
+};
 
 const hubServer = createServer(cfg, silent);
 await new Promise<void>((resolve) => hubServer.listen(0, "127.0.0.1", resolve));
 const hubUrl = `http://127.0.0.1:${(hubServer.address() as { port: number }).port}`;
 
 test.after(() => {
+	_quotaLaunchImpl.read = null;
 	for (const res of held) res.destroy();
 	for (const res of heldAborts) res.destroy();
 	hubServer.close();
@@ -946,4 +976,73 @@ test("a new Start cancels an unconfirmed standalone step on the step's own hook,
 	assert.equal(sent.length, 1, "one cancel was asked");
 	assert.ok(sent[0].endsWith(`/hook/${siblingHook}/abort`), `the cancel went to the standalone step's own hook, not ${sent[0]}`);
 	assert.equal(dispatchedFor(planner).filter((d) => d.jobId === step.id).length, 2, "the step was dispatched once, then launched again after the cancel");
+});
+
+// --- a launch called off while its quota is read, and a late callback of an archived Target -------------
+
+test("a launch called off while its quota is read, after the context was taken, leaves the attempt as it was: nothing runs", async () => {
+	answer = "accept";
+	const planner = plannerOn(gateHook, ["plan the first milestone", "launch the second step"]);
+	const target = draftTarget("T called off after context", planner);
+	const outcome = await startTarget(target, cfg, silent);
+	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
+	assert.equal(startAttemptOf(target)?.phase, "launched");
+	const context = contextOf(planner);
+	const [first, second] = listSteps(planner).filter((s) => s.kind !== "context");
+
+	// The context's result arrives; while the first real step's quota is read, the operator unticks every step.
+	duringRead = () => {
+		setStepSelected(first.id, false);
+		setStepSelected(second.id, false);
+	};
+	await onStepResult(context.id, { ok: true, result: "READY", sessionId: "conv-called-off" }, cfg, silent);
+	assert.equal(duringRead, null, "the change happened during the quota read");
+
+	assert.deepEqual(dispatchedFor(planner).map((d) => d.jobId), [context.id], "the steps the operator unticked were never sent");
+	assert.equal(getStep(first.id)?.status, "pending");
+	assert.equal(getStep(first.id)?.selected, false);
+	assert.equal(getWorkflow(planner)?.status, "draft", "nothing is selected any more: the planner is settled");
+	assert.equal(startAttemptOf(target)?.phase, "launched", "the context taken stays taken: the attempt is not refused");
+	assert.equal(startAttemptOf(target)?.stepId, context.id);
+	assert.equal(getTarget(target)?.status, "active");
+	const state = startStateOf(getTarget(target) as NonNullable<ReturnType<typeof getTarget>>);
+	assert.deepEqual([state?.state, state?.reason], ["blocked", "nothing_selected"], "Start says why it has nothing to launch");
+});
+
+test("a first launch called off while its quota is read is refused: the planner is as it was, and nothing is sent", async () => {
+	answer = "accept";
+	const planner = plannerOn(gateHook, ["plan the first milestone"], null);
+	const target = draftTarget("T called off before send", planner);
+	const [step] = listSteps(planner);
+	duringRead = () => setStepSelected(step.id, false);
+	await assert.rejects(startTarget(target, cfg, silent), (err: unknown) => {
+		assert.ok(err instanceof PlannerLaunchFailed, String(err));
+		return true;
+	});
+	assert.equal(duringRead, null, "the change happened during the quota read");
+	assert.equal(getTarget(target)?.status, "draft");
+	assert.equal(dispatchedFor(planner).length, 0, "nothing was sent");
+	assert.equal(getStep(step.id)?.status, "pending");
+	assert.equal(getStep(step.id)?.selected, false, "the operator's untick stands");
+	assert.equal(getWorkflow(planner)?.status, "draft");
+	const attempt = startAttemptOf(target);
+	assert.equal(attempt?.phase, "failed");
+	assert.match(attempt?.cause ?? "", /called off/);
+});
+
+test("a late callback of an unconfirmed launch of an archived Target is followed, and does not activate the Target", async () => {
+	answer = "hold";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T archived late", planner);
+	await assert.rejects(startTarget(target, cfg, silent), PlannerLaunchUnconfirmed);
+	answer = "accept";
+	updateTarget(target, { archived: true });
+	const context = contextOf(planner);
+
+	assert.equal(await callback(context.id, "started", { started: true }), 200);
+	await settle();
+	assert.equal(getStep(context.id)?.status, "running", "the run is followed");
+	assert.equal(startAttemptOf(target), null, "the attempt is closed");
+	assert.equal(getTarget(target)?.status, "draft", "a late callback does not activate an archived Target");
+	assert.notEqual(getTarget(target)?.archivedAt, null);
 });
