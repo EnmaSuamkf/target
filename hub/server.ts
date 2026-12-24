@@ -78,6 +78,7 @@
  *   POST   /api/targets                                → create {name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?, status?} → 201 (client.targets.manage)
  *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner, queuedWakes, start (target-start.ts)
  *   POST   /api/targets/:id/start                      → Start Target (target-start.ts): launch the planner's ticked steps, make it active → 200 {target, started, activated}; 404; 409 target_start_blocked {reason, message}; 502 planner_launch_failed (refused) or planner_launch_unconfirmed (no answer) (client.targets.manage and client.workflows.execute)
+ *   POST   /api/targets/:id/pause                      → Pause Target (target-pause.ts): nothing new starts until resumed → 200 {target, paused}; 404; 409 target_pause_blocked {reason, message} (draft, achieved, abandoned, archived) (client.targets.manage and client.workflows.execute). This version has no resume route and no button yet (Resume Target comes in a later version); the route is not meant for a hub in use until it exists
  *   PATCH  /api/targets/:id                            → edit the same fields (+ archived) (client.targets.manage)
  *   DELETE /api/targets/:id                            → delete; its workflows are unlinked, its planner archived (client.targets.manage)
  *   POST   /api/targets/:id/milestones                 → add {title, description?, position?, createdBy?} → 201 (client.targets.manage)
@@ -336,6 +337,8 @@ import {
 	targetDetailWithStart,
 	TargetStartBlocked,
 } from "./target-start.ts";
+import { pauseTarget } from "./target-pause.ts";
+import { TargetPausedError } from "./target-guard.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
 import { redactSecrets } from "./redact.ts";
@@ -1461,6 +1464,10 @@ function readStepConfig(body: Record<string, unknown>): {
  * else 500.
  */
 function sendRunError(res: http.ServerResponse, err: unknown): void {
+	if (err instanceof TargetPausedError) {
+		sendJson(res, 409, { error: "target_paused", message: err.message });
+		return;
+	}
 	if (err instanceof WorkflowRecoveringError) {
 		sendJson(res, 409, { error: "recovering", message: err.message });
 		return;
@@ -1561,6 +1568,8 @@ function sendTargetError(res: http.ServerResponse, err: unknown): void {
 		const payload: Record<string, unknown> = { error: err.code };
 		if (err.code === "invalid_target") payload.errors = err.errors;
 		if (err.code === "milestone_not_empty") payload.workflowIds = err.workflowIds;
+		if (err.code === "target_pause_blocked") payload.reason = err.reason;
+		if (err.code === "target_pause_blocked" || err.code === "target_paused") payload.message = err.message;
 		sendJson(res, targetErrorStatus(err.code), payload);
 		return;
 	}
@@ -3486,6 +3495,19 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				return;
 			}
 			sendJson(res, 200, { target });
+			return;
+		}
+
+		// Pause Target (target-pause.ts): from now on nothing new starts in the Target; what runs finishes.
+		if (parts[3] === "pause" && !parts[4] && req.method === "POST") {
+			if (!requireAllPermissions(cfg, req, res, "client.targets.manage", "client.workflows.execute")) return;
+			try {
+				const outcome = pauseTarget(targetId, log);
+				if (outcome.paused) log(`target '${outcome.target.name}' (${targetId}) paused`);
+				sendJson(res, 200, { target: targetDetailWithStart(targetId), paused: outcome.paused });
+			} catch (err) {
+				sendTargetError(res, err);
+			}
 			return;
 		}
 

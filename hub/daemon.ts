@@ -105,7 +105,9 @@ export function startHub(): void {
 		log(`command step restart check failed: ${String(err)}`, "warning");
 	}
 	// The same moment, for retry waits: a wait does not survive the process that
-	// held its timer. Cleared and paused here, never re-dispatched (plan 4.2.5).
+	// held its timer. Cleared and paused here, never re-dispatched (plan 4.2.5). A wait
+	// of a paused Target is held instead, with its reason, and the work it owed is held
+	// (target-pause.ts): nothing launches here.
 	try {
 		const interrupted = reconcileOrphanRetryWaits(log);
 		if (interrupted > 0) log(`cleared ${interrupted} retry wait(s) interrupted by a restart`, "warning");

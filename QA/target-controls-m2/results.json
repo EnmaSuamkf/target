@@ -1,0 +1,500 @@
+{
+  "generatedAt": "2026-12-24T18:29:30.305Z",
+  "selected": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8",
+    "C9",
+    "C10",
+    "C11",
+    "C12",
+    "C13",
+    "C14"
+  ],
+  "planned": 14,
+  "passed": 13,
+  "failed": 1,
+  "durationMs": 101538,
+  "bridge": {
+    "branch": "main"
+  },
+  "stacks": "one hub and one broker per pair, children of this script, on free ports; temporary homes; fake claude executables; quota simulated",
+  "ignoredQaVariables": [],
+  "setupErrors": {},
+  "launches": [
+    {
+      "label": "c3-c3a judged-3",
+      "id": "c3-a",
+      "kind": "task"
+    },
+    {
+      "label": "c1-c1 planner-1",
+      "id": "c1-hold",
+      "kind": "task"
+    },
+    {
+      "label": "c7-shared-5",
+      "id": "c7-a",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 work-13",
+      "id": "c2-w1",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 planner-14",
+      "id": "c2-p1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 turn-6",
+      "id": "c9-t1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 judge-9",
+      "id": "c9-j",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 retry-10",
+      "id": "c9-r",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 flight-11",
+      "id": "c9-f1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 retry-10",
+      "id": "c9-c9 retry-10",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3b rejected-15",
+      "id": "c3-b",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3b rejected-15",
+      "id": "c3-c3b rejected-15",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5a fails-18",
+      "id": "c5a-f",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 last-19",
+      "id": "c2-last",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 bad-20",
+      "id": "c2-bad",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5a fails-18",
+      "id": "c5-c5a fails-18",
+      "kind": "judge"
+    },
+    {
+      "label": "c6-c6 review-22",
+      "id": "c6-m",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6 op paused-23",
+      "id": "c6-o1",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3c waiting-25",
+      "id": "c3-c",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3c waiting-25",
+      "id": "c3-c3c waiting-25",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5b recovery-26",
+      "id": "c5b-f",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5b recovery-26",
+      "id": "c5-c5b recovery-26",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5b recovery-26",
+      "id": "c5b-f",
+      "kind": "recovery"
+    },
+    {
+      "label": "c3-c3d timeout-28",
+      "id": "c3-d",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 planner-29",
+      "id": "c8-p",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 done-30",
+      "id": "c8-a",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 failed-31",
+      "id": "c8-b",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 held-33",
+      "id": "c11-h",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 other planner-34",
+      "id": "c11-o1",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 free-35",
+      "id": "c11-f1",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 other planner-34",
+      "id": "c11-o2",
+      "kind": "task"
+    },
+    {
+      "label": "c12-c12 operator paused-38",
+      "id": "c12-o",
+      "kind": "task"
+    },
+    {
+      "label": "c12-c12 review-39",
+      "id": "c12-m",
+      "kind": "task"
+    }
+  ],
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Operation: a run in flight is listed and the state is pausing; one log entry; ten at once, one true; the refusals change nothing",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 4632,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "pausing": {
+          "running": 1,
+          "state": "pausing"
+        }
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Next step: a running step finishes and keeps its result; the next step and the turn are held; a last step completes its milestone; a final failure fails",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 6407,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "held": [
+          "89b2bb2f-f71d-4b55-a217-c0cef6a9aac4|turn|exec",
+          "67afe7e1-80a0-4c48-ace5-ad93c692af3c|turn|exec"
+        ]
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Judge and retries: a held judge does not run; a rejected judge holds its retry with the reason; a waiting retry and a timed-out retry are held once",
+      "pair": "B",
+      "pass": true,
+      "durationMs": 80277,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C4",
+      "title": "Pipelines: a running pipeline finishes; its on-success agent and the next pipeline are held; a retry and an on-failure agent are held; no extra run",
+      "pair": "C",
+      "pass": true,
+      "durationMs": 10297,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C5",
+      "title": "Recovery: a step that fails for good holds its recovery without a run; a recovery in flight finishes and its relaunch does not run",
+      "pair": "C",
+      "pass": true,
+      "durationMs": 7567,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C6",
+      "title": "Chained starts and controls: a Start stores its ticks and runs nothing; an approval; a Resume; ▶ 409; a scheduled run that comes due",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 78396,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "opSelectedAfterStart": [
+          [
+            "[[QA-FAKE id=c6-o1 h",
+            true,
+            "queued"
+          ],
+          [
+            "[[QA-FAKE id=c6-o2]]",
+            true,
+            "pending"
+          ]
+        ],
+        "opSelectedAfterPause": [
+          [
+            "[[QA-FAKE id=c6-o1 h",
+            true,
+            "running"
+          ],
+          [
+            "[[QA-FAKE id=c6-o2]]",
+            true,
+            "pending"
+          ]
+        ],
+        "scheduled": "held"
+      }
+    },
+    {
+      "id": "C7",
+      "title": "Queue: a run queued on the broker in a shared folder does not start when the first run ends; pausing becomes paused",
+      "pair": "D",
+      "pass": true,
+      "durationMs": 10288,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "queued": 1
+      }
+    },
+    {
+      "id": "C8",
+      "title": "Wakes: milestone done, milestone failed and an operator note queue in order; an edit and a planner resume deliver none; the planner's step keeps its result",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 4840,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "wakes": [
+          "operator_note",
+          "milestone_done",
+          "milestone_failed"
+        ]
+      }
+    },
+    {
+      "id": "C9",
+      "title": "Restart: the held list is the same after a kill, nothing runs, the in-flight result is stored, and a second restart changes nothing",
+      "pair": "F",
+      "pass": true,
+      "durationMs": 13625,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "held": 3
+      }
+    },
+    {
+      "id": "C10",
+      "title": "Quota: a launch that waits for quota keeps its wait; nothing runs when the usage falls and on Recheck now",
+      "pair": "E",
+      "pass": true,
+      "durationMs": 6954,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "recheck": 200
+      }
+    },
+    {
+      "id": "C11",
+      "title": "Isolation: another Target and a workflow of no Target run to the end; a late link does not run; P7 changes are refused and change nothing",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 3313,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C12",
+      "title": "Independent gates: a planner-only pause, a paused workflow and a manual review stay as they were and are not held by the Target",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 965,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "gates": "kept"
+      }
+    },
+    {
+      "id": "C13",
+      "title": "Report: target.snapshot has exactly the documented keys; planner_paused false before and true after; no new event kind",
+      "pair": "F",
+      "pass": true,
+      "durationMs": 1833,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "kinds": [
+          "heartbeat",
+          "step.added",
+          "step.done",
+          "step.judged",
+          "step.started",
+          "target.log",
+          "target.snapshot",
+          "usage.snapshot",
+          "workflow.created",
+          "workflow.plan",
+          "workflow.status_changed",
+          "workflow.updated"
+        ]
+      }
+    },
+    {
+      "id": "C14",
+      "title": "(browser) The page of a paused Target at 390 and 1440 px: Paused, the queued note, no Start, Pause or Resume button; the planner's pause works; a detail without pause works",
+      "pair": "G",
+      "pass": false,
+      "durationMs": 13839,
+      "entries": [
+        {
+          "size": "390x844",
+          "pass": false,
+          "reason": "a Start Target button is on the page of a paused Target"
+        },
+        {
+          "size": "1440x900",
+          "pass": false,
+          "reason": "a Start Target button is on the page of a paused Target"
+        }
+      ],
+      "details": {
+        "shots": [
+          "C14-390x844-paused.jpg",
+          "C14-1440x900-paused.jpg"
+        ],
+        "sizes": []
+      },
+      "logTail": {
+        "A-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:41965\n[info] 'qa-tc-c1-c1-planner-417923b9' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-A/awb/logs/qa-tc-c1-c1-planner-417923b9-1798136871373.log\n[info] 'qa-tc-c1-c1-planner-417923b9': callback delivered (200)\n[info] 'qa-tc-c2-c2-work-89b2bb2f' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-A/awb/logs/qa-tc-c2-c2-work-89b2bb2f-1798136875938.log\n[info] 'qa-tc-c2-c2-planner-67afe7e1' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-A/awb/logs/qa-tc-c2-c2-planner-67afe7e1-1798136876009.log\n[info] 'qa-tc-c2-c2-work-89b2bb2f': callback delivered (200)\n[info] 'qa-tc-c2-c2-planner-67afe7e1': callback delivered (200)\n[info] 'qa-tc-c2-c2-last-5cdb1c25' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-A/awb/logs/qa-tc-c2-c2-last-5cdb1c25-1798136881587.log\n[error] 'qa-tc-c2-c2-bad-4a8f6bf3' -> claude (new) failed (exit 1), log: /tmp/QA-target-controls-m2-QIU1oL/pair-A/awb/logs/qa-tc-c2-c2-bad-4a8f6bf3-1798136881675.log\n[info] 'qa-tc-c2-c2-last-5cdb1c25': callback delivered (200)\n[info] 'qa-tc-c2-c2-bad-4a8f6bf3': callback delivered (200)\n[info] 'qa-tc-c6-c6-review-efa20c34' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-A/awb/logs/qa-tc-c6-c6-review-efa20c34-1798136882384.log\n[info] 'qa-tc-c6-c6-review-efa20c34': callback delivered (200)\n",
+        "A-hub.log": "[error] workflow 4a8f6bf3-3040-4a50-a97c-c51a0ee0e2a7 failed at step c363b3e7-5c1d-4144-8c3b-24f51cd0ec08: QA fake: failing on purpose (run 1)\n[info] step c363b3e7-5c1d-4144-8c3b-24f51cd0ec08 failed (QA fake: failing on purpose (run 1))\n[info] target 'QA-TC-C6-C6 target' (7baa5ed3-e482-42ad-af60-a2d46681a8b5) created\n[info] workflow 'QA-TC-C6-c6 chain' (dd0ee6a2-0da2-4a12-8693-b7e0e2565b2d) created — agent 'qa-tc-c6-c6-chain-dd0ee6a2'\n[info] workflow dd0ee6a2-0da2-4a12-8693-b7e0e2565b2d linked to milestone 171b6f1e-f566-4315-bd14-6b4918e85ce0\n[info] workflow 'QA-TC-C6-c6 review' (efa20c34-43c8-466e-9e47-4867bd561625) created — agent 'qa-tc-c6-c6-review-efa20c34'\n[info] workflow efa20c34-43c8-466e-9e47-4867bd561625 linked to milestone 171b6f1e-f566-4315-bd14-6b4918e85ce0\n[info] workflow 'QA-TC-C6-c6 op paused' (78f3f57f-3b4a-49fa-bdb0-57d24d32ab3f) created — agent 'qa-tc-c6-c6-op-paused-78f3f57f'\n[info] workflow 78f3f57f-3b4a-49fa-bdb0-57d24d32ab3f linked to milestone 171b6f1e-f566-4315-bd14-6b4918e85ce0\n[info] workflow 'QA-TC-C6-c6 run' (5c176bda-a446-45f3-a267-8cb5e3ca593c) created — agent 'qa-tc-c6-c6-run-5c176bda'\n[info] workflow 5c176bda-a446-45f3-a267-8cb5e3ca593c linked to milestone 171b6f1e-f566-4315-bd14-6b4918e85ce0\n[info] step d72d12af-6be6-430d-a02d-05827c474b35 (workflow efa20c34-43c8-466e-9e47-4867bd561625, exec) -> 'qa-tc-c6-c6-review-efa20c34' accepted (queued)\n[info] step d72d12af-6be6-430d-a02d-05827c474b35 started (queued -> running)\n[warn] step d72d12af-6be6-430d-a02d-05827c474b35 is waiting for a manual review — workflow efa20c34-43c8-466e-9e47-4867bd561625 paused\n[info] step d72d12af-6be6-430d-a02d-05827c474b35 done\n[info] manual-review notification not sent for step d72d12af-6be6-430d-a02d-05827c474b35 (notifications-disabled)\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=0\n[info] step e5888767-50d6-45f7-a148-a61e9dbb5ff7 (workflow 78f3f57f-3b4a-49fa-bdb0-57d24d32ab3f, exec) -> 'qa-tc-c6-c6-op-paused-78f3f57f' accepted (queued)\n[info] step e5888767-50d6-45f7-a148-a61e9dbb5ff7 started (queued -> running)\n[info] target 'QA-TC-C6-C6 target' (7baa5ed3-e482-42ad-af60-a2d46681a8b5) paused\n[info] the engine's next step of workflow dd0ee6a2-0da2-4a12-8693-b7e0e2565b2d held: its Target 7baa5ed3-e482-42ad-af60-a2d46681a8b5 is paused (exec)\n[info] step d72d12af-6be6-430d-a02d-05827c474b35 released by its manual review\n[info] the engine's next step of workflow efa20c34-43c8-466e-9e47-4867bd561625 held: its Target 7baa5ed3-e482-42ad-af60-a2d46681a8b5 is paused (exec)\n[info] workflow efa20c34-43c8-466e-9e47-4867bd561625 step d72d12af-6be6-430d-a02d-05827c474b35 continued past its manual review\n",
+        "B-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:37727\n[info] 'qa-tc-c3-c3a-judged-998b3cdb' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-B/awb/logs/qa-tc-c3-c3a-judged-998b3cdb-1798136871384.log\n[info] 'qa-tc-c3-c3a-judged-998b3cdb': callback delivered (200)\n[info] 'qa-tc-c3-c3b-rejected-874cdd00' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-B/awb/logs/qa-tc-c3-c3b-rejected-874cdd00-1798136877674.log\n[info] 'qa-tc-c3-c3b-rejected-874cdd00': callback delivered (200)\n[info] 'qa-tc-c3-c3b-rejected-874cdd00' -> claude (resume) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-B/awb/logs/qa-tc-c3-c3b-rejected-874cdd00-1798136877888.log\n[info] 'qa-tc-c3-c3b-rejected-874cdd00': callback delivered (200)\n[info] 'qa-tc-c3-c3c-waiting-642924f0' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-B/awb/logs/qa-tc-c3-c3c-waiting-642924f0-1798136883490.log\n[info] 'qa-tc-c3-c3c-waiting-642924f0': callback delivered (200)\n[info] 'qa-tc-c3-c3c-waiting-642924f0' -> claude (resume) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-B/awb/logs/qa-tc-c3-c3c-waiting-642924f0-1798136883666.log\n[info] 'qa-tc-c3-c3c-waiting-642924f0': callback delivered (200)\n",
+        "B-hub.log": "[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=0\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 (workflow 874cdd00-cfce-42bc-abde-3c4b3b4cdacb, exec) -> 'qa-tc-c3-c3b-rejected-874cdd00' accepted (queued)\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 started (queued -> running)\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 done\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 done, dispatching judge\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 (workflow 874cdd00-cfce-42bc-abde-3c4b3b4cdacb, judge) -> 'qa-tc-c3-c3b-rejected-874cdd00' accepted (queued)\n[info] target 'QA-TC-C3-C3b target' (4cc39b37-4bab-49fe-a1ce-8429338046bb) paused\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 rejected by judge (retry 1/2): QA fake judge rejects on purpose\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 of workflow 874cdd00-cfce-42bc-abde-3c4b3b4cdacb held: its Target 4cc39b37-4bab-49fe-a1ce-8429338046bb is paused (retry)\n[info] step f7e0b910-8e9d-496f-aef6-755fb497c3a6 done\n[info] target 'QA-TC-C3-C3c target' (025745dc-1113-4847-9480-12a37a6de5a2) created\n[info] workflow 'QA-TC-C3-c3c waiting' (642924f0-d487-4347-b782-9712328b97ca) created — agent 'qa-tc-c3-c3c-waiting-642924f0'\n[info] workflow 642924f0-d487-4347-b782-9712328b97ca linked to milestone 1c565afa-8a42-49b2-81b3-517bf263444a\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=0\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 (workflow 642924f0-d487-4347-b782-9712328b97ca, exec) -> 'qa-tc-c3-c3c-waiting-642924f0' accepted (queued)\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 started (queued -> running)\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 done\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 done, dispatching judge\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 (workflow 642924f0-d487-4347-b782-9712328b97ca, judge) -> 'qa-tc-c3-c3c-waiting-642924f0' accepted (queued)\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 rejected by judge (retry 1/2): QA fake judge rejects on purpose\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 waiting 3s before the retry\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 done\n[info] step 87e97eef-f18b-4d3e-9b56-9e8c53dba930 of workflow 642924f0-d487-4347-b782-9712328b97ca held: its Target 025745dc-1113-4847-9480-12a37a6de5a2 is paused (retry)\n[info] target 'QA-TC-C3-C3c target' (025745dc-1113-4847-9480-12a37a6de5a2) paused\n",
+        "C-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:43695\n[info] 'qa-tc-c5-c5a-fails-9dd76ed1' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-C/awb/logs/qa-tc-c5-c5a-fails-9dd76ed1-1798136881586.log\n[info] 'qa-tc-c5-c5a-fails-9dd76ed1': callback delivered (200)\n[info] 'qa-tc-c5-c5a-fails-9dd76ed1' -> claude (resume) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-C/awb/logs/qa-tc-c5-c5a-fails-9dd76ed1-1798136881819.log\n[info] 'qa-tc-c5-c5a-fails-9dd76ed1': callback delivered (200)\n[info] 'qa-tc-c5-c5b-recovery-9d53b112' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-C/awb/logs/qa-tc-c5-c5b-recovery-9d53b112-1798136884341.log\n[info] 'qa-tc-c5-c5b-recovery-9d53b112': callback delivered (200)\n[info] 'qa-tc-c5-c5b-recovery-9d53b112' -> claude (resume) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-C/awb/logs/qa-tc-c5-c5b-recovery-9d53b112-1798136884507.log\n[info] 'qa-tc-c5-c5b-recovery-9d53b112': callback delivered (200)\n[info] 'qa-tc-c5-c5b-recovery-9d53b112-recovery' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-C/awb/logs/qa-tc-c5-c5b-recovery-9d53b112-recovery-1798136884683.log\n[info] 'qa-tc-c5-c5b-recovery-9d53b112-recovery': callback delivered (200)\n",
+        "C-hub.log": "[info] step 9d905354-5ef8-4f1a-8c1d-1f726019ac37 done\n[info] step 9d905354-5ef8-4f1a-8c1d-1f726019ac37 done, dispatching judge\n[info] step 9d905354-5ef8-4f1a-8c1d-1f726019ac37 (workflow 9dd76ed1-22fc-4aeb-a4d3-7ea4dac4137b, judge) -> 'qa-tc-c5-c5a-fails-9dd76ed1' accepted (queued)\n[info] target 'QA-TC-C5-C5a target' (292449e2-8ff3-441b-9f71-41428fc42db1) paused\n[error] workflow 9dd76ed1-22fc-4aeb-a4d3-7ea4dac4137b failed at step 9d905354-5ef8-4f1a-8c1d-1f726019ac37: rejected by the judge after 0 retry(ies): QA fake judge rejects on purpose\n[info] step 9d905354-5ef8-4f1a-8c1d-1f726019ac37 of workflow 9dd76ed1-22fc-4aeb-a4d3-7ea4dac4137b held: its Target 292449e2-8ff3-441b-9f71-41428fc42db1 is paused (recovery)\n[info] step 9d905354-5ef8-4f1a-8c1d-1f726019ac37 done\n[info] target 'QA-TC-C5-C5b target' (7983c126-010a-4d70-ae20-37116f563b74) created\n[info] workflow 'QA-TC-C5-c5b recovery' (9d53b112-ebac-46f2-9f3d-0b65b7700825) created — agent 'qa-tc-c5-c5b-recovery-9d53b112'\n[info] workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825 linked to milestone e608a383-b2fe-451d-82a4-718bbdd74d5f\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=0\n[info] step f2bcab5d-64ab-48e7-8006-50cbede86449 (workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825, exec) -> 'qa-tc-c5-c5b-recovery-9d53b112' accepted (queued)\n[info] step f2bcab5d-64ab-48e7-8006-50cbede86449 started (queued -> running)\n[info] step f2bcab5d-64ab-48e7-8006-50cbede86449 done\n[info] step f2bcab5d-64ab-48e7-8006-50cbede86449 done, dispatching judge\n[info] step f2bcab5d-64ab-48e7-8006-50cbede86449 (workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825, judge) -> 'qa-tc-c5-c5b-recovery-9d53b112' accepted (queued)\n[error] workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825 failed at step f2bcab5d-64ab-48e7-8006-50cbede86449: rejected by the judge after 0 retry(ies): QA fake judge rejects on purpose\n[info] step f2bcab5d-64ab-48e7-8006-50cbede86449 done\n[warn] step f2bcab5d-64ab-48e7-8006-50cbede86449 failed for good (judge_rejected) — Failure recovery 1/1 started (recovery d3680d95-e8ef-4650-aadb-b89bb97ed9d6)\n[info] recovery d3680d95-e8ef-4650-aadb-b89bb97ed9d6 (workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825) -> 'qa-tc-c5-c5b-recovery-9d53b112-recovery' accepted\n[info] target 7983c126-010a-4d70-ae20-37116f563b74: M1 failed\n[error] recovery d3680d95-e8ef-4650-aadb-b89bb97ed9d6 (workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825) gave up: the recovery agent ended its turn without relaunching the workflow: QA-OK c5b-f\n[info] recovery d3680d95-e8ef-4650-aadb-b89bb97ed9d6 turn ended (ok)\n[info] recovery give-up notification not sent for workflow 9d53b112-ebac-46f2-9f3d-0b65b7700825 (notifications-disabled)\n",
+        "D-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:39647\n[info] 'qa-tc-c7-c7-first-a49a23ac' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-D/awb/logs/qa-tc-c7-c7-first-a49a23ac-1798136871432.log\n[info] 'qa-tc-c7-c7-first-a49a23ac': callback delivered (200)\n[warn] 'qa-tc-c7-c7-second-a6564e10' -> claude (new) not started, pre-start check answered 'target_paused'\n[info] 'qa-tc-c7-c7-second-a6564e10': callback delivered (200)\n",
+        "D-hub.log": "[info] bundled catalog: TCP 'Target Management', resource set 'target-workflows'\n[info] memory: created workflows.md in /tmp/QA-target-controls-m2-QIU1oL/pair-D/target/memory from the seed\n[info] target hub v0.2.0 listening on http://127.0.0.1:43591\n[info] admin token is kept in the hub config file and is not written to this log\n[info] target 'QA-TC-C7-C7 target' (26d0c8fd-626d-4374-901a-8418b8746291) created\n[info] workflow 'QA-TC-C7-c7 first' (a49a23ac-7ca7-495f-b5d8-8ad561472339) created — agent 'qa-tc-c7-c7-first-a49a23ac'\n[info] workflow 'QA-TC-C7-c7 second' (a6564e10-ab38-41ea-aa95-ef431a61afee) created — agent 'qa-tc-c7-c7-second-a6564e10'\n[info] workflow a49a23ac-7ca7-495f-b5d8-8ad561472339 linked to milestone ed1aa42e-d72b-45a9-941a-d3d8076d37cf\n[info] workflow a6564e10-ab38-41ea-aa95-ef431a61afee linked to milestone ed1aa42e-d72b-45a9-941a-d3d8076d37cf\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=2\n[info] step 2d424418-d622-4ed2-81b6-b9c50689a661 (workflow a49a23ac-7ca7-495f-b5d8-8ad561472339, exec) -> 'qa-tc-c7-c7-first-a49a23ac' accepted (queued)\n[info] step 2d424418-d622-4ed2-81b6-b9c50689a661 started (queued -> running)\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=1\n[info] step 591a9b47-03bf-4376-a00c-7532cc8d5c86 (workflow a6564e10-ab38-41ea-aa95-ef431a61afee, exec) -> 'qa-tc-c7-c7-second-a6564e10' accepted (queued)\n[info] target 'QA-TC-C7-C7 target' (26d0c8fd-626d-4374-901a-8418b8746291) paused\n[info] workflow a49a23ac-7ca7-495f-b5d8-8ad561472339 completed\n[info] step 2d424418-d622-4ed2-81b6-b9c50689a661 done\n[info] workflow-completed notification not sent for workflow a49a23ac-7ca7-495f-b5d8-8ad561472339 (notifications-disabled)\n[info] step 591a9b47-03bf-4376-a00c-7532cc8d5c86 of workflow a6564e10-ab38-41ea-aa95-ef431a61afee held: its Target 26d0c8fd-626d-4374-901a-8418b8746291 is paused (exec)\n[info] step 591a9b47-03bf-4376-a00c-7532cc8d5c86: its run was not started by the broker (pre-start check) — nothing to settle\n",
+        "E-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:42905\n",
+        "E-hub.log": "[info] bundled catalog: TCP 'Target Management', resource set 'target-workflows'\n[info] memory: created workflows.md in /tmp/QA-target-controls-m2-QIU1oL/pair-E/target/memory from the seed\n[info] target hub v0.2.0 listening on http://127.0.0.1:36137\n[info] admin token is kept in the hub config file and is not written to this log\n[info] target 'QA-TC-C10-C10 target' (c78f6520-5887-4045-b32e-56f7504fe502) created\n[info] workflow 'QA-TC-C10-c10 quota' (d02b43e2-9d2b-4489-a50f-bc30cb8b8690) created — agent 'qa-tc-c10-c10-quota-d02b43e2'\n[info] workflow d02b43e2-9d2b-4489-a50f-bc30cb8b8690 linked to milestone 0b42c27a-54df-4d26-98d9-c974e9feb7b7\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=3\n[warn] quota wait ab8554af-6695-4109-abb5-49c5e0ca83cc: step a057335d-2c32-4bbf-93b6-5980f1286754, workflow d02b43e2-9d2b-4489-a50f-bc30cb8b8690, exec (exec) deferred — claude five_hour 95% > 90%; next check at 2026-12-24T20:28:48.000Z\n[info] target 'QA-TC-C10-C10 target' (c78f6520-5887-4045-b32e-56f7504fe502) paused\n[info] quota runner=claude accountKey=31b62724f492e2a841f284c4c517b770 status=ok reason=- durationMs=1\n",
+        "F-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:37793\n[info] 'qa-tc-c9-c9-retry-631bf9ee' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-F/awb/logs/qa-tc-c9-c9-retry-631bf9ee-1798136876128.log\n[info] 'qa-tc-c9-c9-retry-631bf9ee': callback delivered (200)\n[info] 'qa-tc-c9-c9-retry-631bf9ee' -> claude (resume) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-F/awb/logs/qa-tc-c9-c9-retry-631bf9ee-1798136876411.log\n[info] 'qa-tc-c9-c9-retry-631bf9ee': callback delivered (200)\n[info] 'qa-tc-c9-c9-judge-e11b871e' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-F/awb/logs/qa-tc-c9-c9-judge-e11b871e-1798136876019.log\n[info] 'qa-tc-c9-c9-judge-e11b871e': callback delivered (200)\n[info] 'qa-tc-c9-c9-turn-2e54df6a' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-F/awb/logs/qa-tc-c9-c9-turn-2e54df6a-1798136875905.log\n[info] 'qa-tc-c9-c9-turn-2e54df6a': callback delivered (200)\n[info] 'qa-tc-c9-c9-flight-eed023dc' -> claude (new) ok, log: /tmp/QA-target-controls-m2-QIU1oL/pair-F/awb/logs/qa-tc-c9-c9-flight-eed023dc-1798136876204.log\n[info] 'qa-tc-c9-c9-flight-eed023dc': callback delivered (200)\n",
+        "F-hub.log": "[info] step 547c0995-a75b-4f47-aec4-6f66d8c101a4 started (queued -> running)\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 done\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 done, dispatching judge\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 (workflow 631bf9ee-5303-407a-8251-1d721985c6f0, judge) -> 'qa-tc-c9-c9-retry-631bf9ee' accepted (queued)\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 rejected by judge (retry 1/2): QA fake judge rejects on purpose\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 waiting 600s before the retry\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 done\n[info] step bf93df09-8654-4356-bdb5-13e081b1dde7 of workflow 631bf9ee-5303-407a-8251-1d721985c6f0 held: its Target d50380c3-9f25-40ed-a477-7b2f74dff7d3 is paused (retry)\n[info] target 'QA-TC-C9-C9 target' (d50380c3-9f25-40ed-a477-7b2f74dff7d3) paused\n[info] step 864f49ed-2dca-43bf-9c6e-2bfb9ca50990 of workflow e11b871e-cd2f-4060-953b-47a7928a9620 held: its Target d50380c3-9f25-40ed-a477-7b2f74dff7d3 is paused (judge)\n[info] step 864f49ed-2dca-43bf-9c6e-2bfb9ca50990 done\n[info] the engine's next step of workflow 2e54df6a-f118-44c5-9e79-70c8733f3cda held: its Target d50380c3-9f25-40ed-a477-7b2f74dff7d3 is paused (exec)\n[info] step 447d7fb1-addd-4c56-af5a-82d1b4d6a8a1 done\n[info] bundled catalog: TCP 'Target Management', resource set 'target-workflows'\n[info] activity reporting enabled → http://127.0.0.1:34995/ingest (every 1000ms)\n[info] target hub v0.2.0 listening on http://127.0.0.1:41033\n[info] admin token is kept in the hub config file and is not written to this log\n[info] the engine's next step of workflow eed023dc-d636-425c-a680-0d4fac310b2c held: its Target d50380c3-9f25-40ed-a477-7b2f74dff7d3 is paused (exec)\n[info] step 547c0995-a75b-4f47-aec4-6f66d8c101a4 done\n[info] bundled catalog: TCP 'Target Management', resource set 'target-workflows'\n[info] activity reporting enabled → http://127.0.0.1:34995/ingest (every 1000ms)\n[info] target hub v0.2.0 listening on http://127.0.0.1:41033\n[info] admin token is kept in the hub config file and is not written to this log\n[info] target 'QA-TC-C13-C13 target' (4b8f0978-1809-4e90-8956-f9c74f97cb20) created\n",
+        "G-broker.log": "[warn] no hooks registered yet -- use `awb add <name>`\n[info] listening on http://127.0.0.1:38129\n",
+        "G-hub.log": "[info] bundled catalog: TCP 'Target Management', resource set 'target-workflows'\n[info] memory: created workflows.md in /tmp/QA-target-controls-m2-QIU1oL/pair-G/target/memory from the seed\n[info] target hub v0.2.0 listening on http://127.0.0.1:44127\n[info] admin token is kept in the hub config file and is not written to this log\n[info] account created (first-run setup completed)\n[info] login successful\n[info] workflow 'QA-TC-C14-c14 planner' (72644ffa-88fa-4494-9500-181b7d67c493) created — agent 'qa-tc-c14-c14-planner-72644ffa'\n[info] target 'QA-TC-C14-C14 target' (1e2688bf-58cd-4fb3-9b72-d2d1786f4a13) created\n[info] workflow 'QA-TC-C14-c14 linked' (5a96255c-9cb9-45bf-966d-bce45e5f9cbf) created — agent 'qa-tc-c14-c14-linked-5a96255c'\n[info] workflow 5a96255c-9cb9-45bf-966d-bce45e5f9cbf linked to milestone e9015def-6fe5-44ae-86a0-3d259a4712a1\n[info] target 'QA-TC-C14-C14 target' (1e2688bf-58cd-4fb3-9b72-d2d1786f4a13) paused\n[info] login successful\n"
+      }
+    }
+  ]
+}

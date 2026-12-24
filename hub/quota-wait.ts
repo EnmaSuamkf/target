@@ -216,6 +216,12 @@ export interface QuotaWaitReplay {
 	recoveryRelaunchSent?: boolean;
 	/** The held recovery gave its recovery back to the step's budget while it waits (a recovery that never started). */
 	recoveryCountReleased?: boolean;
+	/**
+	 * A pipeline's retry (a command step re-runs its pipeline after a failed run), held
+	 * by a paused Target (target-guard.ts). Its retry count is given back while it is held
+	 * (`retryReleased`), and its resume takes it again.
+	 */
+	retry?: boolean;
 }
 
 /** Bridge contract row B2: a run cut by the provider's usage limit. */

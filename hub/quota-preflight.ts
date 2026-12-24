@@ -89,6 +89,11 @@ export interface StepRunRecord {
 	 * was lost): the wait was dropped and the run is followed as any other.
 	 */
 	startedAnyway: boolean;
+	/**
+	 * A paused Target held the run at its pre-start check (target-guard.ts): the operation
+	 * is held, not waited on, and the check's answer is `target_paused`.
+	 */
+	targetHeld?: boolean;
 }
 
 /** The hash a run record keeps of its run's callback token. */
@@ -122,6 +127,7 @@ export function getStepRunRecord(stepId: string): StepRunRecord | null {
 			started: parsed.started === true,
 			deferredWaitId: typeof parsed.deferredWaitId === "string" ? parsed.deferredWaitId : null,
 			startedAnyway: parsed.startedAnyway === true,
+			targetHeld: parsed.targetHeld === true,
 		};
 	} catch {
 		return null;
@@ -138,7 +144,7 @@ export function stepRunRecordFor(stepId: string, token: string): StepRunRecord |
 export function updateStepRunRecord(
 	stepId: string,
 	tokenHash: string,
-	change: Partial<Pick<StepRunRecord, "deferredWaitId" | "startedAnyway" | "started">>,
+	change: Partial<Pick<StepRunRecord, "deferredWaitId" | "startedAnyway" | "started" | "targetHeld">>,
 ): boolean {
 	const record = getStepRunRecord(stepId);
 	if (!record || record.tokenHash !== tokenHash) return false;

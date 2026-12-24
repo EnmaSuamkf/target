@@ -137,6 +137,7 @@ test("every Targets route is 401 login_required without auth", async () => {
 		["POST", "/api/targets/t1/planner/pause"],
 		["POST", "/api/targets/t1/planner/resume"],
 		["POST", "/api/targets/t1/start"],
+		["POST", "/api/targets/t1/pause"],
 		["PATCH", "/api/workflows/w1/milestone", { milestoneId: null }],
 	];
 	for (const [method, route, body] of routes) {
@@ -163,6 +164,7 @@ test("Targets CRUD: create, list, detail, update and validation", async () => {
 		"log",
 		"milestones",
 		"name",
+		"pause",
 		"planner",
 		"plannerPaused",
 		"queuedWakes",
@@ -743,4 +745,168 @@ test("POST start whose broker never answers is 502 planner_launch_unconfirmed, a
 		for (const res of held) res.destroy();
 		silent.close();
 	}
+});
+
+// --- POST /api/targets/:id/pause and the Target pause (target-pause.ts) ---
+
+test("POST pause needs both permissions, and its 403 names the one missing", async () => {
+	try {
+		linkWith(["client.read", "client.workflows.execute"]);
+		let res = await call("POST", "/api/targets/any/pause");
+		assert.equal(res.status, 403, res.text);
+		assert.equal(res.json.permission, "client.targets.manage");
+
+		linkWith(["client.read", "client.targets.manage"]);
+		res = await call("POST", "/api/targets/any/pause");
+		assert.equal(res.status, 403, res.text);
+		assert.equal(res.json.permission, "client.workflows.execute");
+
+		linkWith(["client.read", "client.targets.manage", "client.workflows.execute"]);
+		res = await call("POST", "/api/targets/any/pause");
+		assert.equal(res.status, 404, res.text);
+		assert.equal(res.json.error, "unknown_target");
+	} finally {
+		deleteDeviceLink();
+	}
+});
+
+test("POST pause refuses a draft, achieved, abandoned or archived Target with its reason, and changes nothing", async () => {
+	const make = async (name: string, status: string): Promise<string> => {
+		const res = await call("POST", "/api/targets", { name, status });
+		assert.equal(res.status, 201, res.text);
+		return res.json.target.id as string;
+	};
+	const draft = await make("T pause draft", "draft");
+	const achieved = await make("T pause achieved", "achieved");
+	const abandoned = await make("T pause abandoned", "abandoned");
+	const archived = await make("T pause archived", "active");
+	assert.equal((await call("PATCH", `/api/targets/${archived}`, { archived: true })).status, 200);
+	const cases: [string, string][] = [
+		[draft, "target_draft"],
+		[achieved, "target_achieved"],
+		[abandoned, "target_abandoned"],
+		[archived, "target_archived"],
+	];
+	for (const [id, reason] of cases) {
+		const before = await detail(id);
+		const res = await call("POST", `/api/targets/${id}/pause`);
+		assert.equal(res.status, 409, res.text);
+		assert.equal(res.json.error, "target_pause_blocked");
+		assert.equal(res.json.reason, reason);
+		assert.equal(typeof res.json.message, "string");
+		assert.deepEqual(await detail(id), before, `${reason}: nothing changed`);
+	}
+	const unknown = await call("POST", "/api/targets/no-such-target/pause");
+	assert.equal(unknown.status, 404);
+	assert.equal(unknown.json.error, "unknown_target");
+});
+
+test("POST pause pauses once under concurrent requests; the detail's pause and the list's displayStatus show it", async () => {
+	const created = await call("POST", "/api/targets", { name: "T pause once", status: "active" });
+	const other = await call("POST", "/api/targets", { name: "T pause untouched", status: "active" });
+	const id = created.json.target.id as string;
+	const otherId = other.json.target.id as string;
+	assert.equal((await detail(id)).pause, null, "not paused: no pause");
+
+	const answers = await Promise.all(Array.from({ length: 10 }, () => call("POST", `/api/targets/${id}/pause`)));
+	for (const answer of answers) assert.equal(answer.status, 200, answer.text);
+	assert.equal(answers.filter((a) => a.json.paused === true).length, 1, "one request paused it");
+	const later = await call("POST", `/api/targets/${id}/pause`);
+	assert.equal(later.status, 200, later.text);
+	assert.equal(later.json.paused, false);
+	const at = later.json.target.pause.at;
+	assert.equal(typeof at, "string");
+	for (const answer of answers) assert.equal(answer.json.target.pause.at, at, "every answer carries the same time");
+	assert.deepEqual(later.json.target.pause, { state: "paused", at, running: [], held: [] });
+
+	const read = await detail(id);
+	assert.deepEqual(read.pause, { state: "paused", at, running: [], held: [] });
+	assert.equal(read.status, "active", "the Target stays active");
+	assert.equal(read.displayStatus, "paused");
+	assert.equal(read.plannerPaused, false, "plannerPaused stays the planner-only pause");
+	const list = (await call("GET", "/api/targets")).json.targets as any[];
+	assert.equal(list.find((x) => x.id === id).displayStatus, "paused", "the list shows it too");
+	assert.equal(list.find((x) => x.id === otherId).displayStatus, "active");
+	assert.equal((await detail(otherId)).pause, null, "another Target is not paused");
+
+	// The planner-only pause can change under the Target pause, and the Target pause is kept.
+	assert.equal((await call("POST", `/api/targets/${id}/planner/pause`)).json.target.plannerPaused, true);
+	assert.equal((await call("POST", `/api/targets/${id}/planner/resume`)).json.target.plannerPaused, false);
+	const stillPaused = await detail(id);
+	assert.deepEqual(stillPaused.pause, { state: "paused", at, running: [], held: [] });
+	assert.equal(stillPaused.displayStatus, "paused");
+});
+
+test("while paused, a Target's status, archive, deletion, planner and unlinking are refused with 409 target_paused; the rest works", async () => {
+	const created = await call("POST", "/api/targets", { name: "T paused changes", status: "active" });
+	const t = created.json.target.id as string;
+	const planner = await newWorkflow("paused planner");
+	const next = await newWorkflow("paused next planner");
+	assert.equal((await call("PUT", `/api/targets/${t}/planner`, { workflowId: planner.id })).status, 200);
+	const m1 = (await call("POST", `/api/targets/${t}/milestones`, { title: "M1" })).json.milestone;
+	const m2 = (await call("POST", `/api/targets/${t}/milestones`, { title: "M2" })).json.milestone;
+	const linked = await newWorkflow("paused linked");
+	assert.equal((await call("PATCH", `/api/workflows/${linked.id}/milestone`, { milestoneId: m1.id })).status, 200);
+	const free = await newWorkflow("paused free");
+	const otherTarget = (await call("POST", "/api/targets", { name: "T paused other", status: "active" })).json.target.id as string;
+	const elsewhere = (await call("POST", `/api/targets/${otherTarget}/milestones`, { title: "Elsewhere" })).json.milestone;
+
+	const paused = await call("POST", `/api/targets/${t}/pause`);
+	assert.equal(paused.json.paused, true, paused.text);
+	const before = await detail(t);
+
+	const refused = async (res: { status: number; json: any; text: string }) => {
+		assert.equal(res.status, 409, res.text);
+		assert.equal(res.json.error, "target_paused");
+		assert.equal(typeof res.json.message, "string");
+	};
+	await refused(await call("PATCH", `/api/targets/${t}`, { status: "draft" }));
+	await refused(await call("PATCH", `/api/targets/${t}`, { status: "achieved" }));
+	await refused(await call("PATCH", `/api/targets/${t}`, { status: "abandoned" }));
+	await refused(await call("PATCH", `/api/targets/${t}`, { archived: true }));
+	await refused(await call("DELETE", `/api/targets/${t}`));
+	await refused(await call("PUT", `/api/targets/${t}/planner`, { workflowId: next.id }));
+	await refused(await call("PUT", `/api/targets/${t}/planner`, { workflowId: null }));
+	await refused(await call("PATCH", `/api/workflows/${linked.id}/milestone`, { milestoneId: null }));
+	await refused(await call("PATCH", `/api/workflows/${linked.id}/milestone`, { milestoneId: elsewhere.id }));
+	const after = await detail(t);
+	assert.deepEqual(after.milestones, before.milestones, "the plan did not change");
+	assert.equal(after.status, "active");
+	assert.equal(after.archivedAt, null);
+	assert.equal(after.planner.workflowId, planner.id);
+	assert.equal(after.pause?.state, "paused");
+
+	// What the pause does not hold: edits, milestones, linking a workflow in, moving within this Target, the same planner, notes.
+	assert.equal((await call("PATCH", `/api/targets/${t}`, { status: "active", goal: "still editable" })).status, 200);
+	assert.equal((await call("PUT", `/api/targets/${t}/planner`, { workflowId: planner.id })).status, 200, "naming the same planner changes nothing");
+	assert.equal((await call("POST", `/api/targets/${t}/milestones`, { title: "M3" })).status, 201);
+	assert.equal((await call("PATCH", `/api/workflows/${free.id}/milestone`, { milestoneId: m2.id })).status, 200, "a workflow in no Target is linked");
+	assert.equal((await call("PATCH", `/api/workflows/${linked.id}/milestone`, { milestoneId: m2.id })).status, 200, "moved between milestones of this Target");
+	const note = await call("POST", `/api/targets/${t}/log`, { kind: "operator", message: "a note while paused" });
+	assert.equal(note.status, 201, note.text);
+	assert.ok(note.json.target.queuedWakes.some((w: any) => w.summary === "a note while paused"), "the note's wake is queued");
+	assert.ok(
+		note.json.target.log.some((e: any) => e.kind === "wake" && e.message === "wake queued (Target paused): operator_note"),
+		"and the log says so",
+	);
+	assert.equal(note.json.target.pause.state, "paused");
+});
+
+test("POST start on a paused Target is 409 target_start_blocked with target_paused, and launches nothing", async () => {
+	const planner = startPlanner("route-paused-start", startHookUrl);
+	const created = await call("POST", "/api/targets", { name: "T paused start route", status: "active" });
+	const id = created.json.target.id as string;
+	assert.equal((await call("PUT", `/api/targets/${id}/planner`, { workflowId: planner })).status, 200);
+	assert.equal((await call("POST", `/api/targets/${id}/pause`)).json.paused, true);
+
+	const before = startDispatches.length;
+	const res = await call("POST", `/api/targets/${id}/start`);
+	assert.equal(res.status, 409, res.text);
+	assert.equal(res.json.error, "target_start_blocked");
+	assert.equal(res.json.reason, "target_paused");
+	assert.equal(startDispatches.length, before, "the broker received nothing");
+	const read = await detail(id);
+	assert.equal(read.start?.state, "blocked");
+	assert.equal(read.start?.reason, "target_paused");
+	assert.equal(read.status, "active");
 });

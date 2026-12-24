@@ -43,6 +43,7 @@ import {
 	milestoneSummary,
 	movedMilestoneOrder,
 	parseWorkdirs,
+	queuedWakesNote,
 	startButtonView,
 	stepsLabel,
 	targetProgress,
@@ -782,11 +783,7 @@ function TargetDetailPane({
 				<section className={`${styles.section} ${styles.queued}`} aria-label="Queued wakes">
 					<div className={styles.sectionHead}>
 						<b>Queued wakes ({queued.length})</b>
-						<span className={styles.muted}>
-							{target.plannerPaused
-								? "The planner is paused: these go out, in order, when you resume it."
-								: "On their way to the planner."}
-						</span>
+						<span className={styles.muted}>{queuedWakesNote(target)}</span>
 					</div>
 					<ul className={styles.log}>
 						{queued.map((wake) => {

@@ -31,7 +31,9 @@
  * whatever transaction the engine is in); delivery happens afterwards, one
  * Target at a time and in queue order. While the planner is paused
  * (`planner_paused`), wakes stay pending and the log says so; resuming delivers
- * them in order. At boot, the hub delivers whatever was left pending.
+ * them in order. While the whole Target is paused (target-pause.ts), no wake is
+ * delivered by any path: each stays pending, in order, and the log says once that
+ * it is held. At boot, the hub delivers whatever was left pending.
  */
 
 import type { HubConfig } from "./config.ts";
@@ -47,6 +49,7 @@ import {
 	listTargetLog,
 	listTargetWakes,
 	markTargetWakeDelivered,
+	markWakeHeldLogged,
 	milestoneWorkflowStatuses,
 	operatorNotesSince,
 	recordTargetLog,
@@ -69,8 +72,11 @@ export const WAKE_ACCEPTANCE_CRITERIA =
 /** The last line of every wake step. */
 export const WAKE_CLOSING_LINE = "Decide the next move (planner context, point 3) and act on it.";
 
-/** The log entry's prefix while the planner is paused. */
+/** The log entry's prefix while the planner is paused (the planner-only pause). */
 export const WAKE_QUEUED_PREFIX = "wake queued (planner paused): ";
+
+/** The log entry's prefix while the whole Target is paused (target-pause.ts): each held wake gets one. */
+export const WAKE_HELD_BY_TARGET_PAUSE_PREFIX = "wake queued (Target paused): ";
 
 /** Cap on the operator-notes line of a milestone wake, so a chatty Target can't bloat the step. */
 const MAX_NOTES_LINE = 2_000;
@@ -185,13 +191,25 @@ function milestoneChanged(
 			message: milestoneEvent(milestone, after, workflows),
 			at,
 		});
-		if (target.plannerPaused) recordTargetLog(target.id, milestone.id, "wake", queuedMessage(wake, milestone), at);
+		if (holdingPause(target) === "planner") recordTargetLog(target.id, milestone.id, "wake", queuedMessage(wake, milestone), at);
 		return wake;
 	});
-	runtime?.log(
-		`target ${target.id}: M${milestone.position} ${after}${queued ? (target.plannerPaused ? " — wake queued (planner paused)" : " — waking the planner") : ""}`,
-	);
-	if (queued && !target.plannerPaused) scheduleDelivery(target.id);
+	runtime?.log(`target ${target.id}: M${milestone.position} ${after}${queued ? queuedLine(target) : ""}`);
+	// A wake a Target pause holds is logged by the delivery that finds it held (noteHeldWakes).
+	if (queued && holdingPause(target) !== "planner") scheduleDelivery(target.id);
+}
+
+/** Which pause holds this Target's wakes: the Target pause, or the planner-only one; null when neither. */
+function holdingPause(target: Target): "target" | "planner" | null {
+	if (target.pausedAt !== null) return "target";
+	return target.plannerPaused ? "planner" : null;
+}
+
+/** What a wake that was just queued waits for, for the runtime log. */
+function queuedLine(target: Target): string {
+	const holding = holdingPause(target);
+	if (holding === "target") return " — wake queued (Target paused)";
+	return holding === "planner" ? " — wake queued (planner paused)" : " — waking the planner";
 }
 
 /**
@@ -227,7 +245,7 @@ export function queueOperatorNoteWake(
 			message: entry.message,
 			at: entry.createdAt,
 		});
-		if (target.plannerPaused) recordTargetLog(targetId, entry.milestoneId, "wake", queuedMessage(wake, null));
+		if (holdingPause(target) === "planner") recordTargetLog(targetId, entry.milestoneId, "wake", queuedMessage(wake, null));
 		return wake;
 	});
 }
@@ -309,9 +327,29 @@ function wakeLabel(wake: TargetWake, milestone: Milestone | null): string {
 	return milestone ? `M${milestone.position} ${what}` : `milestone ${what}`;
 }
 
-function queuedMessage(wake: TargetWake, milestone: Milestone | null): string {
-	if (wake.reason === "operator_note") return `${WAKE_QUEUED_PREFIX}operator_note`;
-	return `${WAKE_QUEUED_PREFIX}${wake.reason}${milestone ? ` (M${milestone.position} "${milestone.title}")` : ""}`;
+function queuedMessage(wake: TargetWake, milestone: Milestone | null, prefix: string = WAKE_QUEUED_PREFIX): string {
+	if (wake.reason === "operator_note") return `${prefix}operator_note`;
+	return `${prefix}${wake.reason}${milestone ? ` (M${milestone.position} "${milestone.title}")` : ""}`;
+}
+
+/**
+ * Logs, once for each wake, that the Target pause holds it: a `wake` entry
+ * "wake queued (Target paused): <reason>". The wakes stay pending, in order. Returns
+ * how many were logged now. Nothing when the Target is not paused.
+ */
+export function noteHeldWakes(targetId: string): number {
+	const target = getTarget(targetId);
+	if (!target || target.pausedAt === null) return 0;
+	let logged = 0;
+	for (const wake of listTargetWakes(targetId, "pending")) {
+		const milestone = wake.milestoneId ? getMilestone(wake.milestoneId) : null;
+		atomically(() => {
+			if (!markWakeHeldLogged(wake.id)) return;
+			recordTargetLog(targetId, wake.milestoneId, "wake", queuedMessage(wake, milestone, WAKE_HELD_BY_TARGET_PAUSE_PREFIX));
+			logged++;
+		});
+	}
+	return logged;
 }
 
 // --- Delivery --------------------------------------------------------------
@@ -384,7 +422,13 @@ async function drain(targetId: string, rt: WakeRuntime): Promise<number> {
 	let delivered = 0;
 	for (;;) {
 		const target = getTarget(targetId);
-		if (!target || !wakesPlanner(target) || target.plannerPaused) return delivered;
+		if (!target || !wakesPlanner(target)) return delivered;
+		// The Target pause holds every wake, whichever path asked for the delivery: they stay queued, in order.
+		if (target.pausedAt !== null) {
+			noteHeldWakes(targetId);
+			return delivered;
+		}
+		if (target.plannerPaused) return delivered;
 		const attempt = startAttemptOf(targetId);
 		if (attempt && WAKE_HOLDING_PHASES.has(attempt.phase)) return delivered;
 		const wake = listTargetWakes(targetId, "pending")[0];

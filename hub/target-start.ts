@@ -31,9 +31,11 @@ import { completeStep, getStep, getWorkflow, listSteps, type Step, type Workflow
 import { getStepRunRecord, isDispatchInFlight } from "./quota-preflight.ts";
 import type { Logger } from "./runner.ts";
 import { stepTarget } from "./standalone.ts";
+import { pauseOf, type TargetPause } from "./target-pause.ts";
 import { deliverPendingWakes } from "./target-wake.ts";
 import {
 	beginStartAttempt,
+	holdsOperationOf,
 	clearStartAttempt,
 	getTarget,
 	getTargetDetail,
@@ -71,6 +73,7 @@ export const START_BLOCK_REASONS = [
 	"planner_failed",
 	"no_pending_work",
 	"nothing_selected",
+	"target_paused",
 ] as const;
 export type StartBlockReason = (typeof START_BLOCK_REASONS)[number];
 
@@ -85,7 +88,8 @@ export type TargetStart =
 	| { state: "failed"; reason: null; message: string; at: string }
 	| { state: "unconfirmed"; reason: null; message: string; at: string };
 
-export type TargetDetailWithStart = TargetDetail & { start: TargetStart | null };
+/** A Target's detail as the routes answer it: `start` (what Start would answer) and `pause` (the Target pause, target-pause.ts). */
+export type TargetDetailWithStart = TargetDetail & { start: TargetStart | null; pause: TargetPause | null };
 
 export interface StartOutcome {
 	target: TargetDetailWithStart;
@@ -136,6 +140,7 @@ const BLOCK_MESSAGES: Record<StartBlockReason, string> = {
 		"The planner has no pending steps to launch. Add the steps of the next milestone on its page, then start the Target.",
 	nothing_selected:
 		"None of the planner's pending steps is ticked. Tick the steps to run on the planner's page, then start the Target.",
+	target_paused: "The Target is paused: nothing new starts until it is resumed.",
 };
 
 const REFUSAL_MESSAGES: Record<StartRefusal, string> = {
@@ -244,6 +249,16 @@ function attemptBlockerOf(target: Target, planner: Workflow | null, attempt: Sta
  * planner's own state, and a blocker that appeared since it still wins.
  */
 export function startStateOf(target: Target): TargetStart | null {
+	const state = startStateBeforePause(target);
+	// A paused Target launches nothing (target-pause.ts): where Start would otherwise be ready, failed or
+	// unconfirmed, it is blocked with `target_paused`. A blocker that already applies still says what it is.
+	if (target.pausedAt !== null && state !== null && (state.state === "ready" || state.state === "failed" || state.state === "unconfirmed")) {
+		return blocked("target_paused");
+	}
+	return state;
+}
+
+function startStateBeforePause(target: Target): TargetStart | null {
 	if (target.status === "achieved" || target.status === "abandoned") return null;
 	const claim = claims.get(target.id);
 	if (claim) return starting(claim.at);
@@ -284,7 +299,7 @@ export function targetDetailWithStart(targetId: string): TargetDetailWithStart |
 	const detail = getTargetDetail(targetId);
 	const target = getTarget(targetId);
 	if (!detail || !target) return null;
-	return { ...detail, start: startStateOf(target) };
+	return { ...detail, start: startStateOf(target), pause: pauseOf(target) };
 }
 
 function detailOf(targetId: string): TargetDetailWithStart {
@@ -512,8 +527,15 @@ setAttemptSettledListener((workflowId) => {
 export function resolveStartAttemptsAtBoot(log: Logger): number {
 	let resolved = 0;
 	for (const targetId of targetsWithStartAttempt()) {
-		const attempt = startAttemptOf(targetId);
+		let attempt = startAttemptOf(targetId);
 		if (!attempt) continue;
+		// A launch the pause held counts as launched, like a quota wait (P5): its hold is stored, so the attempt
+		// is accepted here, not rolled back as if nothing had been sent.
+		const sentBeforeStop = attempt.stepId !== null && Boolean(getStepRunRecord(attempt.stepId)?.dispatchedAt);
+		if (attempt.phase === "starting" && !sentBeforeStop && holdsOperationOf(attempt.plannerWorkflowId)) {
+			setStartAttemptPhase(targetId, "accepted", { stepId: attempt.stepId });
+			attempt = startAttemptOf(targetId) ?? attempt;
+		}
 		if (attempt.phase === "accepted") {
 			// The broker took the planner's context before the restart, and the Target was not
 			// made active yet: it is, as the launch that was accepted would make it.

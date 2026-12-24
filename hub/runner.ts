@@ -65,6 +65,7 @@ import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
 import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
 import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
+import { holdLaunchIfPaused } from "./target-guard.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
@@ -658,6 +659,23 @@ export function shouldInjectAttachmentCatalog(
 	);
 }
 
+/**
+ * The launch guard (target-guard.ts) for one dispatch: a launch of a paused Target's
+ * workflow is held with its operation and its replay data. The engine's own exec of
+ * a step is the engine's turn, held without its step. True when it was held: the
+ * caller returns "held" and nothing else of the launch happens.
+ */
+function holdIfTargetPaused(
+	step: Step,
+	workflow: Workflow,
+	options: Parameters<typeof dispatchOperation>[1],
+	log: Logger,
+): boolean {
+	const { operation, replay } = dispatchOperation(step, options);
+	const turn = operation.kind === "exec" && !operation.manual;
+	return holdLaunchIfPaused(workflow.id, { stepId: turn ? null : step.id, kind: operation.kind, replay }, log);
+}
+
 /** What a `dispatchStep` call did (see its comment). */
 export type DispatchOutcome =
 	/** The hook accepted the run. */
@@ -669,7 +687,9 @@ export type DispatchOutcome =
 	/** The quota gate said wait: nothing was launched, the operation is held by a quota wait. */
 	| "deferred"
 	/** Nothing was launched and nothing was recorded: the step is gone, changed while its quota was read, or `onLaunch` called it off. */
-	| "cancelled";
+	| "cancelled"
+	/** The workflow's Target is paused (target-guard.ts): nothing was launched or recorded, and the launch is held with its replay data. */
+	| "held";
 
 /**
  * Dispatches one workflow step to its workflow's awb hook. It resumes
@@ -745,6 +765,8 @@ export async function dispatchStep(
 	} = {},
 ): Promise<DispatchOutcome> {
 	const mode = options.mode ?? "exec";
+	// The launch guard of a paused Target (target-guard.ts): asked before the quota is read.
+	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 	// The quota gate, before ANY side effect of the launch. Synchronous unless a
 	// reading has to be made (claude/codex/copilot with the gate on).
 	if (!options.quotaCleared) {
@@ -759,6 +781,8 @@ export async function dispatchStep(
 		for (let round = 1; ; round++) {
 			const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
 			check = isPendingGate(pending) ? await pending : pending;
+			// Asked again after each reading that was awaited: a pause that came while it was read holds the launch.
+			if (isPendingGate(pending) && holdIfTargetPaused(step, workflow, options, log)) return "held";
 			if (!isPendingGate(pending)) break;
 			// The reading took a while: act only on the step as it still is.
 			const fresh = getStep(step.id);
@@ -785,6 +809,8 @@ export async function dispatchStep(
 			}
 			runtime = now;
 		}
+		// Before the gate's decision is acted on: a wait is a side effect, and so is its log line.
+		if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 		const where = `step ${step.id}, workflow ${workflow.id}, ${mode}${options.branchTask ? ` ${options.branchTask.branch}` : ""}`;
 		if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where), "warning");
 		if (check.gate.decision === "wait") {
