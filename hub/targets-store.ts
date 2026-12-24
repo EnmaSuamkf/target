@@ -925,23 +925,23 @@ export function deleteTarget(id: string): DeletedTarget {
 
 /**
  * The phases of a Start attempt. `starting`: a launch is in flight (or was, when
- * the hub stopped). `accepted`: the broker took the planner's context, and the
- * first real step has not been taken yet. `failed`: the broker certainly did not
- * take the launch; the planner was put back. `unconfirmed`: the broker may have
- * taken it and gave no answer. `cancelling`: a new Start is asking the broker to
- * cancel an unconfirmed run. Null: no attempt.
+ * the hub stopped). `accepted`: the broker took the planner's context and the
+ * Target is not yet active (the hub is between the two; a restart activates it).
+ * `launched`: the broker took the launch and the Target is active; the first real
+ * step has not been taken yet. `failed`: the broker certainly did not take the
+ * launch; the planner was put back. `unconfirmed`: the broker may have taken it
+ * and gave no answer. `cancelling`: a new Start is asking the broker to cancel an
+ * unconfirmed run. Null: no attempt.
  */
-export const START_PHASES = ["starting", "accepted", "failed", "unconfirmed", "cancelling"] as const;
+export const START_PHASES = ["starting", "accepted", "launched", "failed", "unconfirmed", "cancelling"] as const;
 export type StartPhase = (typeof START_PHASES)[number];
 
-/** What a Start launches, and the planner as it was before: its status and each step's tick. */
+/** What a Start launches, and the planner's status before it: a refused launch puts that status back. */
 export interface StartPlan {
 	/** The ticked pending steps the launch may run, in order. */
 	stepIds: string[];
-	/** The planner's status before the launch: a refused launch puts it back. */
+	/** The planner's status before the launch. */
 	preStatus: WorkflowStatus;
-	/** Each of the planner's steps' tick before the launch. */
-	selection: { stepId: string; selected: boolean }[];
 }
 
 export interface StartAttempt {
@@ -959,15 +959,11 @@ export interface StartAttempt {
 function rowToAttempt(row: Record<string, unknown>): StartAttempt | null {
 	const phase = START_PHASES.find((p) => p === row.start_phase);
 	if (!phase || row.planner_workflow_id == null) return null;
-	let plan: StartPlan = { stepIds: [], preStatus: "draft", selection: [] };
+	let plan: StartPlan = { stepIds: [], preStatus: "draft" };
 	try {
 		const parsed = JSON.parse(String(row.start_plan ?? "null")) as Partial<StartPlan> | null;
-		if (parsed && Array.isArray(parsed.stepIds) && Array.isArray(parsed.selection)) {
-			plan = {
-				stepIds: parsed.stepIds.map(String),
-				preStatus: parsed.preStatus ?? "draft",
-				selection: parsed.selection.map((s) => ({ stepId: String(s.stepId), selected: s.selected === true })),
-			};
+		if (parsed && Array.isArray(parsed.stepIds)) {
+			plan = { stepIds: parsed.stepIds.map(String), preStatus: parsed.preStatus ?? "draft" };
 		}
 	} catch {
 		// An unreadable plan leaves nothing to put back: the attempt keeps its phase.
@@ -997,10 +993,15 @@ export function startAttemptOfPlanner(workflowId: string): StartAttempt | null {
 	return row ? rowToAttempt(row as Record<string, unknown>) : null;
 }
 
-/** The unconfirmed attempt that holds `stepId`: the only steps whose late callbacks are followed. */
+/**
+ * The attempt that holds `stepId` while its run may be on the broker (unconfirmed,
+ * or being cancelled by a new Start): the only steps whose late callbacks are followed.
+ */
 export function startAttemptOfStep(stepId: string): StartAttempt | null {
 	ensureTargetsSchema();
-	const row = open().prepare("SELECT * FROM targets WHERE start_step_id = ? AND start_phase = 'unconfirmed' LIMIT 1").get(stepId);
+	const row = open()
+		.prepare("SELECT * FROM targets WHERE start_step_id = ? AND start_phase IN ('unconfirmed', 'cancelling') LIMIT 1")
+		.get(stepId);
 	return row ? rowToAttempt(row as Record<string, unknown>) : null;
 }
 
@@ -1020,7 +1021,8 @@ export function beginStartAttempt(targetId: string, plan: StartPlan, stepId: str
 
 /**
  * Moves the Target's attempt to `phase`. `stepId` and `cause` keep their values
- * unless given; `at` is now unless given. The plan is kept.
+ * unless given; `at` is now unless given. The plan is kept. A launch that becomes
+ * refused or unconfirmed is written to the Target's log once, as a `fail` entry.
  */
 export function setStartAttemptPhase(
 	targetId: string,
@@ -1029,15 +1031,38 @@ export function setStartAttemptPhase(
 ): void {
 	const current = startAttemptOf(targetId);
 	if (!current) return;
+	const cause = fields.cause === undefined ? current.cause : fields.cause;
+	const at = fields.at ?? now();
 	open()
 		.prepare("UPDATE targets SET start_phase = ?, start_step_id = ?, start_cause = ?, start_at = ? WHERE id = ?")
-		.run(
-			phase,
-			fields.stepId === undefined ? current.stepId : fields.stepId,
-			fields.cause === undefined ? current.cause : fields.cause,
-			fields.at ?? now(),
-			targetId,
-		);
+		.run(phase, fields.stepId === undefined ? current.stepId : fields.stepId, cause, at, targetId);
+	if (current.phase !== phase && (phase === "failed" || phase === "unconfirmed")) {
+		recordTargetLog(targetId, null, "fail", launchOutcomeMessage(phase, cause), at);
+	}
+}
+
+function launchOutcomeMessage(phase: "failed" | "unconfirmed", cause: string | null): string {
+	const why = cause ?? "no reason recorded";
+	return phase === "failed"
+		? `Start refused: ${why}.`
+		: `Start unconfirmed: ${why}. The broker may have the run: the next Start asks it to cancel that run first.`;
+}
+
+/**
+ * The broker took the launch and the Target is active: the attempt becomes `launched`,
+ * so a restart does not activate the Target again once the operator has set it back.
+ * Only an `accepted` attempt changes.
+ */
+export function markAttemptLaunched(targetId: string): void {
+	ensureTargetsSchema();
+	open().prepare("UPDATE targets SET start_phase = 'launched' WHERE id = ? AND start_phase = 'accepted'").run(targetId);
+}
+
+/** The Target whose planner is `workflowId`, by its id; null when none has it. */
+export function targetIdOfPlanner(workflowId: string): string | null {
+	ensureTargetsSchema();
+	const row = open().prepare("SELECT id FROM targets WHERE planner_workflow_id = ? LIMIT 1").get(workflowId) as { id: string } | undefined;
+	return row ? String(row.id) : null;
 }
 
 /** Closes the Target's Start attempt: nothing of it is open any more. */

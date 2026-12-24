@@ -30,7 +30,7 @@ installs it in every agent harness with the other Target skills.
 
 | Table | Columns |
 | --- | --- |
-| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)), and the Start attempt of [Start Target](#start-target): `start_phase`, `start_step_id`, `start_cause`, `start_at` and `start_plan` (JSON: the ticked steps, the planner's status and each step's tick before the launch), all nullable; added in place by `ensureTargetsSchema()` |
+| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)), and the Start attempt of [Start Target](#start-target): `start_phase`, `start_step_id`, `start_cause`, `start_at` and `start_plan` (JSON: the ticked steps and the planner's status before the launch), all nullable; added in place by `ensureTargetsSchema()` |
 | `milestones` | `id`, `target_id`, `position`, `title`, `description`, `created_by` (`operator`/`planner`), `skipped` (0/1), `created_at`, `updated_at` |
 | `target_releases` | `id`, `target_id`, `milestone_id`, `version`, `tag`, `notes`, `links` (JSON `[{label, url}]`), `created_at` |
 | `target_log` | `id`, `target_id`, `milestone_id` (nullable), `kind`, `message`, `created_at`, `reported_at` (nullable, see [Reporting](#reporting)) |
@@ -162,10 +162,10 @@ they survive a restart.
 
 - *Refused* (`failed`): the broker certainly did not take the run: it is stopped,
   refuses the connection, answers an HTTP error, or the hook, sandbox image or
-  token is missing. The launch's failed steps go back to pending, and the
-  planner's status and every step's tick are restored; its context step and its
-  session are untouched. The next Start launches everything once, and the failure
-  is cleared. An active Target stays active.
+  token is missing. The launch's failed steps go back to pending and the planner's
+  status is restored. The launch changes no tick, so the ticks are as the operator
+  left them; the context step and the session are untouched. The next Start
+  launches everything once, and the failure is cleared. An active Target stays active.
 - *Unconfirmed* (`unconfirmed`): no answer within the time limit (10 s, the
   dispatch time limit of `hub/runner.ts`), or the connection broke after the request
   went out. The launched step stays `failed`, so the stale-step sweep cannot launch
@@ -177,6 +177,9 @@ they survive a restart.
   asks the broker to cancel that run (`POST /hook/<name>/abort`): `killed`,
   `cancelled_queued` or `not_running` lead to one launch; any other answer, or an
   unreachable broker, is 502 `planner_launch_unconfirmed` and nothing is launched.
+  The cancel goes to the hook that run was dispatched to (a standalone step has its
+  own hook). A late callback that arrives while that cancel is being asked is
+  followed too, and the Start then launches nothing: the run is not launched twice.
 - *Broker lost between the context and the first real step*: the context was
   taken, so the Target is active; the state is `failed`; the next Start runs only
   the steps that never ran, in the same conversation.
@@ -187,7 +190,13 @@ they survive a restart.
   activated. No Target is left in `starting`.
 - An attempt stays open until the first real step of the planner is taken. A
   failure before that is the Start's (`failed` or `unconfirmed`); a failure after
-  it is an ordinary planner failure, and Start is not offered.
+  it is an ordinary planner failure, and Start is not offered. Once the Target is
+  active the attempt is `launched`, and a restart never activates that Target
+  again, even when the operator has set it back to `draft`.
+- The planner's own work supersedes a failed or unconfirmed attempt: its Start on
+  the planner's page, a step of a wake, or a command step closes the attempt, and
+  the wakes held meanwhile go on. The run of an unconfirmed attempt is not
+  cancelled by that; only a Start Target does, so it may still be on the broker.
 - Changing the planner ends the attempt: it is about the planner it launched.
 
 **Start Target and activating by hand.** PATCH to `active` only changes the
@@ -405,8 +414,8 @@ own, and waking on it could go on forever. It stays in the log, followed by a
 `wake` entry that says so. Notes from the Targets tab or the API always wake.
 
 While a Start attempt is in flight, failed, unconfirmed or being cancelled, the
-wakes wait: the launch that is in flight delivers them once it is accepted, and
-the Start that retries a failed or unconfirmed launch delivers them after it
+wakes wait. They are delivered when the attempt closes: when its launch is taken,
+when the planner's own work supersedes it, or after the Start that retries it
 ([Start Target](#start-target)).
 
 Only an `active`, unarchived Target with a planner wakes it. Draft, achieved and

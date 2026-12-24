@@ -68,8 +68,7 @@ import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknown
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
-	clearDispatchInFlight,
-	runReportedIn,
+	endDispatch,
 	getStepRunRecord,
 	hashRunToken,
 	markDispatchInFlight,
@@ -1046,7 +1045,7 @@ export async function dispatchStep(
 			signal: AbortSignal.timeout(dispatchTiming.timeoutMs),
 		});
 		if (res.ok) {
-			clearDispatchInFlight(step.id);
+			endDispatch(step.id, tokenHash);
 			// A broker that was not busy may have asked the pre-start check before
 			// this answer was handled, and the check may have deferred the run: the
 			// quota wait holds the step now. Nothing of the dispatch is recorded
@@ -1063,7 +1062,8 @@ export async function dispatchStep(
 			// waiting on the workdir `flock` behind another run. The broker's
 			// `started` callback flips it to `running` and starts the timeout clock
 			// at the real run start (fair to queued steps).
-			markStepQueued(step.id, options.manual ?? false);
+			// A ▶ run's retry keeps its manual flag: the step's own flag, unless this dispatch says otherwise.
+			markStepQueued(step.id, options.manual ?? step.manualRun);
 			// Only now does the agent have them: a rejected or unreachable dispatch
 			// leaves the reports undelivered, so the retry carries them again.
 			if (reports.length > 0) markReportsDelivered(reports.map((r) => r.stepId));
@@ -1077,18 +1077,16 @@ export async function dispatchStep(
 			log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted (queued)`);
 			return "dispatched";
 		}
-		clearDispatchInFlight(step.id);
 		// The run may have reported in while its answer was out (acceptInFlightRun): then the
 		// broker took it, and it is not this dispatch's to fail.
-		if (runReportedIn(step.id)) return "dispatched";
+		if (endDispatch(step.id, tokenHash)) return "dispatched";
 		completeStep(step.id, { ok: false, error: `hook answered ${res.status}` });
 		log(`step ${step.id} (workflow ${workflow.id}) -> '${target.hookName}' rejected (${res.status})`, "error");
 		return "failed";
 	} catch (err) {
-		clearDispatchInFlight(step.id);
 		// The run may have reported in while the answer was out (acceptInFlightRun): the broker
 		// took it, so the time limit ends the wait, not the step.
-		if (runReportedIn(step.id)) return "dispatched";
+		if (endDispatch(step.id, tokenHash)) return "dispatched";
 		// The outcome, not the text, says whether the run may be on the broker (`unconfirmed`).
 		const kind = dispatchFailureKind(err);
 		completeStep(step.id, { ok: false, error: `hook unreachable: ${String(err)}` });

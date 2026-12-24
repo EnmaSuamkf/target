@@ -310,7 +310,6 @@ import {
 	createTarget,
 	deleteMilestone,
 	getMilestone,
-	getTargetDetail,
 	listTargets,
 	recordTargetRelease,
 	reorderMilestones,
@@ -3467,7 +3466,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				try {
 					const target = createTarget(targetInputFrom(body, false));
 					log(`target '${target.name}' (${target.id}) created`);
-					sendJson(res, 201, { target: getTargetDetail(target.id) });
+					sendJson(res, 201, { target: targetDetailWithStart(target.id) });
 				} catch (err) {
 					sendTargetError(res, err);
 				}
@@ -3507,7 +3506,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					updateTarget(targetId, targetInputFrom(body, true));
 					// Back to active (or unarchived): wakes it left pending go out now.
 					await deliverWakes(cfg, log, targetId);
-					sendJson(res, 200, { target: getTargetDetail(targetId) });
+					sendJson(res, 200, { target: targetDetailWithStart(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
 				}
@@ -3546,7 +3545,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				readJsonBody(req, res, cfg.maxInputBytes, (body) => {
 					try {
 						reorderMilestones(targetId, body.milestoneIds);
-						sendJson(res, 200, { target: getTargetDetail(targetId) });
+						sendJson(res, 200, { target: targetDetailWithStart(targetId) });
 					} catch (err) {
 						sendTargetError(res, err);
 					}
@@ -3564,7 +3563,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 							position: body.position,
 							createdBy: body.createdBy,
 						});
-						const target = getTargetDetail(targetId);
+						const target = targetDetailWithStart(targetId);
 						sendJson(res, 201, { milestone: milestoneOfDetail(target, milestone.id), target });
 					} catch (err) {
 						sendTargetError(res, err);
@@ -3582,7 +3581,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 							description: body.description,
 							skipped: body.skipped,
 						});
-						const target = getTargetDetail(targetId);
+						const target = targetDetailWithStart(targetId);
 						sendJson(res, 200, { milestone: milestoneOfDetail(target, milestoneId), target });
 					} catch (err) {
 						sendTargetError(res, err);
@@ -3595,7 +3594,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				if (!requirePermission(cfg, req, res, "client.targets.manage")) return;
 				try {
 					deleteMilestone(targetId, milestoneId);
-					sendJson(res, 200, { ok: true, target: getTargetDetail(targetId) });
+					sendJson(res, 200, { ok: true, target: targetDetailWithStart(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
 				}
@@ -3615,7 +3614,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						links: body.links,
 					});
 					const { targetId: _targetId, ...publicRelease } = release;
-					sendJson(res, 201, { release: publicRelease, target: getTargetDetail(targetId) });
+					sendJson(res, 201, { release: publicRelease, target: targetDetailWithStart(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
 				}
@@ -3633,7 +3632,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					const viaMcp = req.headers["x-target-client"] === "mcp";
 					if (queueOperatorNoteWake(targetId, entry, { viaMcp })) await deliverWakes(cfg, log, targetId);
 					const { targetId: _targetId, ...publicEntry } = entry;
-					sendJson(res, 201, { entry: publicEntry, target: getTargetDetail(targetId) });
+					sendJson(res, 201, { entry: publicEntry, target: targetDetailWithStart(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
 				}
@@ -3655,7 +3654,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					setTargetPlanner(targetId, body.workflowId === "" ? null : (body.workflowId as string | null));
 					// Wakes left pending without a planner go to the new one.
 					await deliverWakes(cfg, log, targetId);
-					sendJson(res, 200, { target: getTargetDetail(targetId) });
+					sendJson(res, 200, { target: targetDetailWithStart(targetId) });
 				} catch (err) {
 					sendTargetError(res, err);
 				}
@@ -3674,7 +3673,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			// Resume delivers what the pause queued, in order (target-wake.ts); the
 			// answer waits for it, so it no longer lists them as queued.
 			const delivered = parts[4] === "resume" ? deliverWakes(cfg, log, targetId) : Promise.resolve();
-			void delivered.then(() => sendJson(res, 200, { target: getTargetDetail(targetId) }));
+			void delivered.then(() => sendJson(res, 200, { target: targetDetailWithStart(targetId) }));
 			return;
 		}
 

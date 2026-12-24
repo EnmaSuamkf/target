@@ -28,17 +28,20 @@
 import { abortAwbRun } from "./awb.ts";
 import type { HubConfig } from "./config.ts";
 import { completeStep, getStep, getWorkflow, listSteps, type Step, type Workflow } from "./db.ts";
-import { getStepRunRecord } from "./quota-preflight.ts";
+import { getStepRunRecord, isDispatchInFlight } from "./quota-preflight.ts";
 import type { Logger } from "./runner.ts";
+import { stepTarget } from "./standalone.ts";
 import { deliverPendingWakes } from "./target-wake.ts";
 import {
 	beginStartAttempt,
 	clearStartAttempt,
 	getTarget,
 	getTargetDetail,
+	markAttemptLaunched,
 	recordTargetLog,
 	setStartAttemptPhase,
 	startAttemptOf,
+	targetIdOfPlanner,
 	targetsWithStartAttempt,
 	TargetStoreError,
 	updateTarget,
@@ -47,7 +50,13 @@ import {
 	type Target,
 	type TargetDetail,
 } from "./targets-store.ts";
-import { engineLaunchInFlight, rollBackStartAttempt, setLaunchFollowListener, startWorkflow } from "./workflow.ts";
+import {
+	engineLaunchInFlight,
+	rollBackStartAttempt,
+	setAttemptSettledListener,
+	setLaunchFollowListener,
+	startWorkflow,
+} from "./workflow.ts";
 
 // --- Vocabulary ----------------------------------------------------------
 
@@ -157,10 +166,21 @@ interface LaunchResult {
 
 const claims = new Map<string, StartClaim>();
 
-/** A planner that is at work: its run is in flight, or it waits for a review or a quota, or it recovers. */
+/**
+ * A planner that is at work: its run is in flight, or it waits for a review or a
+ * quota, or it recovers, or a step waits for its retry (or its dispatch is still
+ * under way: the retry would dispatch the same step again).
+ */
 function plannerAtWork(planner: Workflow, steps: readonly Step[]): boolean {
 	if (planner.status === "waiting" || planner.status === "recovering" || planner.status === "quota_wait") return true;
-	return planner.status === "running" && steps.some((s) => s.status === "queued" || s.status === "running" || s.status === "waiting");
+	if (planner.status !== "running") return false;
+	return steps.some(
+		(s) =>
+			s.status === "queued" ||
+			s.status === "running" ||
+			s.status === "waiting" ||
+			(s.status === "pending" && (s.retryAt !== null || isDispatchInFlight(s.id))),
+	);
 }
 
 const blocked = (reason: StartBlockReason): TargetStart => ({
@@ -182,7 +202,7 @@ const failedState = (attempt: StartAttempt): TargetStart => ({
 const unconfirmedState = (attempt: StartAttempt): TargetStart => ({
 	state: "unconfirmed",
 	reason: null,
-	message: `The last launch may have reached the broker and gave no answer (${attempt.cause ?? "no reason recorded"}). Start asks the broker to cancel that run, then launches again.`,
+	message: `The last launch may have reached the broker (${attempt.cause ?? "no reason recorded"}). Start asks the broker to cancel that run, then launches again.`,
 	at: attempt.at,
 });
 
@@ -193,6 +213,26 @@ function blockerOf(target: Target, planner: Workflow | null): StartBlockReason |
 	if (planner.archivedAt !== null) return "planner_archived";
 	if (planner.scheduleState === "armed") return "planner_scheduled";
 	if (target.plannerPaused) return "planner_paused";
+	return null;
+}
+
+/**
+ * The blocker of a planner whose last launch did not go through. It is judged on the
+ * planner as it will be once that launch is put back (its failed steps pending again),
+ * with the operator's pause and ticks as they are now, so a blocker that appeared since
+ * the launch wins over the failure.
+ */
+function attemptBlockerOf(target: Target, planner: Workflow | null, attempt: StartAttempt): StartBlockReason | null {
+	const general = blockerOf(target, planner);
+	if (general) return general;
+	const workflow = planner as Workflow;
+	if (workflow.status === "paused") return "planner_workflow_paused";
+	const steps = listSteps(workflow.id);
+	// A failed step of its own, other than the one this launch held, is an ordinary planner failure.
+	if (steps.some((s) => s.status === "failed" && s.id !== attempt.stepId)) return "planner_failed";
+	const launchable = steps.filter((s) => s.kind !== "context" && (s.status === "pending" || s.id === attempt.stepId));
+	if (launchable.length === 0) return "no_pending_work";
+	if (!launchable.some((s) => s.selected)) return "nothing_selected";
 	return null;
 }
 
@@ -218,7 +258,7 @@ export function startStateOf(target: Target): TargetStart | null {
 	}
 	if (launching) return starting(null);
 	if (attempt?.phase === "failed" || attempt?.phase === "unconfirmed") {
-		const blocker = blockerOf(target, planner);
+		const blocker = attemptBlockerOf(target, planner, attempt);
 		if (blocker) return blocked(blocker);
 		return attempt.phase === "failed" ? failedState(attempt) : unconfirmedState(attempt);
 	}
@@ -330,16 +370,32 @@ async function launchAndActivate(targetId: string, cfg: HubConfig, log: Logger):
 	const previous = startAttemptOf(targetId);
 	if (previous?.phase === "unconfirmed" && previous.stepId) {
 		// The earlier run may still be on the broker: it is cancelled before anything is launched again.
+		// The cancel goes to the hook that run was dispatched to (a standalone step has its own).
+		const held = getStep(previous.stepId);
+		const hook = held ? stepTarget(held, planner) : planner;
 		setStartAttemptPhase(targetId, "cancelling");
-		const answer = await abortAwbRun(planner.hookUrl, planner.secret, previous.stepId, log);
-		if (!CANCELLED_ANSWERS.has(answer.result)) {
-			setStartAttemptPhase(targetId, "unconfirmed", { stepId: previous.stepId, cause: previous.cause });
-			throw new PlannerLaunchUnconfirmed(
-				`The broker did not confirm that the earlier run was cancelled (${answer.result}). Nothing was launched.`,
-			);
+		const answer = await abortAwbRun(hook.hookUrl, hook.secret, previous.stepId, log);
+		const after = startAttemptOf(targetId);
+		if (after?.phase === "cancelling") {
+			if (!CANCELLED_ANSWERS.has(answer.result)) {
+				setStartAttemptPhase(targetId, "unconfirmed", {
+					stepId: previous.stepId,
+					cause: `the broker did not confirm that the earlier run was cancelled (${answer.result})`,
+				});
+				throw new PlannerLaunchUnconfirmed(
+					`The broker did not confirm that the earlier run was cancelled (${answer.result}). Nothing was launched.`,
+				);
+			}
+			// Its run is gone: the step it held goes back as it was, and the planner with it.
+			rollBackStartAttempt(planner.id, previous.plan, previous.stepId);
+		} else if (after?.phase === "failed" || after?.phase === "unconfirmed") {
+			// Another launch of this planner was refused or stayed unconfirmed meanwhile: its answer is this one's.
+			throw after.phase === "failed"
+				? new PlannerLaunchFailed(`The planner's first step did not start (${after.cause ?? "no reason recorded"}). Nothing was launched.`)
+				: new PlannerLaunchUnconfirmed(`The planner's first step may have reached the broker (${after.cause ?? "no reason recorded"}). Nothing was launched.`);
 		}
-		// Its run is gone: the step it held goes back as it was, and the planner with it.
-		rollBackStartAttempt(planner.id, previous.plan, previous.stepId);
+		// Otherwise the earlier run reported in while the cancel was asked: it is followed (the Target
+		// is active and the planner goes on), and nothing is launched here.
 	}
 	clearStartAttempt(targetId);
 	planner = getWorkflow(planner.id) as Workflow;
@@ -349,28 +405,25 @@ async function launchAndActivate(targetId: string, cfg: HubConfig, log: Logger):
 	if (launch) {
 		const ticked = steps.filter((s) => s.status === "pending" && s.selected).sort((a, b) => a.orderIndex - b.orderIndex);
 		if (ticked.length === 0) throw new PlannerLaunchFailed("No pending step is ticked. Nothing was launched.");
-		const plan: StartPlan = {
-			stepIds: ticked.map((s) => s.id),
-			preStatus: planner.status,
-			selection: steps.map((s) => ({ stepId: s.id, selected: s.selected })),
-		};
+		const plan: StartPlan = { stepIds: ticked.map((s) => s.id), preStatus: planner.status };
 		beginStartAttempt(targetId, plan, ticked[0].id);
 		let failure: string | null = null;
 		try {
 			// The planner's own Start, with the ticks as they are: its context and the ticked pending steps.
-			await startWorkflow(planner.id, cfg, log, plan.stepIds);
+			// The finished steps keep the ticks they have, so the launch changes no tick.
+			const kept = steps.filter((s) => s.status !== "pending" && s.selected).map((s) => s.id);
+			await startWorkflow(planner.id, cfg, log, [...plan.stepIds, ...kept]);
 		} catch (err) {
 			failure = err instanceof Error ? err.message : String(err);
 		}
 		let attempt = startAttemptOf(targetId);
 		if (attempt?.phase === "starting") {
-			// Nothing reached the broker: the planner goes back, and the launch is refused.
+			// Nothing reached the broker: the planner goes back, and the launch is refused (the log entry is written by setStartAttemptPhase).
 			rollBackStartAttempt(planner.id, plan, ticked[0].id);
 			setStartAttemptPhase(targetId, "failed", { cause: failure ?? "the launch was called off" });
 			attempt = startAttemptOf(targetId);
 		}
 		if (attempt?.phase === "failed") {
-			recordTargetLog(targetId, null, "fail", `Start refused: ${attempt.cause ?? "no reason recorded"}`, now());
 			throw new PlannerLaunchFailed(
 				`The planner's first step did not start (${attempt.cause ?? "no reason recorded"}). Nothing was launched, and the planner is as it was.`,
 			);
@@ -386,6 +439,8 @@ async function launchAndActivate(targetId: string, cfg: HubConfig, log: Logger):
 	// Accepted: the broker took the launch, or a quota wait holds it, or nothing had to be launched.
 	const activated = getTarget(targetId)?.status === "draft";
 	if (activated) updateTarget(targetId, { status: "active" });
+	// The Target is active now: a restart must not activate it again once the operator has set it back.
+	markAttemptLaunched(targetId);
 	recordTargetLog(
 		targetId,
 		null,
@@ -419,7 +474,8 @@ export function installTargetStart(cfg: HubConfig, log: Logger): void {
 // has reopened the run: the Target goes active, as a Start that succeeded would make it.
 setLaunchFollowListener((targetId) => {
 	const target = getTarget(targetId);
-	if (!target) return;
+	// An archived Target is not activated by a late callback; its attempt is closed all the same.
+	if (!target || target.archivedAt !== null) return;
 	const activated = target.status === "draft";
 	if (activated) updateTarget(targetId, { status: "active" });
 	recordTargetLog(targetId, null, "wake", "Target started → planner (the earlier launch reported in)", now());
@@ -428,6 +484,17 @@ setLaunchFollowListener((targetId) => {
 			startRuntime?.log(`target ${targetId}: wake delivery failed: ${String(err)}`, "warning"),
 		);
 	}
+});
+
+// A planner's Start attempt stopped holding its Target's wakes (the launch it made was taken, or a
+// failed or unconfirmed attempt was superseded by the planner's own work): the wakes that waited go on.
+// A launch of Start Target itself delivers them when it ends (launchAndActivate), so it is skipped here.
+setAttemptSettledListener((workflowId) => {
+	const targetId = targetIdOfPlanner(workflowId);
+	if (!targetId || claims.has(targetId) || !startRuntime) return;
+	void deliverPendingWakes(targetId, startRuntime).catch((err: unknown) =>
+		startRuntime?.log(`target ${targetId}: wake delivery failed: ${String(err)}`, "warning"),
+	);
 });
 
 /**
@@ -452,6 +519,7 @@ export function resolveStartAttemptsAtBoot(log: Logger): number {
 				log(`target ${targetId}: activated after a restart (its launch was accepted)`, "warning");
 				resolved++;
 			}
+			markAttemptLaunched(targetId);
 			continue;
 		}
 		if (attempt.phase !== "starting" && attempt.phase !== "cancelling") continue;
@@ -461,19 +529,11 @@ export function resolveStartAttemptsAtBoot(log: Logger): number {
 			const cause = "the hub restarted while the launch was in flight";
 			if (attempt.stepId) completeStep(attempt.stepId, { ok: false, error: cause });
 			setStartAttemptPhase(targetId, "unconfirmed", { cause });
-			recordTargetLog(
-				targetId,
-				null,
-				"fail",
-				"Start: the hub restarted while the launch was in flight. The broker may have the run: the next Start asks it to cancel that run before launching again.",
-				now(),
-			);
 			log(`target ${targetId}: start attempt unconfirmed after a restart`, "warning");
 		} else {
 			const cause = "the hub restarted before the launch was sent";
 			if (planner) rollBackStartAttempt(attempt.plannerWorkflowId, attempt.plan, attempt.stepId);
 			setStartAttemptPhase(targetId, "failed", { cause });
-			recordTargetLog(targetId, null, "fail", "Start refused: the hub restarted before the launch was sent. Nothing was launched.", now());
 			log(`target ${targetId}: start attempt refused after a restart`, "warning");
 		}
 		resolved++;

@@ -168,6 +168,7 @@ test("Targets CRUD: create, list, detail, update and validation", async () => {
 		"queuedWakes",
 		"releaseTagPattern",
 		"releases",
+		"start",
 		"status",
 		"updatedAt",
 		"workdirs",
@@ -454,6 +455,7 @@ test("releases, log and planner pause/resume", async () => {
 		links: [{ label: "PR", url: "https://example.com/pr/1" }],
 	});
 	assert.equal(release.status, 201, release.text);
+	assert.ok(Object.hasOwn(release.json.target, "start"), "every route that answers a Target's detail carries its start field");
 	assert.equal(release.json.release.version, "v0.1.0");
 	assert.equal(release.json.release.milestoneId, ids.M1);
 	assert.deepEqual(release.json.release.links, [{ label: "PR", url: "https://example.com/pr/1" }]);

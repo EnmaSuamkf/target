@@ -158,35 +158,48 @@ export function markStepRunStarted(stepId: string, token: string): void {
  * at once, so the check can arrive before the hub has marked the step `queued`:
  * a step in this set is in flight even while it still reads `pending`.
  */
-const dispatchesInFlight = new Set<string>();
+const dispatchesInFlight = new Map<string, number>();
 
+/**
+ * Counted per step: a judge pass can be dispatched while the exec dispatch of the
+ * same step still waits for its answer, and each dispatch ends on its own.
+ */
 export function markDispatchInFlight(stepId: string): void {
-	dispatchesInFlight.add(stepId);
-	runsReportedIn.delete(stepId);
+	dispatchesInFlight.set(stepId, (dispatchesInFlight.get(stepId) ?? 0) + 1);
 }
 
 /**
  * The runs whose callbacks (`started` or `result`) arrived while their dispatch was
- * still waiting for the hook's answer. The answer that comes later does not fail
- * such a step: the broker took the run (runner.ts). Reset by the next dispatch.
+ * still waiting for the hook's answer, keyed by step and run token. The answer that
+ * comes later does not fail such a step: the broker took that run (runner.ts).
  */
 const runsReportedIn = new Set<string>();
 
-/** A run of this step reported in while its dispatch waits (workflow.ts `acceptInFlightRun`). */
-export function noteRunReportedIn(stepId: string): void {
-	runsReportedIn.add(stepId);
+function runKey(stepId: string, tokenHash: string): string {
+	return `${stepId}\n${tokenHash}`;
 }
 
-export function runReportedIn(stepId: string): boolean {
-	return runsReportedIn.has(stepId);
+/** A run of this step, with this token, reported in while its dispatch waits (workflow.ts `acceptInFlightRun`). */
+export function noteRunReportedIn(stepId: string, tokenHash: string): void {
+	runsReportedIn.add(runKey(stepId, tokenHash));
 }
 
-export function clearDispatchInFlight(stepId: string): void {
-	dispatchesInFlight.delete(stepId);
+/**
+ * Ends one dispatch of `stepId` once its answer is handled. True when the run of
+ * THIS dispatch (its token) reported in while the answer was out.
+ */
+export function endDispatch(stepId: string, tokenHash: string): boolean {
+	const left = (dispatchesInFlight.get(stepId) ?? 0) - 1;
+	if (left > 0) dispatchesInFlight.set(stepId, left);
+	else dispatchesInFlight.delete(stepId);
+	const key = runKey(stepId, tokenHash);
+	const reported = runsReportedIn.has(key);
+	runsReportedIn.delete(key);
+	return reported;
 }
 
 export function isDispatchInFlight(stepId: string): boolean {
-	return dispatchesInFlight.has(stepId);
+	return (dispatchesInFlight.get(stepId) ?? 0) > 0;
 }
 
 /**

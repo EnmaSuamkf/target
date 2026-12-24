@@ -168,9 +168,12 @@ export interface StartButtonView {
 	alert: { tone: "error" | "warn"; text: string; at: string; when: string } | null;
 }
 
-/** The tooltip wording of a missing permission: the same as hooks/usePermissions.ts `requires`. */
-function requiresTitle(ids: readonly string[]): string {
-	return ids.length === 1 ? `Requires ${ids[0]}` : `Requires ${ids.join(" or ")}`;
+/**
+ * The tooltip wording of missing permissions: the same as hooks/usePermissions.ts `requires` for one.
+ * Several are joined with "and" when the route needs all of them (Start Target does), else "or".
+ */
+function requiresTitle(ids: readonly string[], joiner: "and" | "or"): string {
+	return ids.length === 1 ? `Requires ${ids[0]}` : `Requires ${ids.join(` ${joiner} `)}`;
 }
 
 /**
@@ -198,7 +201,8 @@ export function startButtonView(input: StartButtonInput): StartButtonView {
 	if (!input.granted.execute) missing.push(START_PERMISSIONS[1]);
 	const starting = input.requesting || start.state === "starting";
 	const blocked = start.state === "blocked";
-	const denied = missing.length > 0 ? requiresTitle(missing) : null;
+	// The route needs both permissions (requireAllPermissions): a missing one is named, and both when both are missing.
+	const denied = missing.length > 0 ? requiresTitle(missing, "and") : null;
 
 	return {
 		visible: true,

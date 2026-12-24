@@ -73,6 +73,7 @@ import {
 	startAttemptOfPlanner,
 	startAttemptOfStep,
 	watchMilestones,
+	type StartAttempt,
 	type StartPlan,
 	type Target,
 } from "./targets-store.ts";
@@ -208,7 +209,6 @@ import {
 	setPendingReport,
 	setRecoveryTokenHash,
 	setStepInterrupted,
-	setStepSelected,
 	unmarkReportsDelivered,
 } from "./db.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
@@ -4865,6 +4865,7 @@ async function startCommandStep(step: Step, workflow: Workflow, cfg: HubConfig, 
 		max_retries: started.maxRetries,
 	});
 	writeStatusMd(workflow.id);
+	commandStarted(workflow.id);
 
 	const entry: CommandRun = { controller: new AbortController(), abortRequested: false, done: Promise.resolve() };
 	commandRuns.set(step.id, entry);
@@ -5430,6 +5431,7 @@ async function launchEngineStep(next: Step, workflow: Workflow, cfg: HubConfig, 
 				return launching;
 			},
 		});
+	const before = startAttemptOfPlanner(workflowId);
 	beforeAttemptDispatch(workflowId, next);
 	let launch: LaunchOutcome;
 	try {
@@ -5440,13 +5442,17 @@ async function launchEngineStep(next: Step, workflow: Workflow, cfg: HubConfig, 
 		throw err;
 	}
 	afterAttemptDispatch(workflowId, next.id, launch, log);
-	if (launch === "cancelled" && getStep(next.id)?.selected === false && getWorkflow(workflowId)?.status === "running") {
-		// Deselected while its quota was read: the engine carries on with what is still selected.
-		await advance(workflowId, cfg, log);
+	if (launch === "cancelled") {
+		// Called off before anything was sent. Deselected while its quota was read, the engine
+		// carries on with what is still selected; then the attempt is settled (see below).
+		if (getStep(next.id)?.selected === false && getWorkflow(workflowId)?.status === "running") {
+			await advance(workflowId, cfg, log);
+		}
+		settleCalledOffLaunch(workflowId, next.id, before, log);
+		writeStatusMd(workflowId);
 		return;
 	}
-	if (launch === "deferred" || launch === "cancelled") {
-		settleStrandedAttempt(workflowId, log, "the launch was called off");
+	if (launch === "deferred") {
 		writeStatusMd(workflowId);
 		return;
 	}
@@ -5493,28 +5499,47 @@ function reportDispatchFailure(step: Step): void {
 export function acceptInFlightRun(stepId: string): void {
 	if (!isDispatchInFlight(stepId)) return;
 	const step = getStep(stepId);
-	if (step?.status === "pending") markStepQueued(stepId);
-	noteRunReportedIn(stepId);
+	if (!step) return;
+	// The run is the one the step's current token names (the callback was checked against it).
+	if (step.status === "pending") markStepQueued(stepId, step.manualRun);
+	noteRunReportedIn(stepId, hashRunToken(step.callbackToken));
 }
 
-/** A planner step is about to be dispatched: an open attempt (after the context) is in flight again. */
+/** Planners whose Start attempt a planner's own dispatch superseded: their held wakes are released after it. */
+const supersededAttempts = new Set<string>();
+
+/**
+ * A planner step is about to be dispatched. An attempt the Start made and the broker
+ * took (`accepted`, `launched`) is in flight again. A refused or unconfirmed one is
+ * superseded: the planner's own work goes on without it, so it is closed (an
+ * unconfirmed run is not cancelled by this; only a Start Target asks the broker to).
+ */
 function beforeAttemptDispatch(workflowId: string, step: Step): void {
 	const attempt = startAttemptOfPlanner(workflowId);
-	if (attempt?.phase === "accepted") setStartAttemptPhase(attempt.targetId, "starting", { stepId: step.id, cause: null });
+	if (!attempt) return;
+	if (attempt.phase === "accepted" || attempt.phase === "launched") {
+		setStartAttemptPhase(attempt.targetId, "starting", { stepId: step.id, cause: null });
+	} else if (attempt.phase === "failed" || attempt.phase === "unconfirmed") {
+		clearStartAttempt(attempt.targetId);
+		supersededAttempts.add(workflowId);
+	}
 }
 
 /** A planner step's dispatch came to `launch`: the attempt takes the answer. */
 function afterAttemptDispatch(workflowId: string, stepId: string, launch: LaunchOutcome, log: Logger): void {
+	const superseded = supersededAttempts.delete(workflowId);
 	const attempt = startAttemptOfPlanner(workflowId);
-	if (!attempt || attempt.phase !== "starting") return;
 	const step = getStep(stepId);
-	if (launch === "dispatched" || launch === "deferred") {
+	if (attempt?.phase === "starting" && (launch === "dispatched" || launch === "deferred")) {
 		// Taken, or held by a quota wait: launched. The context is the first of the
-		// launch; the first real step closes the attempt.
+		// launch; the first real step closes the attempt. Wakes held meanwhile go on.
 		if (step?.kind === "context") setStartAttemptPhase(attempt.targetId, "accepted", { stepId });
 		else clearStartAttempt(attempt.targetId);
+		attemptSettled(workflowId);
 		return;
 	}
+	if (superseded) attemptSettled(workflowId);
+	if (!attempt || attempt.phase !== "starting") return;
 	if (launch === "failed") {
 		// Certainly not taken: the step goes back to pending, and the planner with it.
 		const cause = step?.error ?? "the hook refused it";
@@ -5547,15 +5572,54 @@ function settleStrandedAttempt(workflowId: string, log: Logger, why: string): vo
 
 /**
  * Puts a planner back as a Start attempt found it: the failed steps of its plan
- * are pending again, each step's tick and the planner's status are as they were.
- * Steps that ran are never touched.
+ * are pending again, and the planner's status is as it was. Steps that ran are
+ * never touched. Ticks are not touched either: the launch keeps every tick as it
+ * is (target-start.ts), so a tick the operator changed since is the operator's.
  */
 export function rollBackStartAttempt(workflowId: string, plan: StartPlan, stepId: string | null = null): void {
 	for (const id of new Set([...plan.stepIds, ...(stepId ? [stepId] : [])])) resetFailedStepToPending(id);
-	for (const entry of plan.selection) setStepSelected(entry.stepId, entry.selected);
 	const workflow = getWorkflow(workflowId);
 	if (workflow && workflow.status !== plan.preStatus) setWorkflowStatus(workflowId, plan.preStatus);
 	writeStatusMd(workflowId);
+}
+
+/**
+ * A launch the engine called off before anything was sent. The attempt it left in
+ * `starting` goes back to what it was before that dispatch: a context already taken
+ * stays taken (the attempt is `accepted`, or `launched` once its Target is active);
+ * otherwise the launch is refused and the planner is put back.
+ */
+function settleCalledOffLaunch(workflowId: string, stepId: string, before: StartAttempt | null, log: Logger): void {
+	const attempt = startAttemptOfPlanner(workflowId);
+	if (!attempt || attempt.phase !== "starting" || attempt.stepId !== stepId || launchesInFlight.has(workflowId)) return;
+	if (before && (before.phase === "accepted" || before.phase === "launched")) {
+		setStartAttemptPhase(attempt.targetId, before.phase, { stepId: before.stepId });
+		log(`workflow ${workflowId}: the launch of step ${stepId} was called off; the launch already taken stands`, "warning");
+		return;
+	}
+	settleStrandedAttempt(workflowId, log, "the launch was called off");
+}
+
+let attemptSettledListener: ((workflowId: string) => void) | null = null;
+
+/** target-start.ts registers this: a planner's Start attempt stopped holding its Target's wakes, so they may go on. */
+export function setAttemptSettledListener(listener: ((workflowId: string) => void) | null): void {
+	attemptSettledListener = listener;
+}
+
+function attemptSettled(workflowId: string): void {
+	attemptSettledListener?.(workflowId);
+}
+
+/**
+ * The planner's pipeline started (a command step): the work has begun, so an open Start
+ * attempt is taken as launched, and a refused or unconfirmed one is superseded.
+ */
+function commandStarted(workflowId: string): void {
+	const attempt = startAttemptOfPlanner(workflowId);
+	if (!attempt || attempt.phase === "cancelling") return;
+	clearStartAttempt(attempt.targetId);
+	attemptSettled(workflowId);
 }
 
 let launchFollowListener: ((targetId: string) => void) | null = null;
@@ -5577,7 +5641,9 @@ export function followUnconfirmedLaunch(stepId: string): boolean {
 	if (!attempt) return false;
 	if (!reopenFailedStepForFollow(stepId, new Date().toISOString())) return false;
 	clearStartAttempt(attempt.targetId);
-	if (getWorkflow(attempt.plannerWorkflowId)?.status !== "running") setWorkflowStatus(attempt.plannerWorkflowId, "running");
+	// The run goes on, but an operator's pause since the launch still holds the planner.
+	const status = getWorkflow(attempt.plannerWorkflowId)?.status;
+	if (status !== "running" && status !== "paused") setWorkflowStatus(attempt.plannerWorkflowId, "running");
 	writeStatusMd(attempt.plannerWorkflowId);
 	launchFollowListener?.(attempt.targetId);
 	return true;

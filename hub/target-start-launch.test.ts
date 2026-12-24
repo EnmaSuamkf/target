@@ -32,8 +32,8 @@ const { dispatchFailureKind, dispatchTiming } = await import("./runner.ts");
 const TIME_LIMIT_IN_USE = dispatchTiming.timeoutMs;
 dispatchTiming.timeoutMs = 200;
 
-const { getStep, getWorkflow, insertStep, insertWorkflow, listSteps, open } = await import("./db.ts");
-const { onStepResult, setConversationContext, startWorkflow } = await import("./workflow.ts");
+const { getStep, getWorkflow, insertStep, insertWorkflow, listSteps, open, rotateStepCallbackToken, setStepSelected } = await import("./db.ts");
+const { acceptInFlightRun, onStepResult, pauseWorkflow, rollBackStartAttempt, setConversationContext, startWorkflow } = await import("./workflow.ts");
 const { createServer } = await import("./server.ts");
 const { loadConfig } = await import("./config.ts");
 const {
@@ -41,6 +41,7 @@ const {
 	createTarget,
 	getTarget,
 	listTargetLog,
+	recordTargetLog,
 	setStartAttemptPhase,
 	setTargetPlanner,
 	startAttemptOf,
@@ -49,11 +50,16 @@ const {
 const {
 	PlannerLaunchFailed,
 	PlannerLaunchUnconfirmed,
+	TargetStartBlocked,
 	installTargetStart,
 	resolveStartAttemptsAtBoot,
 	startStateOf,
 	startTarget,
 } = await import("./target-start.ts");
+const { endDispatch, hashRunToken, isDispatchInFlight, markDispatchInFlight, noteRunReportedIn } = await import("./quota-preflight.ts");
+const { queueOperatorNoteWake, whenTargetWakesIdle } = await import("./target-wake.ts");
+const { insertPipeline } = await import("./pipeline-store.ts");
+const { standaloneHookName } = await import("./awb.ts");
 
 const cfg = loadConfig();
 const silent = () => {};
@@ -69,6 +75,11 @@ let abortReply: { status: number; body: unknown } = { status: 200, body: { resul
 /** Every dispatch and cancel the broker received, in order. */
 const events: string[] = [];
 const dispatched: { jobId: string; sessionId: string | null; answer: Answer }[] = [];
+/** The URL of every cancel the broker received (the hook it was sent to). */
+const aborts: string[] = [];
+/** While set, a cancel's answer is held until the test gives it. */
+let abortHold = false;
+const heldAborts: http.ServerResponse[] = [];
 /** The dispatches the broker holds: their answers never come (the response is kept open). */
 const held: http.ServerResponse[] = [];
 
@@ -89,6 +100,11 @@ const broker = http.createServer((req, res) => {
 		const parsed = parseBody(body);
 		if (req.url?.endsWith("/abort")) {
 			events.push(`cancel ${String(parsed.jobId)}`);
+			aborts.push(req.url);
+			if (abortHold) {
+				heldAborts.push(res);
+				return;
+			}
 			res.writeHead(abortReply.status, { "content-type": "application/json" });
 			res.end(JSON.stringify(abortReply.body));
 			return;
@@ -125,6 +141,7 @@ const hubUrl = `http://127.0.0.1:${(hubServer.address() as { port: number }).por
 
 test.after(() => {
 	for (const res of held) res.destroy();
+	for (const res of heldAborts) res.destroy();
 	hubServer.close();
 	broker.closeAllConnections();
 	broker.close();
@@ -212,7 +229,6 @@ function planFor(wf: string): StartPlan {
 	return {
 		stepIds: ticked.map((s) => s.id),
 		preStatus: getWorkflow(wf)?.status ?? "draft",
-		selection: steps.map((s) => ({ stepId: s.id, selected: s.selected })),
 	};
 }
 
@@ -277,7 +293,7 @@ test("a stopped broker refuses the launch: 502, the planner as it was, state fai
 	open().prepare("UPDATE workflows SET hook_url = ? WHERE id = ?").run(liveHook, planner);
 	const outcome = await startTarget(target, cfg, silent);
 	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
-	assert.equal(startAttemptOf(target)?.phase, "accepted", "the failure is cleared; the attempt stays open until the first real step is taken");
+	assert.equal(startAttemptOf(target)?.phase, "launched", "the failure is cleared; the attempt stays open until the first real step is taken");
 	assert.deepEqual(accepted(planner), [contextOf(planner).id]);
 	await runUntilIdle(planner, "conv-stopped");
 	const stepNamed = (text: string) => listSteps(planner).find((s) => s.description === text) as Step;
@@ -310,7 +326,7 @@ test("a broker that answers an error refuses the launch the same way", async () 
 	const outcome = await startTarget(target, cfg, silent);
 	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
 	assert.equal(accepted(planner).length, 1);
-	assert.equal(startAttemptOf(target)?.phase, "accepted", "the failure is cleared; the first real step closes the attempt");
+	assert.equal(startAttemptOf(target)?.phase, "launched", "the failure is cleared; the first real step closes the attempt");
 });
 
 test("an active Target stays active after a refused launch", async () => {
@@ -459,7 +475,7 @@ for (const reply of ["not_running", "killed", "cancelled_queued"] as const) {
 			[`dispatch ${held} hold`, `cancel ${held}`, `dispatch ${held} accept`],
 			"held, cancelled, then launched once",
 		);
-		assert.equal(startAttemptOf(target)?.phase, "accepted", "launched; open until the first real step is taken");
+		assert.equal(startAttemptOf(target)?.phase, "launched", "open until the first real step is taken");
 		assert.equal(await callback(held, "started", { started: true }, oldToken), 401, "the old run's token is void");
 	});
 }
@@ -546,7 +562,7 @@ test("a hub killed while its launch waits for the broker: the boot leaves it unc
 	const outcome = await startTarget(target, cfg, silent);
 	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
 	assert.deepEqual(accepted(planner), [context.id]);
-	assert.equal(startAttemptOf(target)?.phase, "accepted");
+	assert.equal(startAttemptOf(target)?.phase, "launched");
 });
 
 test("a hub that stops after the broker took the context, before the Target was made active: the boot activates it, and launches nothing", async () => {
@@ -642,4 +658,292 @@ test("a run that reports in while its dispatch still waits for the hook is taken
 		dispatchTiming.timeoutMs = limit;
 		answer = "accept";
 	}
+});
+
+// --- review fixes: what a late answer, a cancel in progress, or the planner's own work does -----
+
+/** Gives the newest dispatch the broker holds its answer, as a late answer would (the held ones are the test's). */
+function answerHeldDispatch(status: number, body: unknown): void {
+	const res = held.pop();
+	if (!res) throw new Error("no dispatch is held");
+	res.writeHead(status, { "content-type": "application/json" });
+	res.end(JSON.stringify(body));
+}
+
+/** Gives the newest cancel the broker holds its answer. */
+function answerHeldAbort(body: unknown): void {
+	const res = heldAborts.pop();
+	if (!res) throw new Error("no cancel is held");
+	res.writeHead(200, { "content-type": "application/json" });
+	res.end(JSON.stringify(body));
+}
+
+test("a result that arrives while a new Start asks the broker to cancel is followed: nothing is launched again", async () => {
+	answer = "hold";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T result during cancel", planner);
+	await assert.rejects(startTarget(target, cfg, silent), PlannerLaunchUnconfirmed);
+	answer = "accept";
+	const context = contextOf(planner);
+	const cancelsBefore = heldAborts.length;
+	abortHold = true;
+	let second: Promise<{ started: boolean; activated: boolean }> | null = null;
+	try {
+		second = startTarget(target, cfg, silent).then((o) => ({ started: o.started, activated: o.activated }));
+		await waitFor(() => heldAborts.length === cancelsBefore + 1, 2_000);
+		assert.equal(startAttemptOf(target)?.phase, "cancelling", "the cancel is under way");
+		// The run finishes while the broker is asked to cancel it: its result is taken, not dropped.
+		assert.equal(await callback(context.id, "result", { ok: true, result: "READY", session_id: "conv-cancel" }), 200);
+	} finally {
+		abortHold = false;
+	}
+	answerHeldAbort({ result: "not_running" });
+	assert.deepEqual(await second, { started: false, activated: false }, "the run was followed: this Start launched nothing");
+	await settle();
+	assert.equal(getStep(context.id)?.status, "done", "the result was taken");
+	assert.equal(getTarget(target)?.status, "active");
+	assert.equal(startAttemptOf(target), null);
+	assert.equal(dispatchedFor(planner).filter((d) => d.jobId === context.id).length, 1, "the context was dispatched once, never again");
+	const next = listSteps(planner).find((s) => s.kind !== "context") as Step;
+	assert.deepEqual(accepted(planner), [next.id], "the planner went on with its next step, once");
+});
+
+test("a planner whose step waits for its retry is at work: Start only makes the Target active", async () => {
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	open().prepare("UPDATE workflows SET status = 'running' WHERE id = ?").run(planner);
+	const step = listSteps(planner).find((s) => s.kind !== "context") as Step;
+	open().prepare("UPDATE steps SET retry_at = ? WHERE id = ?").run(new Date(Date.now() + 60_000).toISOString(), step.id);
+	const target = draftTarget("T retry wait", planner);
+	const outcome = await startTarget(target, cfg, silent);
+	assert.deepEqual([outcome.started, outcome.activated], [false, true]);
+	assert.deepEqual(dispatchedFor(planner), [], "nothing is dispatched: the retry dispatches the step itself");
+	assert.equal(getTarget(target)?.status, "active");
+});
+
+test("after a refused launch, a pause since or no step ticked any more blocks Start with its reason", async () => {
+	answer = "refuse";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T blockers after refusal", planner);
+	try {
+		await assert.rejects(startTarget(target, cfg, silent), PlannerLaunchFailed);
+	} finally {
+		answer = "accept";
+	}
+	const current = () => getTarget(target) as NonNullable<ReturnType<typeof getTarget>>;
+	assert.equal(startStateOf(current())?.state, "failed");
+
+	// The operator pauses the planner after the refusal: Start says so, and refuses.
+	open().prepare("UPDATE workflows SET status = 'paused' WHERE id = ?").run(planner);
+	const paused = startStateOf(current());
+	assert.deepEqual([paused?.state, paused?.reason], ["blocked", "planner_workflow_paused"]);
+	await assert.rejects(startTarget(target, cfg, silent), (err: unknown) => err instanceof TargetStartBlocked && err.reason === "planner_workflow_paused");
+	open().prepare("UPDATE workflows SET status = 'draft' WHERE id = ?").run(planner);
+
+	// The operator unticks every step: nothing is left to launch, and Start says so.
+	open().prepare("UPDATE steps SET selected = 0 WHERE workflow_id = ? AND kind != 'context'").run(planner);
+	const unticked = startStateOf(current());
+	assert.deepEqual([unticked?.state, unticked?.reason], ["blocked", "nothing_selected"]);
+	await assert.rejects(startTarget(target, cfg, silent), (err: unknown) => err instanceof TargetStartBlocked && err.reason === "nothing_selected");
+	assert.equal(dispatchedFor(planner).length, 1, "the refused launch was the only dispatch");
+});
+
+test("a late callback of an unconfirmed launch does not restart a planner the operator has paused since", async () => {
+	answer = "hold";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T paused late", planner);
+	await assert.rejects(startTarget(target, cfg, silent), PlannerLaunchUnconfirmed);
+	answer = "accept";
+	const context = contextOf(planner);
+	pauseWorkflow(planner);
+	assert.equal(await callback(context.id, "started", { started: true }), 200);
+	await settle();
+	assert.equal(getWorkflow(planner)?.status, "paused", "the operator's pause holds");
+	assert.equal(getTarget(target)?.status, "active", "the run it followed activates the Target");
+	assert.equal(dispatchedFor(planner).length, 1, "nothing was launched while the planner is paused");
+});
+
+test("a Target set back to draft after its launch was taken stays draft at the next boot", async () => {
+	answer = "accept";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T launched, set back", planner);
+	const outcome = await startTarget(target, cfg, silent);
+	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
+	assert.equal(startAttemptOf(target)?.phase, "launched", "launched: the Target is active and the first real step is open");
+	updateTarget(target, { status: "draft" });
+	resolveStartAttemptsAtBoot(silent);
+	assert.equal(getTarget(target)?.status, "draft", "the boot does not activate a Target whose launch was already taken");
+	assert.equal(startAttemptOf(target)?.phase, "launched");
+});
+
+test("an unconfirmed launch is written to the Target's log once; a later launch that goes through adds no failure", async () => {
+	answer = "hold";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T log unconfirmed", planner);
+	await assert.rejects(startTarget(target, cfg, silent), PlannerLaunchUnconfirmed);
+	const failures = () => listTargetLog(target).filter((e) => e.kind === "fail");
+	assert.equal(failures().length, 1, "the unconfirmed launch is in the log");
+	assert.match(failures()[0].message, /^Start unconfirmed: /);
+	answer = "accept";
+	abortReply = { status: 200, body: { result: "not_running" } };
+	try {
+		assert.equal((await startTarget(target, cfg, silent)).started, true);
+	} finally {
+		abortReply = { status: 200, body: { result: "not_running" } };
+	}
+	assert.equal(failures().length, 1, "a launch that goes through adds no failure entry");
+});
+
+test("a refused launch puts the pending steps back, but keeps a tick the operator changed since the click", () => {
+	const planner = plannerOn(liveHook, ["plan the first milestone", "launch the second step"]);
+	const plan = planFor(planner);
+	const [first, second] = listSteps(planner).filter((s) => s.kind !== "context");
+	// The operator unticks the second step after the click; the first one was refused.
+	setStepSelected(second.id, false);
+	open().prepare("UPDATE steps SET status = 'failed', error = 'refused' WHERE id = ?").run(first.id);
+	rollBackStartAttempt(planner, plan, first.id);
+	assert.equal(getStep(first.id)?.status, "pending", "the refused step is pending again");
+	assert.equal(getStep(second.id)?.selected, false, "the operator's untick stands: the launch does not tick the step back");
+});
+
+test("the dispatch bookkeeping is per dispatch: another dispatch of the step does not end this one, nor drop its reported-in run", () => {
+	const stepId = "bookkeeping-step-1";
+	markDispatchInFlight(stepId); // the exec dispatch
+	markDispatchInFlight(stepId); // a judge pass of the same step
+	noteRunReportedIn(stepId, "exec-token");
+	assert.equal(endDispatch(stepId, "judge-token"), false, "the judge dispatch had no run of its own reported in");
+	assert.equal(isDispatchInFlight(stepId), true, "the exec dispatch is still in flight");
+	assert.equal(endDispatch(stepId, "exec-token"), true, "the exec dispatch's run reported in, so the time limit does not fail it");
+	assert.equal(isDispatchInFlight(stepId), false);
+});
+
+test("a run that reports in before its dispatch answered keeps a ▶ run's manual flag", () => {
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const step = listSteps(planner).find((s) => s.kind !== "context") as Step;
+	open().prepare("UPDATE steps SET is_manual_run = 1 WHERE id = ?").run(step.id);
+	const runToken = rotateStepCallbackToken(step.id) ?? "";
+	markDispatchInFlight(step.id);
+	acceptInFlightRun(step.id);
+	const queued = getStep(step.id);
+	assert.equal(queued?.status, "queued");
+	assert.equal(queued?.manualRun, true, "the callback does not turn the ▶ run into an engine run");
+	assert.equal(endDispatch(step.id, hashRunToken(runToken)), true);
+});
+
+test("the planner's own Start takes over a refused launch: the attempt closes, and the wakes held meanwhile go on", async () => {
+	const stopped = `http://127.0.0.1:${await closedPort()}/hook/start-d2`;
+	const planner = plannerOn(stopped, ["plan the first milestone"]);
+	const target = draftTarget("T page start supersedes", planner);
+	updateTarget(target, { status: "active" });
+	await assert.rejects(startTarget(target, cfg, silent), PlannerLaunchFailed);
+	assert.equal(startStateOf(getTarget(target) as NonNullable<ReturnType<typeof getTarget>>)?.state, "failed");
+
+	// A refused launch holds the Target's wakes: a note waits.
+	queueOperatorNoteWake(target, recordTargetLog(target, null, "operator", "a note while the launch failed"));
+	await whenTargetWakesIdle();
+	await settle();
+	assert.equal(listTargetLog(target).filter((e) => e.kind === "wake" && e.message.startsWith("operator note")).length, 0, "held while the launch is refused");
+
+	// The broker is back and the planner's own Start launches it.
+	open().prepare("UPDATE workflows SET hook_url = ? WHERE id = ?").run(liveHook, planner);
+	const pending = listSteps(planner).filter((s) => s.status === "pending" && s.selected).map((s) => s.id);
+	await startWorkflow(planner, cfg, silent, pending);
+	assert.equal(startAttemptOf(target), null, "the planner's own launch took the attempt over");
+	assert.notEqual(startStateOf(getTarget(target) as NonNullable<ReturnType<typeof getTarget>>)?.state, "failed");
+	await whenTargetWakesIdle();
+	await settle();
+	assert.ok(
+		listTargetLog(target).some((e) => e.kind === "wake" && e.message.startsWith("operator note")),
+		"the held wake went on once the attempt was closed",
+	);
+});
+
+test("a wake that arrives while the first real step is being dispatched goes on once that launch is taken", async () => {
+	answer = "accept";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	const target = draftTarget("T wake during dispatch", planner);
+	const outcome = await startTarget(target, cfg, silent);
+	assert.deepEqual([outcome.started, outcome.activated], [true, true]);
+	const context = contextOf(planner);
+	const step = listSteps(planner).find((s) => s.kind !== "context") as Step;
+	// The context's result arrives; the broker holds the first real step's dispatch.
+	const heldBefore = held.length;
+	answer = "hold";
+	let finishing: Promise<void> | null = null;
+	try {
+		finishing = onStepResult(context.id, { ok: true, result: "READY", sessionId: "conv-wake" }, cfg, silent);
+		await waitFor(() => held.length === heldBefore + 1, 2_000);
+		assert.equal(startAttemptOf(target)?.phase, "starting", "the first real step is being launched");
+		queueOperatorNoteWake(target, recordTargetLog(target, null, "operator", "a note during the launch"));
+	} finally {
+		answer = "accept";
+	}
+	await settle();
+	assert.equal(listTargetLog(target).filter((e) => e.kind === "wake" && e.message.startsWith("operator note")).length, 0, "held while the launch is under way");
+	answerHeldDispatch(200, { ok: true });
+	await finishing;
+	await whenTargetWakesIdle();
+	await settle();
+	assert.equal(getStep(step.id)?.status, "queued", "the first real step was taken");
+	assert.ok(
+		listTargetLog(target).some((e) => e.kind === "wake" && e.message.startsWith("operator note")),
+		"the wake went on once the launch was taken",
+	);
+});
+
+test("a Start whose first launch is a command step counts as launched once its command runs", async () => {
+	const pipeline = insertPipeline({ source: "name: plain\nsteps:\n  - run: echo hi\n", approve: true });
+	// A hook of its own with a workdir, so the command runs in the throwaway home.
+	const hooksFile = path.join(tmpHome, "hooks.json");
+	const hooksConfig = JSON.parse(fs.readFileSync(hooksFile, "utf8")) as { hooks: Record<string, unknown> };
+	hooksConfig.hooks["start-cmd"] = { workdir: tmpHome };
+	fs.writeFileSync(hooksFile, JSON.stringify(hooksConfig));
+	const planner = plannerOn(`http://127.0.0.1:${brokerPort}/hook/start-cmd`, [], null);
+	const command = insertStep(planner, "", { kind: "command", pipelineId: pipeline.id, pipelineInputs: {}, selected: true });
+	const target = draftTarget("T command first", planner);
+	const outcome = await startTarget(target, cfg, silent);
+	assert.deepEqual([outcome.started, outcome.activated], [true, true], "the command started: the launch goes through");
+	assert.equal(getTarget(target)?.status, "active");
+	assert.equal(startAttemptOf(target), null, "the command's start takes the attempt as launched");
+	await waitFor(() => ["done", "failed"].includes(getStep(command.id)?.status ?? ""), 15_000);
+	assert.equal(getStep(command.id)?.status, "done");
+});
+
+test("a new Start cancels an unconfirmed standalone step on the step's own hook, not the planner's", async () => {
+	answer = "accept";
+	const planner = plannerOn(liveHook, ["plan the first milestone"]);
+	// A standalone step's own hook is named after its workflow's agent: the planner gets a hook of that name.
+	const agentName = getWorkflow(planner)?.agentName as string;
+	const hooksFile = path.join(tmpHome, "hooks.json");
+	const hooksConfig = JSON.parse(fs.readFileSync(hooksFile, "utf8")) as { hooks: Record<string, unknown> };
+	hooksConfig.hooks[agentName] = { consumers: ["spawn:claude"], workdir: tmpHome };
+	fs.writeFileSync(hooksFile, JSON.stringify(hooksConfig));
+	open().prepare("UPDATE workflows SET hook_url = ? WHERE id = ?").run(`http://127.0.0.1:${brokerPort}/hook/${agentName}`, planner);
+	const target = draftTarget("T standalone cancel", planner);
+	assert.equal((await startTarget(target, cfg, silent)).activated, true, "the context launched the planner");
+	const context = contextOf(planner);
+	const step = listSteps(planner).find((s) => s.kind !== "context") as Step;
+	// The step becomes a standalone one (its own hook), and its run is held until the time limit.
+	open().prepare("UPDATE steps SET kind = 'standalone' WHERE id = ?").run(step.id);
+	answer = "hold";
+	try {
+		await onStepResult(context.id, { ok: true, result: "READY", sessionId: "conv-standalone" }, cfg, silent);
+	} finally {
+		answer = "accept";
+	}
+	assert.equal(startAttemptOf(target)?.phase, "unconfirmed", "the standalone step's launch gave no answer");
+	assert.equal(startAttemptOf(target)?.stepId, step.id);
+
+	const siblingHook = standaloneHookName(agentName, step.id);
+	abortReply = { status: 200, body: { result: "killed" } };
+	const cancelsBefore = aborts.length;
+	try {
+		const outcome = await startTarget(target, cfg, silent);
+		assert.deepEqual([outcome.started, outcome.activated], [true, false]);
+	} finally {
+		abortReply = { status: 200, body: { result: "not_running" } };
+	}
+	const sent = aborts.slice(cancelsBefore);
+	assert.equal(sent.length, 1, "one cancel was asked");
+	assert.ok(sent[0].endsWith(`/hook/${siblingHook}/abort`), `the cancel went to the standalone step's own hook, not ${sent[0]}`);
+	assert.equal(dispatchedFor(planner).filter((d) => d.jobId === step.id).length, 2, "the step was dispatched once, then launched again after the cancel");
 });

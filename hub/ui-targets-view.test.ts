@@ -342,7 +342,7 @@ test("without a permission the button is disabled, and its tooltip names the mis
 	assert.equal(startButtonView(input(start, { granted: { manage: false, execute: true } })).title, "Requires client.targets.manage");
 	assert.equal(startButtonView(input(start, { granted: { manage: true, execute: false } })).title, "Requires client.workflows.execute");
 	const both = startButtonView(input(start, { granted: NONE }));
-	assert.equal(both.title, "Requires client.targets.manage or client.workflows.execute");
+	assert.equal(both.title, "Requires client.targets.manage and client.workflows.execute");
 	for (const granted of [{ manage: false, execute: true }, { manage: true, execute: false }, NONE]) {
 		assert.equal(startButtonView(input(start, { granted })).disabled, true);
 	}
