@@ -75,7 +75,7 @@ const {
 	runStep,
 	startWorkflow,
 } = await import("./workflow.ts");
-const { getRecovery, getStep, getWorkflow, insertStep, insertWorkflow, listRecoveries, listSteps, open, overrideStepStatus, promoteQueuedToRunning } = await import("./db.ts");
+const { getRecovery, getStep, getWorkflow, insertStep, insertWorkflow, listRecoveries, listSteps, open, overrideStepStatus, promoteQueuedToRunning, setWorkflowStatus } = await import("./db.ts");
 const { getStepRunRecord } = await import("./quota-preflight.ts");
 const { dispatchStep } = await import("./runner.ts");
 const { _quotaLaunchImpl, getActiveQuotaWait } = await import("./quota-wait.ts");
@@ -236,6 +236,33 @@ test("a launch whose step was settled while its quota was read is cancelled, not
 	assert.equal(await launch, "cancelled", "the launch is cancelled, not held");
 	assert.deepEqual(heldOf(target.id, wf), [], "nothing is held for the settled step");
 	assert.equal(getStep(step.id)?.status, "done");
+	_quotaLaunchImpl.read = null;
+	saveQuotaSettings({ enabled: false });
+});
+
+test("a recovery whose workflow left recovering while its quota was read is not held by a pause that came meanwhile", async () => {
+	const { target, first } = targetFixture("recovery settled during the reading");
+	const wf = createdWorkflow("recovery settled reading", [RECOVERABLE], first.id);
+	const [step] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [step.id]);
+	await onStepResult(step.id, { ok: true, result: "wrote hello", sessionId: "s-rsr" }, cfg, silent);
+	// The recovery is decided by the judge's rejection; from here every quota reading waits to be released.
+	saveQuotaSettings({ enabled: true, thresholdPercent: 90 });
+	let release: (() => void) | undefined;
+	_quotaLaunchImpl.read = (runner) =>
+		new Promise((resolve) => {
+			release = () => resolve(quotaReading(runner as string, 10));
+		});
+	const verdict = onStepResult(step.id, { ok: true, result: REJECT("still hello"), sessionId: "s-rsr" }, cfg, silent);
+	await until(() => release !== undefined);
+	// A forced status is refused while a recovery is pending, so the status is set below the operator's path.
+	setWorkflowStatus(wf, "failed");
+	pauseTarget(target.id);
+	release?.();
+	await verdict;
+	assert.equal(listRecoveries(wf).length, 0, "no recovery row is made for a workflow that left recovering");
+	assert.deepEqual(heldOf(target.id, wf), [], "the recovery is not held either: nothing is left to launch");
+	assert.equal(getWorkflow(wf)?.status, "failed", "the workflow keeps the status the operator set");
 	_quotaLaunchImpl.read = null;
 	saveQuotaSettings({ enabled: false });
 });

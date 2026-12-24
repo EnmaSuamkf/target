@@ -7942,16 +7942,17 @@ async function beginRecovery(
 		const runtime = recoveryRuntime(workflow);
 		const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
 		const check = isPendingGate(pending) ? await pending : pending;
-		// Asked again after the reading that was awaited: a pause that came while it was read holds the recovery.
-		if (isPendingGate(pending) && heldRecoveryLaunch(step, workflow, kind, reason, log)) return;
 		if (isPendingGate(pending)) {
-			// The reading took a while: only a recovery still wanted starts.
+			// The reading took a while: only a recovery still wanted starts. This check comes before the guard,
+			// so a recovery whose step was settled meanwhile is neither launched nor held.
 			step = getStep(stepId);
 			workflow = step ? getWorkflow(step.workflowId) : null;
 			if (!step || !workflow || workflow.status !== "recovering") {
 				log(`step ${stepId} recovery not started: the workflow changed while its quota was read`, "warning");
 				return;
 			}
+			// Asked again after the reading that was awaited: a pause that came while it was read holds the recovery.
+			if (heldRecoveryLaunch(step, workflow, kind, reason, log)) return;
 		}
 		const where = `recovery of step ${stepId}, workflow ${workflow.id}`;
 		if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where), "warning");
