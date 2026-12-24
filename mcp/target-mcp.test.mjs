@@ -586,6 +586,7 @@ test("every tool that can end in a step with more privileges takes acceptBypassR
 		assert.equal(acceptBypassRisk.type, "boolean", name);
 		assert.match(acceptBypassRisk.description, /ONLY after the operator explicitly agreed/, name);
 		assert.match(acceptBypassRisk.description, /Never send it on your own initiative/, name);
+		assert.match(acceptBypassRisk.description, /only for a Target's planner in autonomous mode: a line in the operator's memory/, `${name}: the standing yes`);
 		assert.ok(!(tool.inputSchema.required ?? []).includes("acceptBypassRisk"), `${name}: optional`);
 	}
 	for (const name of [...STEP_TOOLS, ...TEMPLATE_TOOLS, "add_steps_from_template"]) {

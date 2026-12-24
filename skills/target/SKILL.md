@@ -12,7 +12,7 @@ description: >-
   and pauses or resumes it. Use when the user types /target, asks to "crear un
   target", "perseguir un objetivo", or to reach a goal across several
   milestones.
-TARGET_SKILL_VERSION: "17"
+TARGET_SKILL_VERSION: "18"
 managedBy: target
 ---
 
@@ -40,9 +40,11 @@ and abandoned Targets never wake anybody.
    template and pipeline they name with `list_templates` / `list_pipelines`.
 2. **`run-command` is forbidden** in every step, unless the operator approves
    it for that one step during this interview. The planner can never get that
-   approval later, so it never creates such a step. The same goes for
-   `acceptBypassRisk`: only the operator's explicit yes in this conversation
-   allows it, and only for what they said yes to here; the planner never sends it.
+   approval later, so it never creates such a step. `acceptBypassRisk` needs the
+   operator's explicit yes in this conversation, and only covers what they said
+   yes to here. The planner sends it only under the operator's **standing yes**:
+   a line in the memory's "Hard rules" that says that Target planners may use
+   `bypassPermissions` and accept its risk. Without that line it never sends it.
 3. **The planner never writes code.** It reads, plans, creates, edits, links,
    starts and records. Code is written by the milestone workflows.
 4. **One question at a time, each with an example** taken from the operator's
@@ -120,7 +122,12 @@ has no Targets yet: say so and stop. Then, in parallel: `read_memory` (rule 1),
    all (an older hub). The recovery effort is the same level unless the
    operator says otherwise. The permission mode comes from the memory;
    `bypassPermissions` needs the operator's explicit yes here (rule 2), and
-   that yes covers the planner workflow only.
+   that yes covers the planner workflow only. When the memory carries the
+   standing yes for planners (rule 2), recommend `bypassPermissions` for the
+   planner too: in `auto` its own CLI may refuse to create workflows that run
+   with more permissions than it has. Say in the summary whether the planner's
+   workflows will run with `bypassPermissions`, that is, any command on this
+   machine without asking.
 6. **Release tags.** One release per milestone, version `v0.<N>.0` (N = the
    milestone's position): merge the milestone's PRs in order, then tag each
    repo through the tag pipeline the memory names. Propose the pattern
@@ -219,8 +226,11 @@ On every step:
    with manualReview true, before the release step, that says what to check.
 5. add_target_note with kind "decision": one or two sentences on what you
    decided and why.
-Never use run-command. Never send acceptBypassRisk. Never write the memory.
-Never write code.
+Never use run-command. Never write the memory. Never write code. Send
+acceptBypassRisk only when a line in the memory's "Hard rules" says that Target
+planners may use bypassPermissions and accept its risk (the operator's standing
+yes), only for this Target's workflows and their standalone steps, and never
+when the instructions above are stricter. Without that line, never send it.
 ```
 
 ## 5. Wake message (written by the hub, for reference)
