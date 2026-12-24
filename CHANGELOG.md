@@ -411,6 +411,15 @@ The current version is reported by every instance to the central server (see
 
 ### Changed
 
+- **A standing yes for Target planners to use `bypassPermissions`.** A line in
+  the "Hard rules" of the memory can now say that Target planners may use
+  `bypassPermissions` and accept its risk. With it, a planner sends
+  `acceptBypassRisk` for its own milestones' workflows and their standalone
+  steps; without it, nothing changes: it never sends it. The Target's
+  instructions win when they are stricter, and the yes covers neither
+  `run-command` nor sandbox `host` in a docker workflow. Only the skills
+  (version 18), the MCP tool descriptions and the docs change; the hub still
+  asks for the flag as before. See `docs/targets.md`.
 - **Pipeline writes use `client.pipelines.*`.** On a linked hub, create, edit,
   delete, import and export of pipelines were gated by `client.workflows.manage`.
   They now use `client.pipelines.create`, `.edit`, `.delete`, `.import` and

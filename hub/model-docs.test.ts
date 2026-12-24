@@ -44,3 +44,19 @@ test("README, the four docs and the changelog describe the effort: the levels pe
 	assert.match(runners, /`--reasoning-effort <level>`/);
 	assert.match(read("CHANGELOG.md").split("## [Unreleased]")[1]!.split(/\n## \[/)[0]!, /Reasoning effort per workflow/, "the entry is under Unreleased");
 });
+
+test("acceptBypassRisk: a planner sends it only under the memory's standing yes, and every skill says the same", () => {
+	const flat = (file: string): string => read(file).replace(/\s+/g, " ");
+	for (const name of ["build-workflow", "create-workflow", "target", "target-workflows"]) {
+		const text = flat(`skills/${name}/SKILL.md`);
+		assert.match(text, /standing yes/, `${name} names it`);
+		assert.match(text, /planners may use `?bypassPermissions`? and accept its risk/, `${name}: which line counts`);
+		assert.doesNotMatch(text, /Never send acceptBypassRisk\.|\*\*Never `acceptBypassRisk`/, `${name}: no leftover of the old rule`);
+	}
+	const build = flat("skills/build-workflow/SKILL.md");
+	assert.match(build, /\*\*Without the line\*\*: never send the flag/);
+	assert.match(build, /The Target's instructions win when they are stricter/);
+	assert.match(build, /never sandbox `host` in a docker workflow, never `run-command`/);
+	assert.match(flat("skills/target/SKILL.md"), /Without that line, never send it\./, "the planner's own context keeps the default");
+	assert.match(flat("docs/targets.md"), /can run any command on the machine without asking/);
+});

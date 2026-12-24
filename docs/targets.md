@@ -238,9 +238,36 @@ plans: it creates the workflows of the next milestone (with the
 `build-workflow` skill in autonomous mode, every workflow created with
 `milestoneId`), starts them, adds, reorders or skips later milestones, records
 releases and leaves a `decision` note on every step. It never writes code,
-never uses `run-command` and never sends `acceptBypassRisk`; its brakes are the
+never uses `run-command`, and sends `acceptBypassRisk` only under the operator's
+standing yes (below); its brakes are the
 operator's memory, the Target's instructions and the Pause button. Between its
 steps it sits `completed` with no process alive: the hub **wakes** it.
+
+### The standing yes for `bypassPermissions`
+
+Creating a workflow with `bypassPermissions`, or a standalone step that asks for
+more than its workflow has, needs `acceptBypassRisk: true`, the operator's
+explicit yes. Nobody can answer a planner, so by default it never sends it and
+its workflows run in `auto` or `acceptEdits`. There a standalone review on Codex
+has no network, so it cannot comment on the pull request itself.
+
+The operator can give planners a standing yes: a line in the "Hard rules" of the
+[memory](memory.md) that says that Target planners may use `bypassPermissions`
+and accept its risk. From then on:
+
+- The planner creates its milestones' workflows with `bypassPermissions` when the
+  memory's agent settings ask for it. Their standalone steps inherit it.
+- **Their agents can run any command on the machine without asking**, in
+  workflows that start without the operator.
+- It covers the permission mode only: not sandbox `host` in a docker workflow,
+  and not `run-command`.
+- A Target whose instructions are stricter ("no bypass", `auto`) stays as it is.
+- Removing the line takes the yes back for the workflows created from then on.
+
+A planner that runs in `auto` itself may still be refused by its own CLI when it
+creates such a workflow; it then falls back and says so in the Target's log. The
+hub does not read the memory to decide: the skills and the MCP tool descriptions
+carry the rule, and the hub only checks that the flag is there.
 
 ### What wakes it
 
