@@ -11,6 +11,19 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Pause Target (hub; no button and no resume yet).** `POST /api/targets/:id/pause`
+  pauses a whole Target: nothing new starts in its planner or its linked
+  workflows, what is running finishes and its result is saved, and what would
+  have come next is held and recorded (`target_held`), so that a later resume can
+  continue it. Wakes queue in order and are not delivered; Start and ▶ answer
+  `target_paused`; the detail has `pause` (`state`, `at`, `running`, `held`); a
+  paused Target shows as `paused`, and `planner_paused` keeps meaning only the
+  planner-only pause. The route needs both `client.targets.manage` and
+  `client.workflows.execute`. **This version has no Resume Target operation and
+  no button**: a paused Target stays paused until a later version adds it, so the
+  route is not meant for a hub in use until then. Documented in
+  [`docs/targets.md`](docs/targets.md#pausing-a-target) and
+  [`docs/quota.md`](docs/quota.md#a-paused-target).
 - **Start Target.** A Target's detail has a **Start Target** button, first in
   its actions. `POST /api/targets/:id/start` launches the planner's ticked
   pending steps, in order and in the planner's own conversation, and makes the
@@ -432,6 +445,10 @@ The current version is reported by every instance to the central server (see
   [`docs/timeout-retries.md`](docs/timeout-retries.md) (Retry wait).
 
 ### Changed
+
+- **No Start button on a paused Target.** While a Target is paused its Start is blocked with
+  `target_paused`, and the page shows no Start Target button; the Target shows as paused and its Queued wakes
+  say that it is paused. The route's answer (`409 target_start_blocked`) is unchanged.
 
 - **A standing yes for Target planners to use `bypassPermissions`.** A line in
   the "Hard rules" of the memory can now say that Target planners may use

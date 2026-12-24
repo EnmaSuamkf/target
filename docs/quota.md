@@ -1073,6 +1073,25 @@ limit](#queued-runs-and-runs-cut-by-the-usage-limit).
   Recheck now or Resume still launches it. Switching protection back
   on re-evaluates every pending wait once.
 
+### A paused Target
+
+A workflow of a Target paused by the whole-Target pause ([Pausing a Target](targets.md#pausing-a-target))
+keeps its wait, as it is. While the Target is paused:
+
+- the wait is **only checked**: a due recheck records its check and claims nothing,
+  so no launch of the wait happens, whatever the usage now reads;
+- Recheck now, the tick, a Resume of the workflow and a settings change that makes
+  the wait due launch nothing; the wait stays until the Target is resumed;
+- the operator's own mark on a wait (paused by hand) is not used for this: the
+  Target's pause is the one that holds it;
+- a run cut by the usage limit during the pause still creates its wait, as it does
+  otherwise (`origin: "usage_limit"`), and that wait is held the same way;
+- after a restart the boot re-arms the waits as before and launches none of them
+  for a paused Target.
+
+This version has no operation that resumes a paused Target: until Resume Target
+exists, the waits of a paused Target stay as they are.
+
 ### The operator
 
 | Action | What happens to the wait |

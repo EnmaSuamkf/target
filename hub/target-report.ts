@@ -115,7 +115,8 @@ export function buildTargetSnapshot(source: TargetReportSource): TargetSnapshot 
 		target_id: target.id,
 		name: target.name,
 		status: target.status,
-		planner_paused: target.plannerPaused,
+		// Either pause holds the planner's wakes (target-pause.ts): the server shows the Target as paused.
+		planner_paused: target.plannerPaused || target.pausedAt !== null,
 		goal: cutText(target.goal, REPORT_TEXT_MAX),
 		done_criteria: cutText(target.doneCriteria, REPORT_TEXT_MAX),
 		planner_workflow_id: target.plannerWorkflowId,

@@ -65,6 +65,7 @@ import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
 import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
 import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
+import { beginLaunchPastGuard, holdLaunchIfPaused } from "./target-guard.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
@@ -658,6 +659,23 @@ export function shouldInjectAttachmentCatalog(
 	);
 }
 
+/**
+ * The launch guard (target-guard.ts) for one dispatch: a launch of a paused Target's
+ * workflow is held with its operation and its replay data. The engine's own exec of
+ * a step is the engine's turn, held without its step. True when it was held: the
+ * caller returns "held" and nothing else of the launch happens.
+ */
+function holdIfTargetPaused(
+	step: Step,
+	workflow: Workflow,
+	options: Parameters<typeof dispatchOperation>[1],
+	log: Logger,
+): boolean {
+	const { operation, replay } = dispatchOperation(step, options);
+	const turn = operation.kind === "exec" && !operation.manual;
+	return holdLaunchIfPaused(workflow.id, { stepId: turn ? null : step.id, kind: operation.kind, replay }, log);
+}
+
 /** What a `dispatchStep` call did (see its comment). */
 export type DispatchOutcome =
 	/** The hook accepted the run. */
@@ -669,7 +687,9 @@ export type DispatchOutcome =
 	/** The quota gate said wait: nothing was launched, the operation is held by a quota wait. */
 	| "deferred"
 	/** Nothing was launched and nothing was recorded: the step is gone, changed while its quota was read, or `onLaunch` called it off. */
-	| "cancelled";
+	| "cancelled"
+	/** The workflow's Target is paused (target-guard.ts): nothing was launched or recorded, and the launch is held with its replay data. */
+	| "held";
 
 /**
  * Dispatches one workflow step to its workflow's awb hook. It resumes
@@ -704,7 +724,29 @@ export type DispatchOutcome =
  * usable reading) logs one line and launches. Command pipelines never come
  * here. The answer says which of those happened.
  */
+/**
+ * One launch of a step (the dispatch of docs/targets.md, "Pausing a Target"). The guard of a paused
+ * Target comes first, with no await before it; from the guard on, the launch counts as under way
+ * (`launchPastGuard`) until it returns, so the pause detail lists it while it prepares (an image build,
+ * a capability check) and before its request is recorded.
+ */
 export async function dispatchStep(
+	step: Step,
+	workflow: Workflow,
+	cfg: HubConfig,
+	log: Logger,
+	options: Parameters<typeof dispatchStepPastGuard>[4] = {},
+): Promise<DispatchOutcome> {
+	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
+	const endLaunch = beginLaunchPastGuard(step.id);
+	try {
+		return await dispatchStepPastGuard(step, workflow, cfg, log, options);
+	} finally {
+		endLaunch();
+	}
+}
+
+async function dispatchStepPastGuard(
 	step: Step,
 	workflow: Workflow,
 	cfg: HubConfig,
@@ -745,6 +787,8 @@ export async function dispatchStep(
 	} = {},
 ): Promise<DispatchOutcome> {
 	const mode = options.mode ?? "exec";
+	// The launch guard of a paused Target (target-guard.ts): asked before the quota is read.
+	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 	// The quota gate, before ANY side effect of the launch. Synchronous unless a
 	// reading has to be made (claude/codex/copilot with the gate on).
 	if (!options.quotaCleared) {
@@ -760,7 +804,8 @@ export async function dispatchStep(
 			const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken });
 			check = isPendingGate(pending) ? await pending : pending;
 			if (!isPendingGate(pending)) break;
-			// The reading took a while: act only on the step as it still is.
+			// The reading took a while: act only on the step as it still is. A step settled meanwhile is neither
+			// launched nor held, so the freshness check comes before the guard.
 			const fresh = getStep(step.id);
 			if (
 				!fresh ||
@@ -774,6 +819,8 @@ export async function dispatchStep(
 				return "cancelled";
 			}
 			step = fresh;
+			// Asked again for the step as it now is: a pause that came while it was read holds the launch.
+			if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 			// Its runner, model or Copilot account changed meanwhile (an edited standalone step, a new
 			// workflow model): the decision was about another account or family, so
 			// the quota is read again for the one the launch would now use.
@@ -785,6 +832,8 @@ export async function dispatchStep(
 			}
 			runtime = now;
 		}
+		// Before the gate's decision is acted on: a wait is a side effect, and so is its log line.
+		if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 		const where = `step ${step.id}, workflow ${workflow.id}, ${mode}${options.branchTask ? ` ${options.branchTask.branch}` : ""}`;
 		if (check.gate.decision === "unknown") log(quotaUnknownLine(check, where), "warning");
 		if (check.gate.decision === "wait") {
@@ -1055,6 +1104,9 @@ export async function dispatchStep(
 				log(`step ${step.id} (workflow ${workflow.id}, ${mode}) -> '${target.hookName}' accepted, but its pre-start check already deferred it (quota wait ${record.deferredWaitId})`);
 				return "deferred";
 			}
+			// Held by the pause while its answer was on its way: the pre-start check gave its dispatch back and
+			// holds the run. It is not marked queued, and its reports stay undelivered.
+			if (record?.tokenHash === tokenHash && record.targetHeld && !record.startedAnyway) return "held";
 			// In judge mode the step is already `running` in its judge phase, so
 			// this is a no-op (it only acts on a `pending` step) — the exec dispatch
 			// is what it's really for. Mark the step `queued` (NOT `running`): the

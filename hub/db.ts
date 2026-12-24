@@ -440,6 +440,12 @@ export interface Step {
 	 */
 	retryAt: string | null;
 	/**
+	 * Why the retry this step is owed was taken (its `retryAt`, or a held retry): the judge's
+	 * rejection reason (`""` allowed), or null for a timeout or a pipeline retry. Kept so a hub
+	 * that stops with the retry still owed can hold it again at boot, with its reason.
+	 */
+	retryReason: string | null;
+	/**
 	 * Last moment this step's agent was observed doing something — the mtime of
 	 * the freshest artifact its harness wrote (see progress.ts). Seeded with the
 	 * run start when the step goes `running`, so the idle clock always has a
@@ -891,6 +897,7 @@ export function open(): DatabaseSync {
 	addColumn("last_progress_kind", "last_progress_kind TEXT");
 	addColumn("last_progress_token", "last_progress_token TEXT");
 	addColumn("retry_at", "retry_at TEXT");
+	addColumn("retry_reason", "retry_reason TEXT");
 	addColumn("status_manual", "status_manual INTEGER NOT NULL DEFAULT 0");
 	addColumn("status_manual_at", "status_manual_at TEXT");
 	// Set when the operator aborts a running/queued step (`failRunningStep` with
@@ -2079,6 +2086,7 @@ function rowToStep(row: Record<string, unknown>): Step {
 		retryIntervalSeconds: Number(row.retry_interval_seconds ?? 0),
 		retryCount: Number(row.retry_count ?? 0),
 		retryAt: row.retry_at == null ? null : String(row.retry_at),
+		retryReason: row.retry_reason == null ? null : String(row.retry_reason),
 		lastProgressAt: row.last_progress_at == null ? null : String(row.last_progress_at),
 		lastProgressKind: row.last_progress_kind == null ? null : (String(row.last_progress_kind) as ProgressKind),
 		lastProgressToken: row.last_progress_token == null ? null : String(row.last_progress_token),
@@ -2219,6 +2227,7 @@ export function insertStep(
 		retryIntervalSeconds,
 		retryCount: 0,
 		retryAt: null,
+		retryReason: null,
 		lastProgressAt: null,
 		lastProgressKind: null,
 		lastProgressToken: null,
@@ -2361,11 +2370,13 @@ export function selectStep(stepId: string): void {
 	open().prepare("UPDATE steps SET selected = 1 WHERE id = ?").run(stepId);
 }
 
-export function nextPendingStep(workflowId: string): Step | null {
-	const row = open()
-		.prepare("SELECT * FROM steps WHERE workflow_id = ? AND status = 'pending' AND selected = 1 ORDER BY order_index LIMIT 1")
-		.get(workflowId);
-	return row ? rowToStep(row as Record<string, unknown>) : null;
+export function nextPendingStep(workflowId: string, skip: ReadonlySet<string> = new Set()): Step | null {
+	// `skip`: steps the engine must not take now (a paused Target holds them: target-guard.ts).
+	const rows = open()
+		.prepare("SELECT * FROM steps WHERE workflow_id = ? AND status = 'pending' AND selected = 1 ORDER BY order_index")
+		.all(workflowId) as Record<string, unknown>[];
+	const row = rows.find((r) => !skip.has(String(r.id)));
+	return row ? rowToStep(row) : null;
 }
 
 /**
@@ -2526,7 +2537,7 @@ export function reopenStepRow(id: string): boolean {
 		open()
 			.prepare(
 				`UPDATE steps SET status = 'pending', error = NULL, started_at = NULL, queued_at = NULL, finished_at = NULL,
-				 is_manual_run = 0, phase = 'exec', retry_count = 0, retry_at = NULL,
+				 is_manual_run = 0, phase = 'exec', retry_count = 0, retry_at = NULL, run_record = NULL,
 				 last_progress_at = NULL, last_progress_kind = NULL, last_progress_token = NULL,
 				 status_manual = 0, status_manual_at = NULL
 				 WHERE id = ? AND status = 'failed'`,
@@ -3155,7 +3166,9 @@ export function finishStepDone(id: string): void {
  * no other row knows it (any other step's retry resumes the workflow's).
  * With an interval, `retry_at` records when the wait ends (see Step.retryAt).
  */
-export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now()): void {
+export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now(), reason: string | null = null): void {
+	// The run record of the attempt before this one is ended here: a pending step carries a record only for its
+	// own dispatch, so a boot that finds a retry scheduled (not yet dispatched) does not take it for a run the broker has.
 	// The due time of the next attempt, or null when there is no wait to show.
 	// Stored so the UI can count down to it, and so a restart can tell a live wait
 	// from one whose timer died with the process (see clearOrphanRetryWaits).
@@ -3164,12 +3177,12 @@ export function beginRetry(id: string, intervalSeconds = 0, nowMs = Date.now()):
 		.prepare(
 			`UPDATE steps SET status = 'pending', phase = 'exec', retry_count = retry_count + 1,
 			 result = NULL, error = NULL, session_id = CASE WHEN kind = 'standalone' THEN session_id ELSE NULL END,
-			 started_at = NULL, finished_at = NULL,
+			 started_at = NULL, finished_at = NULL, run_record = NULL,
 			 last_progress_at = NULL, last_progress_kind = NULL, last_progress_token = NULL,
-			 status_manual = 0, status_manual_at = NULL, retry_at = ?
+			 status_manual = 0, status_manual_at = NULL, retry_at = ?, retry_reason = ?
 			 WHERE id = ?`,
 		)
-		.run(retryAt, id);
+		.run(retryAt, reason, id);
 }
 
 /**
@@ -3266,6 +3279,23 @@ export function clearOrphanRetryWaits(): Array<{ id: string; workflowId: string 
 		.all() as Record<string, unknown>[];
 	database.prepare("UPDATE steps SET retry_at = NULL WHERE status = 'pending' AND retry_at IS NOT NULL").run();
 	return orphans.map((row) => ({ id: String(row.id), workflowId: String(row.workflow_id) }));
+}
+
+/**
+ * The steps a stop left with a retry wait: `pending` with a `retry_at`, whose timer died
+ * with the process. Read, not cleared: the boot check clears the unpaused ones
+ * (`clearRetryWaitOf`) and holds the ones of a paused Target.
+ */
+export function listOrphanRetryWaits(): Step[] {
+	return open()
+		.prepare("SELECT * FROM steps WHERE status = 'pending' AND retry_at IS NOT NULL ORDER BY workflow_id, order_index")
+		.all()
+		.map((row) => rowToStep(row as Record<string, unknown>));
+}
+
+/** Clears one retry wait a stop left (a `pending` step's `retry_at`). Returns whether it did. */
+export function clearRetryWaitOf(id: string): boolean {
+	return open().prepare("UPDATE steps SET retry_at = NULL WHERE id = ? AND status = 'pending' AND retry_at IS NOT NULL").run(id).changes > 0;
 }
 
 /**
@@ -3469,20 +3499,24 @@ export function rejectWaitingStep(stepId: string, error: string): boolean {
  */
 export function overrideStepStatus(id: string, status: OverridableStepStatus): boolean {
 	const now = new Date().toISOString();
-	return (
-		open()
-			.prepare(
-				`UPDATE steps SET status = ?,
-				 finished_at = CASE WHEN ? = 'pending' THEN NULL ELSE COALESCE(finished_at, ?) END,
-				 error = CASE WHEN ? = 'done' THEN NULL
-				              WHEN ? = 'pending' THEN NULL
-				              ELSE COALESCE(error, 'Marked failed manually.') END,
-				 status_manual = 1, status_manual_at = ?, retry_at = NULL,
-				 ${DESELECT_IF_STATUS_DONE}
-				 WHERE id = ?`,
-			)
-			.run(status, status, now, status, status, now, status, id).changes > 0
-	);
+	return atomically(() => {
+		const changed =
+			open()
+				.prepare(
+					`UPDATE steps SET status = ?,
+					 finished_at = CASE WHEN ? = 'pending' THEN NULL ELSE COALESCE(finished_at, ?) END,
+					 error = CASE WHEN ? = 'done' THEN NULL
+					              WHEN ? = 'pending' THEN NULL
+					              ELSE COALESCE(error, 'Marked failed manually.') END,
+					 status_manual = 1, status_manual_at = ?, retry_at = NULL,
+					 ${DESELECT_IF_STATUS_DONE}
+					 WHERE id = ?`,
+				)
+				.run(status, status, now, status, status, now, status, id).changes > 0;
+		// A step set back to pending for a new attempt ends the run record of the attempt before, as the other resets do.
+		if (changed && status === "pending") open().prepare("UPDATE steps SET run_record = NULL WHERE id = ?").run(id);
+		return changed;
+	});
 }
 
 /** Why a step showed up in the timeout sweep: no sign of activity, the absolute ceiling, or a queue wait that never started. */
@@ -3632,7 +3666,7 @@ export function resetSteps(workflowId: string): void {
 			`UPDATE steps SET status = 'pending', result = NULL, error = NULL, session_id = NULL,
 			 started_at = NULL, finished_at = NULL, is_manual_run = 0, phase = 'exec', retry_count = 0,
 			 last_progress_at = NULL, last_progress_kind = NULL, last_progress_token = NULL,
-			 status_manual = 0, status_manual_at = NULL, retry_at = NULL, recovery_count = 0
+			 status_manual = 0, status_manual_at = NULL, retry_at = NULL, recovery_count = 0, run_record = NULL
 			 WHERE workflow_id = ? AND selected = 1`,
 		)
 		.run(workflowId);

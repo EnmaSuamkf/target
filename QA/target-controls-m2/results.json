@@ -1,0 +1,515 @@
+{
+  "generatedAt": "2026-12-24T19:57:33.949Z",
+  "selected": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8",
+    "C9",
+    "C10",
+    "C11",
+    "C12",
+    "C13",
+    "C14"
+  ],
+  "planned": 14,
+  "passed": 14,
+  "failed": 0,
+  "durationMs": 100926,
+  "bridge": {
+    "branch": "main"
+  },
+  "stacks": "one hub and one broker per pair, children of this script, on free ports; temporary homes; fake claude executables; quota simulated",
+  "ignoredQaVariables": [
+    "QA_BASE_URL",
+    "QA_HOME",
+    "QA_HUB_CONFIG"
+  ],
+  "setupErrors": {},
+  "launches": [
+    {
+      "label": "c1-c1 planner-1",
+      "id": "c1-hold",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3a judged-6",
+      "id": "c3-a",
+      "kind": "task"
+    },
+    {
+      "label": "c7-shared-3",
+      "id": "c7-a",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 work-13",
+      "id": "c2-w1",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 planner-14",
+      "id": "c2-p1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 turn-4",
+      "id": "c9-t1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 judge-9",
+      "id": "c9-j",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 retry-10",
+      "id": "c9-r",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 flight-11",
+      "id": "c9-f1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 recovery-17",
+      "id": "c9-rc",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 retry-10",
+      "id": "c9-c9 retry-10",
+      "kind": "judge"
+    },
+    {
+      "label": "c9-c9 recovery-17",
+      "id": "c9-c9 recovery-17",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3b rejected-18",
+      "id": "c3-b",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3b rejected-18",
+      "id": "c3-c3b rejected-18",
+      "kind": "judge"
+    },
+    {
+      "label": "c9-c9 timeout-19",
+      "id": "c9-k",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5a fails-21",
+      "id": "c5a-f",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5a fails-21",
+      "id": "c5-c5a fails-21",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3c waiting-23",
+      "id": "c3-c",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 last-24",
+      "id": "c2-last",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 bad-25",
+      "id": "c2-bad",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3c waiting-23",
+      "id": "c3-c3c waiting-23",
+      "kind": "judge"
+    },
+    {
+      "label": "c6-c6 review-27",
+      "id": "c6-m",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6 op paused-28",
+      "id": "c6-o1",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5b recovery-30",
+      "id": "c5b-f",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5b recovery-30",
+      "id": "c5-c5b recovery-30",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5b recovery-30",
+      "id": "c5b-f",
+      "kind": "recovery"
+    },
+    {
+      "label": "c3-c3d timeout-31",
+      "id": "c3-d",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 planner-33",
+      "id": "c8-p",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 done-34",
+      "id": "c8-a",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 failed-35",
+      "id": "c8-b",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 held-37",
+      "id": "c11-h",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 other planner-38",
+      "id": "c11-o1",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 free-39",
+      "id": "c11-f1",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11 other planner-38",
+      "id": "c11-o2",
+      "kind": "task"
+    },
+    {
+      "label": "c12-c12 operator paused-43",
+      "id": "c12-o",
+      "kind": "task"
+    },
+    {
+      "label": "c12-c12 review-44",
+      "id": "c12-m",
+      "kind": "task"
+    }
+  ],
+  "cases": [
+    {
+      "id": "C1",
+      "title": "Operation: a run in flight is listed and the state is pausing; one log entry; ten at once, one true; the refusals change nothing",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 4037,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "pausing": {
+          "running": 1,
+          "state": "pausing"
+        }
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Next step: a running step finishes and keeps its result; the next step and the turn are held; a last step completes its milestone; a final failure fails",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 5731,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "held": [
+          "aafda6d4-32d4-448d-a5c4-53601c6b012d|turn|exec",
+          "bf64b6b7-c890-4b9e-bcc3-c50d9849992f|turn|exec"
+        ]
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Judge and retries: a held judge does not run; a rejected judge holds its retry with the reason; a waiting retry and a timed-out retry are held once",
+      "pair": "B",
+      "pass": true,
+      "durationMs": 76652,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C4",
+      "title": "Pipelines: a running pipeline finishes; its on-success agent and the next pipeline are held; a retry and an on-failure agent are held; no extra run",
+      "pair": "C",
+      "pass": true,
+      "durationMs": 6642,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C5",
+      "title": "Recovery: a step that fails for good holds its recovery without a run; a recovery in flight finishes and its relaunch does not run",
+      "pair": "C",
+      "pass": true,
+      "durationMs": 8442,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C6",
+      "title": "Chained starts and controls: a Start stores its ticks and runs nothing; an approval; a Resume; ▶ 409; a scheduled run that comes due",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 80024,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "opSelectedAfterStart": [
+          [
+            "[[QA-FAKE id=c6-o1 h",
+            true,
+            "queued"
+          ],
+          [
+            "[[QA-FAKE id=c6-o2]]",
+            true,
+            "pending"
+          ]
+        ],
+        "opSelectedAfterPause": [
+          [
+            "[[QA-FAKE id=c6-o1 h",
+            true,
+            "running"
+          ],
+          [
+            "[[QA-FAKE id=c6-o2]]",
+            true,
+            "pending"
+          ]
+        ],
+        "scheduled": "held"
+      }
+    },
+    {
+      "id": "C7",
+      "title": "Queue: a run queued on the broker in a shared folder does not start when the first run ends; pausing becomes paused",
+      "pair": "D",
+      "pass": true,
+      "durationMs": 9154,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "queued": 1
+      }
+    },
+    {
+      "id": "C8",
+      "title": "Wakes: milestone done, milestone failed and an operator note queue in order; an edit and a planner resume deliver none; the planner's step keeps its result",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 5111,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "wakes": [
+          "operator_note",
+          "milestone_done",
+          "milestone_failed"
+        ]
+      }
+    },
+    {
+      "id": "C9",
+      "title": "Restart: the held list is the same after a kill, nothing runs, the in-flight result is stored, and a second restart changes nothing",
+      "pair": "F",
+      "pass": true,
+      "durationMs": 66717,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "held": 6,
+        "kinds": [
+          "branch",
+          "exec",
+          "judge",
+          "pipeline",
+          "recovery",
+          "retry"
+        ]
+      }
+    },
+    {
+      "id": "C10",
+      "title": "Quota: a launch that waits for quota keeps its wait; nothing runs when the usage falls and on Recheck now",
+      "pair": "E",
+      "pass": true,
+      "durationMs": 35095,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "recheck": 200
+      }
+    },
+    {
+      "id": "C11",
+      "title": "Isolation: another Target and a workflow of no Target run to the end; a late link does not run; P7 changes are refused and change nothing",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 2999,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C12",
+      "title": "Independent gates: a planner-only pause, a paused workflow and a manual review stay as they were and are not held by the Target",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 892,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "gates": "kept"
+      }
+    },
+    {
+      "id": "C13",
+      "title": "Report: target.snapshot has exactly the documented keys; planner_paused false before and true after; no new event kind",
+      "pair": "F",
+      "pass": true,
+      "durationMs": 1271,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "kinds": [
+          "heartbeat",
+          "step.added",
+          "step.done",
+          "step.failed",
+          "step.judged",
+          "step.started",
+          "target.log",
+          "target.snapshot",
+          "usage.snapshot",
+          "workflow.created",
+          "workflow.plan",
+          "workflow.status_changed",
+          "workflow.updated"
+        ]
+      }
+    },
+    {
+      "id": "C14",
+      "title": "(browser) The page of a paused Target at 390 and 1440 px: Paused, the queued note, no Start, Pause or Resume button; the planner's pause works; a detail without pause works",
+      "pair": "G",
+      "pass": true,
+      "durationMs": 12502,
+      "entries": [
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "shots": [
+          "C14-390x844-paused.jpg",
+          "C14-1440x900-paused.jpg"
+        ],
+        "sizes": [
+          "390x844",
+          "1440x900"
+        ]
+      }
+    }
+  ]
+}

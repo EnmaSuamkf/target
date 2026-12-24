@@ -17,6 +17,7 @@ const {
 	milestoneSummary,
 	movedMilestoneOrder,
 	parseWorkdirs,
+	queuedWakesNote,
 	startButtonView,
 	stepsLabel,
 	targetProgress,
@@ -212,6 +213,30 @@ test("a paused planner shows paused and its queued wakes; resume empties them (t
 	}
 });
 
+test("the Queued wakes note says the Target is paused under a Target pause, and keeps the planner's text otherwise", () => {
+	const pause = { state: "paused" as const, at: "2026-12-24T10:00:00.000Z", running: [], held: [] };
+	const targetPaused = "The Target is paused: these go out, in order, when it is resumed.";
+	assert.equal(queuedWakesNote({ plannerPaused: false, pause }), targetPaused);
+	assert.equal(queuedWakesNote({ plannerPaused: true, pause: { ...pause, state: "pausing" } }), targetPaused, "the Target pause says it, whatever the planner has");
+	assert.equal(queuedWakesNote({ plannerPaused: true, pause: null }), "The planner is paused: these go out, in order, when you resume it.");
+	assert.equal(queuedWakesNote({ plannerPaused: false, pause: null }), "On their way to the planner.");
+	// An older hub sends no `pause` field at all.
+	assert.equal(queuedWakesNote({ plannerPaused: false }), "On their way to the planner.");
+	assert.equal(queuedWakesNote({ plannerPaused: true }), "The planner is paused: these go out, in order, when you resume it.");
+	for (const text of [targetPaused, "The planner is paused: these go out, in order, when you resume it.", "On their way to the planner."]) {
+		assert.doesNotMatch(text, /Pause Target|Resume Target|pause target|resume target/, "the copy names no button");
+	}
+});
+
+test("the detail types the Target pause, and the view uses the note for the Queued wakes block", () => {
+	const types = read("api/types.ts");
+	const view = read("views/TargetsView.tsx");
+	assert.match(types, /pause\?: TargetPause \| null;/, "the detail carries the pause, absent on an older hub");
+	assert.match(types, /export interface TargetPause \{/);
+	assert.match(view, /queuedWakesNote\(target\)/, "the Queued wakes block says what the wakes wait for");
+	assert.doesNotMatch(view, /The planner is paused: these go out/, "the copy lives in lib/targets.ts, with its test");
+});
+
 // --- Start Target (hub/target-start.ts; lib/targets.ts startButtonView) ----------
 
 const ALL = { manage: true, execute: true };
@@ -241,6 +266,13 @@ test("no start field, or a null one, shows no Start button and no message", () =
 		assert.equal(view.message, null);
 		assert.equal(view.alert, null);
 	}
+});
+
+test("a paused Target shows no Start button and no message: it is blocked with target_paused, and the pause says why", () => {
+	const view = startButtonView(input(blocked("target_paused", "The Target is paused: nothing new starts until it is resumed.")));
+	assert.equal(view.visible, false, "no Start Target button while the Target is paused");
+	assert.equal(view.message, null, "the Queued wakes say that it is paused");
+	assert.equal(view.alert, null);
 });
 
 test("ready: Start Target is the primary button, enabled, with no message and no alert", () => {

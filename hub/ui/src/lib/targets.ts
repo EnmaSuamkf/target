@@ -4,7 +4,7 @@
  * milestone reorder, and the small labels. Kept free of React so they can be
  * tested on their own (hub/ui-targets-view.test.ts).
  */
-import type { MilestoneStatus, TargetMilestone, TargetStart, TargetStartBlockReason, TargetSummary, Workflow } from "../api/types.ts";
+import type { MilestoneStatus, TargetMilestone, TargetPause, TargetStart, TargetStartBlockReason, TargetSummary, Workflow } from "../api/types.ts";
 import { relativeTime } from "./format.ts";
 
 /** The list card's progress: skipped milestones are left out, as they are not work to do. */
@@ -195,6 +195,9 @@ export function startButtonView(input: StartButtonInput): StartButtonView {
 		alert: null,
 	};
 	if (!start) return hidden;
+	// A paused Target launches nothing, so it offers no Start button: the Target is shown paused and its
+	// Queued wakes say why (the route still answers 409 target_paused).
+	if (start.state === "blocked" && start.reason === "target_paused") return hidden;
 
 	const missing: string[] = [];
 	if (!input.granted.manage) missing.push(START_PERMISSIONS[0]);
@@ -223,4 +226,14 @@ export function startButtonView(input: StartButtonInput): StartButtonView {
 					}
 				: null,
 	};
+}
+
+/**
+ * What the Queued wakes block says the wakes wait for. A Target pause holds every
+ * wake, whichever pause the planner has; the planner-only pause holds them for the
+ * planner; otherwise they are on their way. An older hub sends no `pause`.
+ */
+export function queuedWakesNote(target: { plannerPaused: boolean; pause?: TargetPause | null }): string {
+	if (target.pause) return "The Target is paused: these go out, in order, when it is resumed.";
+	return target.plannerPaused ? "The planner is paused: these go out, in order, when you resume it." : "On their way to the planner.";
 }

@@ -670,13 +670,39 @@ export type TargetStartBlockReason =
 	| "planner_workflow_paused"
 	| "planner_failed"
 	| "no_pending_work"
-	| "nothing_selected";
+	| "nothing_selected"
+	| "target_paused";
 export type TargetStart =
 	| { state: "ready"; reason: null; message: string; at: null }
 	| { state: "blocked"; reason: TargetStartBlockReason; message: string; at: null }
 	| { state: "starting"; reason: null; message: string; at: string | null }
 	| { state: "failed"; reason: null; message: string; at: string }
 	| { state: "unconfirmed"; reason: null; message: string; at: string };
+
+/** One piece of work launched before a Target pause that has not finished. */
+export interface TargetPauseRunning {
+	workflowId: string;
+	workflowName: string;
+	stepId: string | null;
+	kind: "step" | "judge" | "pipeline" | "branch" | "recovery";
+}
+
+/** One operation a Target pause holds, in the order it was held. */
+export interface TargetPauseHeld {
+	workflowId: string;
+	workflowName: string;
+	stepId: string | null;
+	kind: "exec" | "judge" | "retry" | "timeout_retry" | "branch" | "recovery" | "pipeline";
+	at: string;
+}
+
+/** `pause` of a Target's detail: `pausing` while something launched before the pause is still in flight. */
+export interface TargetPause {
+	state: "pausing" | "paused";
+	at: string;
+	running: TargetPauseRunning[];
+	held: TargetPauseHeld[];
+}
 
 /** GET /api/targets/:id. */
 export interface TargetDetail {
@@ -700,6 +726,8 @@ export interface TargetDetail {
 	queuedWakes?: QueuedWake[];
 	/** Start Target's state; null when Start does not apply, absent on a hub that predates it. */
 	start?: TargetStart | null;
+	/** The pause of the whole Target; null when it is not paused, absent on a hub that predates it. */
+	pause?: TargetPause | null;
 	createdAt: string;
 	updatedAt: string;
 	archivedAt?: string | null;

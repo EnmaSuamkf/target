@@ -175,6 +175,8 @@ test("an existing database without the tables and columns is upgraded in place b
 		"start_cause",
 		"start_at",
 		"start_plan",
+		// The Target pause (target-pause.ts): when the operator paused the whole Target.
+		"paused_at",
 	]);
 	assert.deepEqual(columns("milestones"), [
 		"id",
