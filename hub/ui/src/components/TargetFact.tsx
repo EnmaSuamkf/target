@@ -4,6 +4,7 @@ import { requires, usePermissions } from "../hooks/usePermissions.ts";
 import { usePolling } from "../hooks/usePolling.ts";
 import { useTargetDetail, useTargetList } from "../hooks/useTargets.ts";
 import { workflowTargetId } from "../lib/targets.ts";
+import { workflowPausedLine } from "../lib/targetPause.ts";
 import {
 	cancelEditing,
 	initialTargetLinkDraft,
@@ -129,6 +130,7 @@ export function TargetFact({
 		const plannerOf = workflow.plannerOf;
 		const counted = detail ? detail.milestones.filter((m) => !m.skipped) : [];
 		const done = counted.filter((m) => m.status === "done").length;
+		const pausedLine = workflowPausedLine(plannerOf.paused);
 		return (
 			<div className={`${styles.block} ${styles.planner}`} data-target-fact="planner">
 				<div className={styles.head}>
@@ -146,6 +148,14 @@ export function TargetFact({
 					It plans this target, so it is in no milestone.
 					{detail ? ` The target is at ${done} of ${counted.length} milestones.` : ""}
 				</p>
+				{pausedLine !== null && (
+					<p className={styles.note} data-target-paused>
+						{pausedLine}{" "}
+						<button type="button" className={styles.link} onClick={() => onOpenTarget(plannerOf.id)}>
+							Open {plannerOf.name}
+						</button>
+					</p>
+				)}
 			</div>
 		);
 	}
@@ -279,6 +289,14 @@ export function TargetFact({
 					{detail ? ` of ${detail.milestones.length}` : ""}
 					{position !== null ? ` · workflow ${position}${siblings.length > 0 ? ` of ${siblings.length}` : ""}` : ""}
 				</p>
+				{workflowPausedLine(target.paused) !== null && (
+					<p className={styles.note} data-target-paused>
+						{workflowPausedLine(target.paused)}{" "}
+						<button type="button" className={styles.link} onClick={() => onOpenTarget(target.id)}>
+							Open {target.name}
+						</button>
+					</p>
+				)}
 				{siblings.length > 0 && (
 					<div className={styles.siblings} aria-label="Workflows in this milestone">
 						{siblings.map((w) =>

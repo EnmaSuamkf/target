@@ -63,7 +63,7 @@ import {
 	type TargetLogEntry,
 	type TargetWake,
 } from "./targets-store.ts";
-import { appendAndRun, setWorkflowStatusListener, type WorkflowStatusChange } from "./workflow.ts";
+import { appendAndRun, setHeldWorkReleasedListener, setWorkflowStatusListener, type WorkflowStatusChange } from "./workflow.ts";
 
 /** The acceptance criteria of every wake step (the judge checks the planner acted on it). */
 export const WAKE_ACCEPTANCE_CRITERIA =
@@ -97,6 +97,8 @@ export function installTargetWakes(cfg: HubConfig, log: Logger): void {
 	runtime = { cfg, log };
 	setWorkflowStatusListener(onWorkflowStatusChange);
 	setMilestoneStatusListener(onMilestoneStatusChange);
+	// The held work of a resumed Target is launched first; the wakes queued meanwhile go on once it is released (P4).
+	setHeldWorkReleasedListener((targetId) => scheduleDelivery(targetId));
 }
 
 /** Turns wakes off again (tests). Pending rows stay pending. */
@@ -104,6 +106,7 @@ export function uninstallTargetWakes(): void {
 	runtime = null;
 	setWorkflowStatusListener(null);
 	setMilestoneStatusListener(null);
+	setHeldWorkReleasedListener(null);
 }
 
 /** Whether this Target wakes its planner at all: active, not archived, with a planner. */

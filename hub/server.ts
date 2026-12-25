@@ -78,7 +78,8 @@
  *   POST   /api/targets                                → create {name, goal?, doneCriteria?, instructions?, workdirs?, releaseTagPattern?, status?} → 201 (client.targets.manage)
  *   GET    /api/targets/:id                            → detail: milestones (derived status, workflows, release), releases, log, planner, queuedWakes, start (target-start.ts)
  *   POST   /api/targets/:id/start                      → Start Target (target-start.ts): launch the planner's ticked steps, make it active → 200 {target, started, activated}; 404; 409 target_start_blocked {reason, message}; 502 planner_launch_failed (refused) or planner_launch_unconfirmed (no answer) (client.targets.manage and client.workflows.execute)
- *   POST   /api/targets/:id/pause                      → Pause Target (target-pause.ts): nothing new starts until resumed → 200 {target, paused}; 404; 409 target_pause_blocked {reason, message} (draft, achieved, abandoned, archived) (client.targets.manage and client.workflows.execute). This version has no resume route and no button yet (Resume Target comes in a later version); the route is not meant for a hub in use until it exists
+ *   POST   /api/targets/:id/pause                      → Pause Target (target-pause.ts): nothing new starts until resumed → 200 {target, paused}; 404; 409 target_pause_blocked {reason, message} (draft, achieved, abandoned, archived) (client.targets.manage and client.workflows.execute)
+ *   POST   /api/targets/:id/resume                     → Resume Target (target-resume.ts): ends the pause, what it held is marked to be released; answers at once → 200 {target, resumed}; 404 unknown_target (client.targets.manage and client.workflows.execute).
  *   PATCH  /api/targets/:id                            → edit the same fields (+ archived) (client.targets.manage)
  *   DELETE /api/targets/:id                            → delete; its workflows are unlinked, its planner archived (client.targets.manage)
  *   POST   /api/targets/:id/milestones                 → add {title, description?, position?, createdBy?} → 201 (client.targets.manage)
@@ -338,6 +339,8 @@ import {
 	TargetStartBlocked,
 } from "./target-start.ts";
 import { pauseTarget } from "./target-pause.ts";
+import { resumeTarget } from "./target-resume.ts";
+import { startTargetRelease } from "./workflow.ts";
 import { TargetPausedError } from "./target-guard.ts";
 import { getPipelineRun, listPipelineRunsForStep, type PipelineRun } from "./pipeline-runs.ts";
 import { parsePipeline } from "./pipeline-yaml.ts";
@@ -1569,7 +1572,9 @@ function sendTargetError(res: http.ServerResponse, err: unknown): void {
 		if (err.code === "invalid_target") payload.errors = err.errors;
 		if (err.code === "milestone_not_empty") payload.workflowIds = err.workflowIds;
 		if (err.code === "target_pause_blocked") payload.reason = err.reason;
-		if (err.code === "target_pause_blocked" || err.code === "target_paused") payload.message = err.message;
+		if (err.code === "target_pause_blocked" || err.code === "target_paused" || err.code === "target_resuming") {
+			payload.message = err.message;
+		}
 		sendJson(res, targetErrorStatus(err.code), payload);
 		return;
 	}
@@ -3505,6 +3510,20 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				const outcome = pauseTarget(targetId, log);
 				if (outcome.paused) log(`target '${outcome.target.name}' (${targetId}) paused`);
 				sendJson(res, 200, { target: targetDetailWithStart(targetId), paused: outcome.paused });
+			} catch (err) {
+				sendTargetError(res, err);
+			}
+			return;
+		}
+
+		// Resume Target (target-resume.ts): ends the pause; what it held is marked to be released. Answers at once.
+		if (parts[3] === "resume" && !parts[4] && req.method === "POST") {
+			if (!requireAllPermissions(cfg, req, res, "client.targets.manage", "client.workflows.execute")) return;
+			try {
+				const outcome = resumeTarget(targetId, log);
+				// The answer goes first: the held work is launched after it, in the background (workflow.ts startTargetRelease).
+				if (outcome.resumed) setImmediate(() => startTargetRelease(targetId, cfg, log));
+				sendJson(res, 200, { target: targetDetailWithStart(targetId), resumed: outcome.resumed });
 			} catch (err) {
 				sendTargetError(res, err);
 			}

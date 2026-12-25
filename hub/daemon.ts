@@ -19,19 +19,11 @@ import { startScheduler } from "./scheduler.ts";
 import { initSyncStateCache, runSyncTick } from "./sync.ts";
 import { createServer } from "./server.ts";
 import { reportTargets } from "./target-report.ts";
-import { deliverAllPendingWakes, installTargetWakes } from "./target-wake.ts";
-import { installTargetStart, resolveStartAttemptsAtBoot } from "./target-start.ts";
+import { installTargetWakes } from "./target-wake.ts";
+import { installTargetStart } from "./target-start.ts";
+import { runAfterListen, runRestartRepairs } from "./boot.ts";
 import { retryRemoteDisconnect } from "./device-link-client.ts";
-import {
-	announceWorkflows,
-	autoArchive,
-	expireStale,
-	failCommandStepsLeftByRestart,
-	rearmQuotaWaits,
-	reconcileOrphanRetryWaits,
-	runQuotaWaitTick,
-	startQuotaWaitTicker,
-} from "./workflow.ts";
+import { announceWorkflows, autoArchive, expireStale, runQuotaWaitTick, startQuotaWaitTicker } from "./workflow.ts";
 import { TARGET_VERSION } from "./version.ts";
 
 function log(message: string, type: "info" | "warning" | "error" = "info"): void {
@@ -83,12 +75,6 @@ export function startHub(): void {
 	// Start Target (target-start.ts): a launch the previous process left in flight is
 	// resolved from what was stored, before anything can launch. Nothing is dispatched here.
 	installTargetStart(cfg, log);
-	try {
-		const resolved = resolveStartAttemptsAtBoot(log);
-		if (resolved > 0) log(`resolved ${resolved} Start Target launch(es) left by the previous run`, "warning");
-	} catch (err) {
-		log(`Start Target restart check failed: ${String(err)}`, "warning");
-	}
 	// Existing copilot docker workflows pick up the token the hub resolves now
 	// (best effort; every dispatch refreshes it again).
 	try {
@@ -96,48 +82,17 @@ export function startHub(): void {
 	} catch (err) {
 		log(`copilot token refresh at startup failed: ${String(err)}`, "warning");
 	}
-	// Before the server takes requests and before the first sweep: a command step
-	// left `running` by the previous hub process has no live run to wait for.
-	try {
-		const failed = failCommandStepsLeftByRestart(log);
-		if (failed > 0) log(`failed ${failed} command step(s) left running by a restart`, "warning");
-	} catch (err) {
-		log(`command step restart check failed: ${String(err)}`, "warning");
-	}
-	// The same moment, for retry waits: a wait does not survive the process that
-	// held its timer. Cleared and paused here, never re-dispatched (plan 4.2.5). A wait
-	// of a paused Target is held instead, with its reason, and the work it owed is held
-	// (target-pause.ts): nothing launches here.
-	try {
-		const interrupted = reconcileOrphanRetryWaits(log);
-		if (interrupted > 0) log(`cleared ${interrupted} retry wait(s) interrupted by a restart`, "warning");
-	} catch (err) {
-		log(`retry wait restart check failed: ${String(err)}`, "warning");
-	}
-	// Quota waits (usage protection), unlike retry waits, outlive the process:
-	// they are persisted, so boot re-arms them and never clears them. The tick
-	// rechecks every unpaused wait whose next check has come on the wall clock,
-	// so one whose time passed while the hub was down (or the laptop slept) is
-	// rechecked right after boot, and then every QUOTA_WAIT_TICK_MS.
-	try {
-		const rearmed = rearmQuotaWaits(log);
-		if (rearmed.length > 0) log(`re-armed ${rearmed.length} quota wait(s) left by the previous run`);
-	} catch (err) {
-		log(`quota wait re-arm failed: ${String(err)}`, "warning");
-	}
+	// The boot's repairs, in their order (boot.ts), before the server takes requests.
+	runRestartRepairs(log);
 	startQuotaWaitTicker(cfg, log);
 	void runQuotaWaitTick(cfg, log, "boot").catch((err: unknown) => log(`boot quota wait recheck failed: ${String(err)}`, "warning"));
 	const server = createServer(cfg, log);
 	server.listen(cfg.port, cfg.host, () => {
 		log(`target hub v${TARGET_VERSION} listening on http://${cfg.host}:${cfg.port}`);
 		log("admin token is kept in the hub config file and is not written to this log");
-		// Wakes the previous process queued but never delivered (it stopped first).
-		// Once listening: the planner's run calls back into this server.
-		void deliverAllPendingWakes()
-			.then((delivered) => {
-				if (delivered > 0) log(`delivered ${delivered} pending target wake(s) left by the previous run`);
-			})
-			.catch((err) => log(`pending target wake delivery failed: ${String(err)}`, "warning"));
+		// What starts once listening (boot.ts): the releases of the resuming Targets, then the wakes the previous process
+		// never delivered. The planner's run calls back into this server, so the wakes wait for it.
+		void runAfterListen(cfg, log);
 	});
 	void retryRemoteDisconnect().catch(() => {});
 	const cleanupRetry = setInterval(() => {

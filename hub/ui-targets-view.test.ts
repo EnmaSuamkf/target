@@ -190,8 +190,8 @@ test("the UI client has the Targets API", () => {
 	for (const name of ["TargetSummary", "TargetDetail", "TargetMilestone", "TargetRelease", "TargetLogEntry", "MilestoneStatus"]) {
 		assert.match(types, new RegExp(`export (interface|type) ${name}\\b`), `${name} is typed`);
 	}
-	assert.match(types, /target\?: \{ id: string; name: string \} \| null;/, "Workflow carries its target");
-	assert.match(types, /plannerOf\?: \{ id: string; name: string \} \| null;/, "Workflow carries plannerOf");
+	assert.match(types, /target\?: \{ id: string; name: string; paused\?: boolean \} \| null;/, "Workflow carries its target, and whether it is paused");
+	assert.match(types, /plannerOf\?: \{ id: string; name: string; paused\?: boolean \} \| null;/, "Workflow carries plannerOf, and whether it is paused");
 });
 
 test("QA fix: the Releases column keeps its content at the top next to a taller Planner log", () => {
@@ -454,6 +454,10 @@ test("the UI client calls POST /api/targets/:id/start with the admin path, and t
 	}
 });
 
-test("nothing about Pause Target or Resume Target appears in the UI", () => {
-	assert.doesNotMatch(allUiSource(), /Pause Target|Resume Target|pause target|resume target/);
+test("Pause Target and Resume Target are chosen by pauseAction (lib/targetPause.ts), never written in the view", () => {
+	// The milestone-2 rule (no button) is replaced: the labels exist, and the hub's pauseAction decides which one shows.
+	assert.match(read("lib/targetPause.ts"), /"Pause Target"/);
+	assert.match(read("lib/targetPause.ts"), /"Resume Target"/);
+	// Comments may name the controls; no string or text of the view does: its labels come from the lib.
+	assert.doesNotMatch(read("views/TargetsView.tsx"), /["'`>](Pause|Resume) Target/);
 });

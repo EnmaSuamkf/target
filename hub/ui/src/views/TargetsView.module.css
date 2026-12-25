@@ -667,3 +667,49 @@
 		grid-column: 1;
 	}
 }
+
+/* Pause Target: the block under the actions says the Target's pause in words (lib/targetPause.ts). */
+.pauseBlock {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+	padding: var(--space-3);
+	border: 1px solid var(--warn-200);
+	border-radius: var(--radius-sm);
+	background: var(--warn-50);
+}
+
+.pauseWarn {
+	border-color: var(--warn-200);
+	background: var(--warn-50);
+}
+
+.pauseInfo {
+	border-color: var(--info-200);
+	background: var(--info-50);
+}
+
+.pauseHeading {
+	font-size: var(--text-sm);
+	color: var(--text);
+}
+
+.pauseText {
+	margin: 0;
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.pauseLines {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.pauseLine {
+	min-width: 0;
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}

@@ -127,13 +127,18 @@ test("a running workflow with another step still in flight keeps running", () =>
 });
 
 test("the daemon runs the retry-wait check after the command-step check and before the server is created", () => {
-	const daemonSource = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts"), "utf8");
+	// The restart repairs are one function (boot.ts) that the daemon calls before it creates the server.
+	const here = path.dirname(fileURLToPath(import.meta.url));
+	const bootSource = fs.readFileSync(path.join(here, "boot.ts"), "utf8");
+	const daemonSource = fs.readFileSync(path.join(here, "daemon.ts"), "utf8");
 	// The import lines carry no parentheses, so these match the calls only.
-	const commandCheck = daemonSource.indexOf("failCommandStepsLeftByRestart(log)");
-	const retryCheck = daemonSource.indexOf("reconcileOrphanRetryWaits(log)");
+	const commandCheck = bootSource.indexOf("failCommandStepsLeftByRestart(log)");
+	const retryCheck = bootSource.indexOf("reconcileOrphanRetryWaits(log)");
+	const repairsCalled = daemonSource.indexOf("runRestartRepairs(log)");
 	const serverCreated = daemonSource.indexOf("createServer(cfg, log)");
 
 	assert.ok(commandCheck > 0, "the command-step check is called");
 	assert.ok(retryCheck > commandCheck, "the retry-wait check runs after the command-step check");
-	assert.ok(serverCreated > retryCheck, "the retry-wait check runs before the server is created");
+	assert.ok(repairsCalled > 0, "the daemon runs the restart repairs");
+	assert.ok(serverCreated > repairsCalled, "the restart repairs run before the server is created");
 });

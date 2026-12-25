@@ -11,18 +11,21 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
-- **Pause Target (hub; no button and no resume yet).** `POST /api/targets/:id/pause`
-  pauses a whole Target: nothing new starts in its planner or its linked
-  workflows, what is running finishes and its result is saved, and what would
-  have come next is held and recorded (`target_held`), so that a later resume can
-  continue it. Wakes queue in order and are not delivered; Start and ▶ answer
-  `target_paused`; the detail has `pause` (`state`, `at`, `running`, `held`); a
-  paused Target shows as `paused`, and `planner_paused` keeps meaning only the
-  planner-only pause. The route needs both `client.targets.manage` and
-  `client.workflows.execute`. **This version has no Resume Target operation and
-  no button**: a paused Target stays paused until a later version adds it, so the
-  route is not meant for a hub in use until then. Documented in
-  [`docs/targets.md`](docs/targets.md#pausing-a-target) and
+- **Pause and Resume Target.** `POST /api/targets/:id/pause` pauses a whole Target:
+  nothing new starts in its planner or its linked workflows, what is running
+  finishes and its result is saved, and what would have come next is held
+  (`target_held`, in order). `POST /api/targets/:id/resume` ends the pause and
+  releases the held work: each operation once, in its order and in the same
+  session, through the function that launches its kind today. A broker that does
+  not answer holds the release, and the hub tries again every 3 seconds. Both
+  routes need `client.targets.manage` and `client.workflows.execute`. The detail
+  has `pause` (`pausing`, `paused` or `resuming`, with `running`, `held`,
+  `stepNumber` and `message`) and `pauseAction`, which says what the page offers;
+  a workflow of a paused Target says so. The Target's page has **Pause Target**
+  and **Resume Target** next to Start Target, a block that says the state in
+  words, and a pill that says Pausing or Paused. A hub without `pauseAction`
+  shows neither button. Documented in
+  [`docs/targets.md`](docs/targets.md#pausing-a-target) (its Resuming section) and
   [`docs/quota.md`](docs/quota.md#a-paused-target).
 - **Start Target.** A Target's detail has a **Start Target** button, first in
   its actions. `POST /api/targets/:id/start` launches the planner's ticked

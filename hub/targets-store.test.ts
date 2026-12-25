@@ -177,6 +177,7 @@ test("an existing database without the tables and columns is upgraded in place b
 		"start_plan",
 		// The Target pause (target-pause.ts): when the operator paused the whole Target.
 		"paused_at",
+		"resumed_at",
 	]);
 	assert.deepEqual(columns("milestones"), [
 		"id",
@@ -401,7 +402,7 @@ test("linking workflows keeps their order 1..k in each milestone", () => {
 	const w3 = wf("W3");
 
 	const link = setWorkflowMilestone(w1, m1.id, 1);
-	assert.deepEqual(link.target, { id: target.id, name: "T-links" });
+	assert.deepEqual(link.target, { id: target.id, name: "T-links", paused: false });
 	assert.deepEqual(link.milestone, { id: m1.id, position: 1, title: "M1", status: "ready" });
 	assert.equal(link.milestoneOrder, 1);
 	assert.equal(link.plannerOf, null);
@@ -457,8 +458,8 @@ test("a Target's planner cannot be linked, and a linked workflow cannot be a pla
 	assert.equal(setTargetPlanner(target.id, planner).plannerWorkflowId, planner);
 	assert.equal(codeOf(() => setWorkflowMilestone(planner, m.id)), "workflow_is_planner");
 	assert.equal(getWorkflow(planner)?.milestoneId, null);
-	assert.deepEqual(workflowTargetLink(planner).plannerOf, { id: target.id, name: "T-planner" });
-	assert.deepEqual(workflowTargetLinks().get(planner)?.plannerOf, { id: target.id, name: "T-planner" });
+	assert.deepEqual(workflowTargetLink(planner).plannerOf, { id: target.id, name: "T-planner", paused: false });
+	assert.deepEqual(workflowTargetLinks().get(planner)?.plannerOf, { id: target.id, name: "T-planner", paused: false });
 
 	const other = createTarget({ name: "T-planner-2" });
 	assert.equal(codeOf(() => setTargetPlanner(other.id, planner)), "workflow_is_planner");

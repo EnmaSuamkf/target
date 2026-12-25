@@ -43,6 +43,7 @@ import { loadEffectiveReportConfig } from "./remote-config.ts";
 import { emit } from "./reporter.ts";
 import {
 	markTargetLogReported,
+	pauseHoldOf,
 	setTargetReportedDigest,
 	targetReportSources,
 	unreportedTargetLog,
@@ -115,8 +116,9 @@ export function buildTargetSnapshot(source: TargetReportSource): TargetSnapshot 
 		target_id: target.id,
 		name: target.name,
 		status: target.status,
-		// Either pause holds the planner's wakes (target-pause.ts): the server shows the Target as paused.
-		planner_paused: target.plannerPaused || target.pausedAt !== null,
+		// Either pause holds the planner's wakes (target-pause.ts): the server shows the Target as paused. A resumed
+		// Target is not paused for the server, even while its held work is still released (target-resume.ts).
+		planner_paused: target.plannerPaused || pauseHoldOf(target) === "paused",
 		goal: cutText(target.goal, REPORT_TEXT_MAX),
 		done_criteria: cutText(target.doneCriteria, REPORT_TEXT_MAX),
 		planner_workflow_id: target.plannerWorkflowId,

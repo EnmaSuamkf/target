@@ -7,8 +7,10 @@ import {
 	deleteTarget,
 	getTarget,
 	listTargets,
+	pauseTarget,
 	pauseTargetPlanner,
 	reorderMilestones,
+	resumeTarget,
 	resumeTargetPlanner,
 	setWorkflowMilestone,
 	startTarget,
@@ -20,6 +22,7 @@ import type {
 	TargetDetail,
 	TargetLogKind,
 	TargetMilestone,
+	TargetPauseAction,
 	TargetStatus,
 	TargetSummary,
 	TargetWakeReason,
@@ -37,6 +40,8 @@ import { usePolling } from "../hooks/usePolling.ts";
 import { plannerAgentLine } from "../lib/effort.ts";
 import { relativeTime } from "../lib/format.ts";
 import { milestoneQuotaHint, quotaWaitsById } from "../lib/quotaWait.ts";
+import { answerIsShown, pauseBlockView, pauseButtonView, pausePressRequest, pillStatus } from "../lib/targetPause.ts";
+import type { PauseButtonView } from "../lib/targetPause.ts";
 import {
 	linkableWorkflows,
 	milestonePositionOptions,
@@ -136,6 +141,10 @@ export function TargetsView({
 	/** The Start Target request is running. The ref closes the window before React re-renders: a second click sends nothing. */
 	const [startBusy, setStartBusy] = useState(false);
 	const startInFlight = useRef(false);
+	// Pause Target / Resume Target: the request each Target's control is making (its label says so), and the Targets
+	// with a request in flight (a press while one runs sends nothing).
+	const [pauseRequests, setPauseRequests] = useState<ReadonlyMap<string, TargetPauseAction>>(() => new Map());
+	const pauseInFlight = useRef(new Set<string>());
 	const [message, setMessage] = useState<Message | null>(null);
 	const isMobile = useIsMobile();
 	const { can } = usePermissions();
@@ -318,6 +327,37 @@ export function TargetsView({
 		}
 	};
 
+	/**
+	 * Pause Target / Resume Target. Whether a press sends is decided in lib/targetPause.ts (pausePressRequest), against
+	 * the in-flight set, which is current before the page re-renders: a second press sends nothing. The answer, or an
+	 * error, is shown only while the page still shows this Target (answerIsShown); after an error the detail is read
+	 * again, so the state shown is the hub's.
+	 */
+	const handlePauseControl = async (target: TargetDetail, control: PauseButtonView): Promise<void> => {
+		const action = pausePressRequest(control, pauseInFlight.current, target.id);
+		if (action === null) return;
+		pauseInFlight.current.add(target.id);
+		setPauseRequests((prev) => new Map(prev).set(target.id, action));
+		setMessage(null);
+		try {
+			const result = action === "pause" ? await pauseTarget(target.id) : await resumeTarget(target.id);
+			if (answerIsShown(selectedRef.current, target.id)) setDetail(result.target);
+			await refreshList();
+		} catch (err) {
+			if (answerIsShown(selectedRef.current, target.id)) {
+				setMessage({ tone: "error", text: describeError(err) });
+				await refreshDetail(target.id);
+			}
+		} finally {
+			pauseInFlight.current.delete(target.id);
+			setPauseRequests((prev) => {
+				const next = new Map(prev);
+				next.delete(target.id);
+				return next;
+			});
+		}
+	};
+
 	const handleMove = (target: TargetDetail, milestone: TargetMilestone, direction: "up" | "down"): void => {
 		const order = movedMilestoneOrder(
 			target.milestones.map((m) => m.id),
@@ -472,12 +512,14 @@ export function TargetsView({
 							expanded={expanded}
 							busy={busy}
 							startBusy={startBusy}
+							pauseRequest={pauseRequests.get(detail.id) ?? null}
 							canManage={canManage}
 							canExecute={canExecute}
 							canLink={canLink}
 							onToggleMilestone={toggleMilestone}
 							onOpenWorkflow={onOpenWorkflow}
 							onStart={() => void handleStart(detail)}
+							onPauseControl={(control) => void handlePauseControl(detail, control)}
 							onPause={() => void act(() => pauseTargetPlanner(detail.id), "Planner paused.")}
 							onResume={() => void act(() => resumeTargetPlanner(detail.id), "Planner resumed.")}
 							onAddMilestone={() => setDialog({ kind: "addMilestone" })}
@@ -567,12 +609,14 @@ function TargetDetailPane({
 	expanded,
 	busy,
 	startBusy,
+	pauseRequest,
 	canManage,
 	canExecute,
 	canLink,
 	onToggleMilestone,
 	onOpenWorkflow,
 	onStart,
+	onPauseControl,
 	onPause,
 	onResume,
 	onAddMilestone,
@@ -589,12 +633,16 @@ function TargetDetailPane({
 	expanded: ReadonlySet<string>;
 	busy: boolean;
 	startBusy: boolean;
+	/** The pause request this Target's control is making, if any. */
+	pauseRequest: TargetPauseAction | null;
 	canManage: boolean;
 	canExecute: boolean;
 	canLink: boolean;
 	onToggleMilestone: (milestoneId: string) => void;
 	onOpenWorkflow: (workflowId: string) => void;
 	onStart: () => void;
+	/** Presses the control; the handler decides whether the press sends a request (pausePressRequest). */
+	onPauseControl: (control: PauseButtonView) => void;
 	onPause: () => void;
 	onResume: () => void;
 	onAddMilestone: () => void;
@@ -626,13 +674,21 @@ function TargetDetailPane({
 		requesting: startBusy,
 		busy,
 	});
+	// Pause Target / Resume Target: the hub says which one applies (pauseAction); never both, none on an older hub.
+	const pauseControl = pauseButtonView({
+		pauseAction: target.pauseAction,
+		granted: { manage: canManage, execute: canExecute },
+		requesting: pauseRequest,
+		busy,
+	});
+	const pauseBlock = pauseBlockView(target.pause);
 
 	return (
 		<div className={styles.detail}>
 			<div className={styles.titleBlock}>
 				<h3 className={styles.title}>
 					<span className={styles.titleText}>{target.name}</span>
-					<StatusPill status={target.displayStatus} />
+					<StatusPill status={pillStatus(target.displayStatus, target.pause)} />
 					{archived && <span className={styles.archived}>Archived</span>}
 				</h3>
 				<div className={styles.actions}>
@@ -648,6 +704,21 @@ function TargetDetailPane({
 						>
 							{start.busy && <span className="spinner" aria-hidden="true" />}
 							{start.label}
+						</button>
+					)}
+					{pauseControl.visible && (
+						<button
+							type="button"
+							className={`btn btn--sm${pauseControl.primary ? " btn--primary" : ""}${pauseControl.busy ? " btn--busy" : ""}`}
+							onClick={() => onPauseControl(pauseControl)}
+							disabled={pauseControl.disabled}
+							aria-disabled={pauseControl.busy || pauseControl.waiting || undefined}
+							aria-busy={pauseControl.busy || undefined}
+							title={pauseControl.title ?? undefined}
+							data-pause-control={pauseControl.action ?? undefined}
+						>
+							{pauseControl.busy && <span className="spinner" aria-hidden="true" />}
+							{pauseControl.label}
 						</button>
 					)}
 					{target.planner ? (
@@ -687,6 +758,34 @@ function TargetDetailPane({
 						Delete
 					</button>
 				</div>
+				{pauseBlock && (
+					<section
+						className={`${styles.pauseBlock} ${pauseBlock.tone === "warn" ? styles.pauseWarn : styles.pauseInfo}`}
+						aria-label={`Pause: ${pauseBlock.heading}`}
+						aria-live="polite"
+						data-pause-state={target.pause?.state}
+					>
+						<b className={styles.pauseHeading}>{pauseBlock.heading}</b>
+						{pauseBlock.sentences.map((sentence, i) => (
+							<p key={i} className={styles.pauseText}>
+								{sentence}
+							</p>
+						))}
+						{pauseBlock.lines.length > 0 && (
+							<ul className={styles.pauseLines}>
+								{pauseBlock.lines.map((line, i) => (
+									<li key={`${i}:${line.workflowId}`} className={styles.pauseLine}>
+										<button type="button" className={styles.linkButton} onClick={() => onOpenWorkflow(line.workflowId)}>
+											{line.workflowName}
+										</button>
+										<span className={styles.muted}> · {line.what}</span>
+									</li>
+								))}
+							</ul>
+						)}
+						{pauseBlock.note && <p className={styles.muted}>{pauseBlock.note}</p>}
+					</section>
+				)}
 				{start.message && (
 					<p className="msg msg--warn" data-start-message>
 						{start.message}

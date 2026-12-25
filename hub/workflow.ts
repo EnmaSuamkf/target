@@ -66,7 +66,11 @@ import {
 	clearStartAttempt,
 	deleteTarget,
 	getMilestone,
+	getTarget,
+	holdsOperationOtherThan,
 	livePlannerIds,
+	pauseHoldOf,
+	setHeldReplay,
 	requireMilestoneForLink,
 	setStartAttemptPhase,
 	setWorkflowMilestone,
@@ -77,15 +81,36 @@ import {
 	type StartPlan,
 	type Target,
 } from "./targets-store.ts";
-import { listHeldOperations, refuseRemovalWhilePaused } from "./targets-store.ts";
-import { holdLaunchIfPaused, holdsOperation, isRetryHold, refuseIfTargetPaused, TARGET_PAUSED_ANSWER, type HeldLaunch } from "./target-guard.ts";
+import {
+	listHeldOperations,
+	listResumingTargetIds,
+	patchHeldReplay,
+	refuseRemovalWhilePaused,
+	settleResumedTargets,
+} from "./targets-store.ts";
+import {
+	beginRelease,
+	endRelease,
+	holdLaunchIfPaused,
+	holdsOperation,
+	isRetryHold,
+	ownReleaseOf,
+	refuseIfTargetPaused,
+	setHeldWhileResumingListener,
+	TARGET_PAUSED_ANSWER,
+	type HeldLaunch,
+	type ReleaseClaim,
+} from "./target-guard.ts";
 import {
 	dropHeldOperation,
 	dropHeldOperationsOfStep,
+	replaceHeldOperation,
 	dropHeldOperationsOfWorkflow,
 	dropHeldTurn,
+	heldOperationExists,
 	heldOperationsOfStep,
 	heldStepIdsOf,
+	heldTurnOfWorkflow,
 	pausedTargetOfWorkflow,
 	type HeldOperation,
 } from "./targets-store.ts";
@@ -183,6 +208,7 @@ import {
 	getRecovery,
 	getRunningRecovery,
 	incrementRecoveryCount,
+	setRecoveryRelaunchedAt,
 	insertRecovery,
 	listRunningRecoveries,
 	markRecoveryRunStarted,
@@ -208,6 +234,8 @@ import { buildPipelineReport, commandLogPath, jobStepSummaries } from "./command
 import type { PipelineSpec } from "./pipeline-yaml.ts";
 import {
 	consumeHeldRetry,
+	consumeHeldRetryCounted,
+	giveBackHeldRetry,
 	failHeldStep,
 	holdStepForQuotaWait,
 	markCompactionHandled,
@@ -225,7 +253,14 @@ import {
 	setStepInterrupted,
 	unmarkReportsDelivered,
 } from "./db.ts";
-import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
+import {
+	brokerCapabilities,
+	brokerOrigin,
+	CAPABILITY_PREFLIGHT,
+	isPendingCapabilities,
+	probeBrokerHealth,
+} from "./awb-capabilities.ts";
+import type { BrokerCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
 	DEFER,
@@ -772,6 +807,15 @@ export function preflightStepRun(stepId: string, token: string, log: Logger): Pr
 	);
 }
 
+/**
+ * The paused Target a workflow belongs to, while it is really paused (not while it resumes: its held work is being
+ * released, and a run the broker asks the check about is decided as any run is). What the pre-start check holds for.
+ */
+function pausedNowOf(workflowId: string): Target | null {
+	const target = pausedTargetOfWorkflow(workflowId);
+	return target !== null && pauseHoldOf(target) === "paused" ? target : null;
+}
+
 /** Whether the run of `step` is one the hub has in flight: queued or running, or its dispatch still being accepted. */
 function stepRunInFlight(step: Step): boolean {
 	return step.status === "queued" || step.status === "running" || (step.status === "pending" && isDispatchInFlight(step.id));
@@ -794,7 +838,7 @@ async function decideStepPreflight(stepId: string, token: string, claim: () => b
 	const workflow = getWorkflow(step.workflowId);
 	if (!workflow || !stepRunInFlight(step) || abortingSteps.has(stepId)) return PROCEED;
 	// A paused Target holds the queued run: it is taken out of flight, its operation held, and the answer says why.
-	if (pausedTargetOfWorkflow(workflow.id)) {
+	if (pausedNowOf(workflow.id)) {
 		if (!claim()) return PROCEED;
 		return holdQueuedRunForPause(step, workflow, record, log) ? TARGET_PAUSED_ANSWER : PROCEED;
 	}
@@ -804,7 +848,7 @@ async function decideStepPreflight(stepId: string, token: string, claim: () => b
 	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken, refresh: preflightNeedsFreshReading(record.dispatchedAt) });
 	const check = isPendingGate(pending) ? await pending : pending;
 	// Asked again after the reading: a pause that came while it was read holds the run, and the answer says why.
-	if (pausedTargetOfWorkflow(workflow.id)) {
+	if (pausedNowOf(workflow.id)) {
 		if (!claim()) return PROCEED;
 		return holdQueuedRunForPause(step, workflow, record, log) ? TARGET_PAUSED_ANSWER : PROCEED;
 	}
@@ -858,10 +902,30 @@ function holdQueuedRunForPause(step: Step, workflow: Workflow, record: StepRunRe
 		if (record.undo.deliveredReports.length > 0) unmarkReportsDelivered(record.undo.deliveredReports);
 		if (record.undo.interrupted) setStepInterrupted(step.id, true);
 		if (record.undo.compaction) markCompactionHandled(step.workflowId, record.undo.compaction.before);
-		holdLaunchIfPaused(workflow.id, { stepId: step.id, kind: record.operation.kind, replay: record.replay }, log);
+		// The engine's turn is the release's launch with no step: while the release is making it, the row it keeps is the turn's.
+		const turn = record.operation.kind === "exec" && record.operation.manual !== true;
+		const own = ownReleaseOf(workflow.id, { kind: record.operation.kind, stepId: turn ? null : step.id });
+		if (own) keepReleaseRowHeld(own, step, true, log);
+		else holdLaunchIfPaused(workflow.id, { stepId: step.id, kind: record.operation.kind, replay: record.replay }, log);
 		updateStepRunRecord(step.id, record.tokenHash, { targetHeld: true });
 		return true;
 	});
+}
+
+/**
+ * The release is making this launch and a pre-start check held it (the Target was paused again while its request was
+ * made): the row the release takes stays where it is, held once. The release puts the step back to pending when its
+ * launch returns (`heldStepId`), so the step is not moved here. A row another path took meanwhile is not kept.
+ */
+function keepReleaseRowHeld(claim: ReleaseClaim, step: Step, stepInFlight: boolean, log: Logger): void {
+	if (!heldOperationExists(claim.rowId)) {
+		claim.taken = true;
+		log(`${claim.kind} of workflow ${claim.workflowId} was taken by another path while the release waited: not launched`, "info");
+		return;
+	}
+	claim.heldAgain = true;
+	claim.heldStepId = stepInFlight ? step.id : null;
+	patchHeldReplay(claim.rowId, { requestSent: undefined });
 }
 
 /**
@@ -873,7 +937,8 @@ function reclaimTargetHeldRun(stepId: string, token: string, record: StepRunReco
 	const reclaimed = atomically(() => {
 		const step = getStep(stepId);
 		if (!step || step.status !== "pending" || step.callbackToken !== token) return false;
-		const held = heldOperationsOfStep(stepId).find((h) => h.kind === record.operation.kind);
+		const turn = record.operation.kind === "exec" && record.operation.manual !== true;
+		const held = heldOperationsOfStep(stepId).find((h) => h.kind === record.operation.kind) ?? (turn ? heldTurnOfWorkflow(step.workflowId) : null);
 		if (!held || !dropHeldOperation(held.id)) return false;
 		if (isRetryHold(record.operation.kind, record.replay)) consumeHeldRetry(stepId);
 		resumeHeldStep(stepId);
@@ -1006,11 +1071,20 @@ async function decideRecoveryPreflight(recoveryId: string, token: string, claim:
 	const holding = asked && asked.callbackToken === token && asked.status === "running" ? waitHoldingRecovery(asked) : null;
 	if (holding && holding.origin === "queued" && !holding.replay.recoveryRelaunchSent) return DEFER;
 	// A recovery a paused Target holds: the same answer, never a second hold.
-	if (asked && asked.callbackToken === token && asked.status === "running" && recoveryHeldByPause(asked)) return TARGET_PAUSED_ANSWER;
+	// (The release's own relaunch of the row is decided below: its row is the operation being launched, not a second hold.)
+	if (
+		asked &&
+		asked.callbackToken === token &&
+		asked.status === "running" &&
+		recoveryHeldByPause(asked) &&
+		!ownReleaseOf(asked.workflowId, { kind: "recovery", stepId: asked.stepId })
+	) {
+		return TARGET_PAUSED_ANSWER;
+	}
 	const before = recoveryAwaitingStart(recoveryId, token);
 	if (!before) return PROCEED;
 	// A paused Target holds the queued recovery: its row is kept, its operation held, and the answer says why.
-	if (pausedTargetOfWorkflow(before.workflow.id)) {
+	if (pausedNowOf(before.workflow.id)) {
 		if (!claim()) return PROCEED;
 		return holdQueuedRecoveryForPause(before.recovery, before.workflow, before.step, log) ? TARGET_PAUSED_ANSWER : PROCEED;
 	}
@@ -1022,7 +1096,7 @@ async function decideRecoveryPreflight(recoveryId: string, token: string, claim:
 	const pending = gateLaunch(runtime.runner, runtime.model, { dockerToken: runtime.dockerToken, refresh: preflightNeedsFreshReading(queuedSince) });
 	const check = isPendingGate(pending) ? await pending : pending;
 	// Asked again after the reading: a pause that came while it was read holds the recovery, and the answer says why.
-	if (pausedTargetOfWorkflow(before.workflow.id)) {
+	if (pausedNowOf(before.workflow.id)) {
 		if (!claim()) return PROCEED;
 		return holdQueuedRecoveryForPause(before.recovery, before.workflow, before.step, log) ? TARGET_PAUSED_ANSWER : PROCEED;
 	}
@@ -1085,23 +1159,24 @@ function holdQueuedRecoveryForPause(recovery: Recovery, workflow: Workflow, step
 		// path does; one that never ran gives its count back while it is held.
 		const lastCut = cutWaitsOfRecovery(recovery).at(-1);
 		const neverRan = !lastCut?.replay.cut;
+		const replay = {
+			...(lastCut?.replay.cut ? lastCut.replay : recoveryReplay(step, workflow, recovery.failureKind, recovery.reason)),
+			recoveryId: recovery.id,
+			recoveryHeld: true,
+			recoveryRelaunchSent: false,
+			recoveryCountReleased: neverRan,
+			tokenBeforeLaunch: null,
+		};
 		if (neverRan) releaseRecoveryCount(step.id);
-		holdLaunchIfPaused(
-			workflow.id,
-			{
-				stepId: step.id,
-				kind: "recovery",
-				replay: {
-					...(lastCut?.replay.cut ? lastCut.replay : recoveryReplay(step, workflow, recovery.failureKind, recovery.reason)),
-					recoveryId: recovery.id,
-					recoveryHeld: true,
-					recoveryRelaunchSent: false,
-					recoveryCountReleased: neverRan,
-					tokenBeforeLaunch: null,
-				},
-			},
-			log,
-		);
+		// The release is making this recovery's launch (a relaunch, or a new recovery's first run): its row is kept in
+		// its place, and it names the recovery now, so the next resume relaunches the same recovery.
+		const own = ownReleaseOf(workflow.id, { kind: "recovery", stepId: step.id });
+		if (own) {
+			if (heldOperationExists(own.rowId)) setHeldReplay(own.rowId, replay);
+			keepReleaseRowHeld(own, step, false, log);
+			return true;
+		}
+		holdLaunchIfPaused(workflow.id, { stepId: step.id, kind: "recovery", replay }, log);
 		return true;
 	});
 }
@@ -1376,10 +1451,12 @@ async function launchCutContinuation(
 	cutResume: QuotaCutResume,
 	cfg: HubConfig,
 	log: Logger,
+	/** The quota recheck that resumed the wait let it through (true); a release reads the quota as any launch does (false). */
+	quotaCleared = true,
 ): Promise<void> {
 	const launch = await dispatchStep(step, workflow, cfg, log, {
 		manual,
-		quotaCleared: true,
+		quotaCleared,
 		cutResume,
 		onLaunch: (launching) => {
 			reportStepEvent(launching, "step.started", {
@@ -1489,13 +1566,44 @@ async function holdRecoveryCutByUsageLimit(recovery: Recovery, outcome: RunOutco
  * it never sends the relaunch a second time (`rearmQuotaWaits`).
  */
 async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger): Promise<void> {
-	const cut = wait.replay.cut ?? null;
-	const recoveryId = wait.replay.recoveryId;
+	await relaunchRecoveryRun(
+		{ label: `quota wait ${wait.id}`, workflowId: wait.workflowId, stepId: wait.stepId, replay: wait.replay, setReplay: (replay) => setQuotaWaitReplay(wait.id, replay) },
+		"its quota wait",
+		cfg,
+		log,
+	);
+}
+
+/** The broker's capabilities for a hook, read now: the lookup is awaited only while the broker is being asked. */
+async function readBrokerCapabilities(hookUrl: string): Promise<BrokerCapabilities> {
+	const pending = brokerCapabilities(hookUrl);
+	return isPendingCapabilities(pending) ? await pending : pending;
+}
+
+/** Where a recovery relaunch keeps its replay data (a quota wait's, or a held operation's) and what its log line names. */
+interface RecoveryRelaunch {
+	label: string;
+	workflowId: string;
+	stepId: string;
+	replay: QuotaWaitReplay;
+	/** Stores the replay; a relaunch stores `recoveryRelaunchSent` before its request. */
+	setReplay: (replay: QuotaWaitReplay) => void;
+	/**
+	 * The launch guard of a held operation (the release): asked after the broker's capabilities are read and
+	 * before anything is restarted, counted or sent. True when it held the relaunch. Absent for a quota wait's
+	 * relaunch, which keeps its order.
+	 */
+	hold?: () => boolean;
+}
+
+async function relaunchRecoveryRun(run: RecoveryRelaunch, cause: string, cfg: HubConfig, log: Logger): Promise<void> {
+	const cut = run.replay.cut ?? null;
+	const recoveryId = run.replay.recoveryId;
 	const recovery = recoveryId ? getRecovery(recoveryId) : null;
-	const workflow = getWorkflow(wait.workflowId);
-	const step = getStep(wait.stepId);
+	const workflow = getWorkflow(run.workflowId);
+	const step = getStep(run.stepId);
 	if (!recovery || recovery.status !== "running" || !workflow || !step) {
-		log(`quota wait ${wait.id}: its recovery is no longer running — nothing to relaunch`, "warning");
+		log(`${run.label}: its recovery is no longer running — nothing to relaunch`, "warning");
 		return;
 	}
 	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort);
@@ -1503,9 +1611,15 @@ async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger
 		await settleRecoveryGaveUp(recovery.id, "the recovery hook could not be prepared (the workflow's hook is not on this machine)", log);
 		return;
 	}
+	// A guarded relaunch (the release) reads the broker's capabilities first, then asks the guard: a pause that came
+	// while the broker answered holds it here, before its token, its count or its request exist.
+	const prefetched = run.hold ? await readBrokerCapabilities(hook.hookUrl) : null;
+	if (run.hold && run.hold()) return;
 	const callbackToken = restartRecoveryRun(recovery.id);
 	if (!callbackToken) return;
-	if (wait.replay.recoveryCountReleased) incrementRecoveryCount(step.id);
+	// A quota wait's relaunch takes its released count here, as it always did. A held relaunch takes it with the request's
+	// mark, below, in one transaction.
+	if (run.replay.recoveryCountReleased && !run.hold) incrementRecoveryCount(step.id);
 	const brokerOrigin = `http://127.0.0.1:${cfg.port}`;
 	const session = cut?.sessionId ?? null;
 	let input = RECOVERY_USAGE_LIMIT_CONTINUE_PROMPT;
@@ -1529,11 +1643,22 @@ async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger
 	}
 	const callbackUrl = `${brokerOrigin}/api/recoveries/${recovery.id}/result?token=${callbackToken}`;
 	const startedCallbackUrl = `${brokerOrigin}/api/recoveries/${recovery.id}/started?token=${callbackToken}`;
-	const pendingCapabilities = brokerCapabilities(hook.hookUrl);
-	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
+	const capabilities = prefetched ?? (await readBrokerCapabilities(hook.hookUrl));
 	const preflightUrl = capabilities.has(CAPABILITY_PREFLIGHT) ? `${brokerOrigin}/api/recoveries/${recovery.id}/preflight?token=${callbackToken}` : null;
-	// Before the request: from here on a restarted hub counts it as sent (at most once).
-	setQuotaWaitReplay(wait.id, { ...wait.replay, recoveryRelaunchSent: true });
+	// Before the request: from here on a restarted hub counts it as sent (at most once). A held relaunch takes the count it
+	// released in the same transaction as that mark, and its replay stops saying the count is released: the started callback
+	// the broker may send before this answer then does not count the recovery again (reclaimHeldRecovery). Its run clock starts
+	// now (the pause is not run time).
+	if (run.hold) {
+		const counted = run.replay.recoveryCountReleased === true;
+		atomically(() => {
+			if (counted) incrementRecoveryCount(step.id);
+			run.setReplay({ ...run.replay, recoveryRelaunchSent: true, ...(counted ? { recoveryCountReleased: false } : {}) });
+			setRecoveryRelaunchedAt(recovery.id, new Date().toISOString());
+		});
+	} else {
+		run.setReplay({ ...run.replay, recoveryRelaunchSent: true });
+	}
 	try {
 		const res = await fetch(hook.hookUrl, {
 			method: "POST",
@@ -1550,7 +1675,7 @@ async function relaunchHeldRecovery(wait: QuotaWait, cfg: HubConfig, log: Logger
 			return;
 		}
 		noteEffortNotApplied(recovery.stepId, workflow.id, hookRuntime(hook.hookUrl).effort, capabilities);
-		log(`recovery ${recovery.id} (workflow ${workflow.id}) relaunched after its quota wait -> '${hook.name}' accepted`);
+		log(`recovery ${recovery.id} (workflow ${workflow.id}) relaunched after ${cause} -> '${hook.name}' accepted`);
 	} catch (err) {
 		await settleRecoveryGaveUp(recovery.id, `the recovery could not be relaunched (hook unreachable: ${String(err)})`, log);
 	}
@@ -1941,6 +2066,399 @@ async function resumeClaimedQuotaWait(wait: QuotaWait, cfg: HubConfig, log: Logg
 	} finally {
 		finish();
 	}
+}
+
+// --- the release of a resumed Target's held work (docs/targets.md, "Resuming a Target") ---
+//
+// Resume ends the operator's pause and leaves what the pause held in `target_held`, in the order it was held.
+// The release launches those operations one after another, each through the function that launches its kind
+// today, with its replay data, in the same session, without a retry interval again, and each counted once.
+// The quota is read as in any launch: over the limit the launch becomes a quota wait and counts as released.
+// A launch that fails is treated as it is today, and the next operations go on. The row leaves the list only
+// once its launch was accepted, became a quota wait, failed, or was dropped (the engine's turn when the
+// workflow no longer runs by the engine, or nothing left to launch). A pause that comes meanwhile holds
+// what was not launched yet, in its place.
+
+/** The Targets whose held work a release takes now: one release per Target at a time. */
+const releasing = new Set<string>();
+
+/** The config and log a release was started with: a hold taken while its Target resumes starts the release again with them. */
+let releaseRuntime: { cfg: HubConfig; log: Logger } | null = null;
+
+setHeldWhileResumingListener((targetId) => {
+	// Deferred: a hold is taken inside a launch, and a release must not start inside that launch.
+	setImmediate(() => {
+		if (releaseRuntime) startTargetRelease(targetId, releaseRuntime.cfg, releaseRuntime.log);
+	});
+});
+
+/**
+ * Starts the release of a resumed Target's held work, unless one runs already. Safe to call again: a running
+ * release looks at the list once more before it ends, so nothing held is left behind.
+ */
+export function startTargetRelease(targetId: string, cfg: HubConfig, log: Logger): void {
+	releaseRuntime = { cfg, log };
+	if (releasing.has(targetId)) return;
+	releasing.add(targetId);
+	void runTargetRelease(targetId, cfg, log).catch((err: unknown) =>
+		log(`release of Target ${targetId} failed: ${String((err as Error)?.message ?? err)}`, "error"),
+	);
+}
+
+async function runTargetRelease(targetId: string, cfg: HubConfig, log: Logger): Promise<void> {
+	let waiting = false;
+	try {
+		for (;;) {
+			const target = getTarget(targetId);
+			// Paused again, or settled (nothing held): the release ends here.
+			if (!target || pauseHoldOf(target) !== "resuming") break;
+			const first = listHeldOperations(targetId)[0];
+			if (!first) break;
+			// The broker is asked before each operation (at the resume, at the boot and on each try). While it does not
+			// answer nothing is launched: the release waits, with one timer for the Target (waitForBroker).
+			const workflow = getWorkflow(first.workflowId);
+			if (workflow && !(await brokerAnswers(workflow.hookUrl))) {
+				waiting = true;
+				break;
+			}
+			// Read again after the answer: a pause, an abort or a settle that came meanwhile is seen before anything launches.
+			const after = getTarget(targetId);
+			if (!after || pauseHoldOf(after) !== "resuming") break;
+			const next = listHeldOperations(targetId)[0];
+			if (!next) break;
+			cancelBrokerWait(targetId);
+			await releaseHeldOperation(next, cfg, log);
+		}
+	} finally {
+		// No await between the last look at the list and here: a resume that comes next starts a new release.
+		releasing.delete(targetId);
+	}
+	if (waiting) {
+		const target = getTarget(targetId);
+		if (target && pauseHoldOf(target) === "resuming") waitForBroker(targetId, cfg, log);
+		else endBrokerWait(targetId);
+		return;
+	}
+	// The release is over: no wait of its Target is left.
+	cancelBrokerWait(targetId);
+	// What the pause held is launched (or stays held again): the wakes queued meanwhile go on, behind it.
+	onHeldWorkReleased?.(targetId);
+}
+
+// --- the broker's answer, and the release's wait for it ------------------------------------------
+
+/** The broker's answer to a health question (tests replace it; null asks the broker itself). */
+export const _brokerHealthImpl: { ask: ((hookUrl: string) => Promise<boolean>) | null } = { ask: null };
+
+/** How long a release waits, once the broker stopped answering, before it asks again (a few seconds). */
+export const _releaseRetryImpl = { intervalMs: 3_000 };
+
+/** The message the detail shows while a release waits for the broker. */
+const BROKER_WAIT_MESSAGE = "the broker does not answer: the held work waits for it, and the hub asks it again every few seconds";
+
+/**
+ * The Targets whose release waits for the broker. The entry stays while the Target waits (its message stays in the
+ * detail); `timer` is the one timer of the next try, and null while a try runs.
+ */
+const brokerWaits = new Map<string, { timer: NodeJS.Timeout | null }>();
+
+/** Whether the broker of a hook answers its health question now. */
+async function brokerAnswers(hookUrl: string): Promise<boolean> {
+	if (_brokerHealthImpl.ask) return _brokerHealthImpl.ask(hookUrl);
+	const origin = brokerOrigin(hookUrl);
+	return origin !== null && (await probeBrokerHealth(origin)) !== null;
+}
+
+/** The release's wait for the broker: one timer asks again (while the Target still resumes); the detail says why it waits. */
+function waitForBroker(targetId: string, cfg: HubConfig, log: Logger): void {
+	const isNew = !brokerWaits.has(targetId);
+	const wait = brokerWaits.get(targetId) ?? { timer: null };
+	if (wait.timer !== null) return;
+	wait.timer = setTimeout(() => {
+		const current = brokerWaits.get(targetId);
+		if (current) current.timer = null;
+		const target = getTarget(targetId);
+		if (target && pauseHoldOf(target) === "resuming") startTargetRelease(targetId, cfg, log);
+		else endBrokerWait(targetId);
+	}, _releaseRetryImpl.intervalMs);
+	wait.timer.unref();
+	brokerWaits.set(targetId, wait);
+	if (isNew) log(`release of Target ${targetId} waits: the broker does not answer; it is asked again in a few seconds`, "warning");
+}
+
+/** Ends the wait of a Target's release (the broker answered, the Target is paused again, or the release ended). */
+export function cancelBrokerWait(targetId: string): void {
+	const wait = brokerWaits.get(targetId);
+	if (!wait) return;
+	if (wait.timer !== null) clearTimeout(wait.timer);
+	brokerWaits.delete(targetId);
+}
+
+/**
+ * Ends a release's wait when the Target is no longer paused as the wait saw it (the work it held went away while the broker
+ * did not answer). Nothing else would deliver the wakes queued meanwhile: the release that would have is not running, so
+ * they go out here, as they do when a release ends.
+ */
+function endBrokerWait(targetId: string): void {
+	cancelBrokerWait(targetId);
+	const target = getTarget(targetId);
+	if (target && pauseHoldOf(target) === null) onHeldWorkReleased?.(targetId);
+}
+
+/** The message the pause detail shows for a resuming Target whose release waits for the broker (null otherwise). */
+export function releaseWaitMessage(targetId: string): string | null {
+	return brokerWaits.has(targetId) ? BROKER_WAIT_MESSAGE : null;
+}
+
+/** Ends every release wait (the hub stops): no timer is left running. */
+export function stopTargetReleaseTimers(): void {
+	for (const targetId of [...brokerWaits.keys()]) cancelBrokerWait(targetId);
+}
+process.once("exit", stopTargetReleaseTimers);
+
+/**
+ * Boot, before the server takes requests: what a stop left in flight, of a Target whose resume is stored. A held
+ * operation whose request may have reached the broker is followed and never sent again: its row marks the request
+ * (stored before it is sent, runner.ts and beginRecovery), so the row leaves the list, and its step, a dispatched run,
+ * is `queued` if it still reads `pending`; the callbacks of that run (their token is stored) settle it. A row whose run
+ * the pre-start check answered `target_paused` was not sent, so it stays for the release; a row whose run a quota wait
+ * holds leaves the list, the wait owns it. Nothing else is launched or changed here: the rest of the held work, in its
+ * order, is the release's (startResumingTargetsAtBoot). Returns how many operations were followed.
+ */
+export function followSentHeldWorkAtBoot(log: Logger): number {
+	const resuming = listResumingTargetIds();
+	if (resuming.length === 0) return 0;
+	let followed = 0;
+	for (const targetId of resuming) {
+		for (const held of listHeldOperations(targetId)) {
+			const replay = (held.replay ?? {}) as { requestSent?: unknown; recoveryRelaunchSent?: unknown };
+			if (held.kind === "recovery") {
+				if (replay.recoveryRelaunchSent !== true) continue;
+				// The recovery's request may be on the broker: its row is the request's, and the recovery runs on its own.
+				dropHeldOperation(held.id);
+				followed++;
+				log(`held recovery of workflow ${held.workflowId}: its request was sent before the stop — followed, not sent again`, "warning");
+				continue;
+			}
+			// A judge or branch the stop cut before its request: the release took its step in flight (resumeHeldStep) and nothing
+			// was sent, so the step goes back to pending, for the release to take again. Its row stays for the release.
+			if (typeof replay.requestSent !== "string" && (held.kind === "judge" || held.kind === "branch") && held.stepId !== null) {
+				if (getStep(held.stepId)?.status === "running") holdStepForQuotaWait(held.stepId);
+				continue;
+			}
+			if (typeof replay.requestSent !== "string") continue;
+			const sent = getStep(replay.requestSent);
+			const record = sent ? getStepRunRecord(sent.id) : null;
+			if (record?.targetHeld) {
+				// The pre-start check held the run: the broker did not start it. The release launches it again.
+				patchHeldReplay(held.id, { requestSent: undefined });
+				continue;
+			}
+			dropHeldOperation(held.id);
+			if (!sent || record?.deferredWaitId) continue;
+			if (sent.status === "pending") markStepQueued(sent.id, sent.manualRun);
+			followed++;
+			log(`step ${sent.id} of workflow ${held.workflowId}: its request was sent before the stop — followed, not sent again`, "warning");
+		}
+	}
+	settleResumedTargets();
+	return followed;
+}
+
+/**
+ * Boot, once the server listens: each Target whose resume is stored and that still holds work starts its release,
+ * which asks the broker first (and waits, with its own timer, while it does not answer). Returns how many started.
+ */
+export function startResumingTargetsAtBoot(cfg: HubConfig, log: Logger): number {
+	let started = 0;
+	for (const targetId of listResumingTargetIds()) {
+		if (listHeldOperations(targetId).length === 0) continue;
+		startTargetRelease(targetId, cfg, log);
+		started++;
+	}
+	return started;
+}
+
+/** The wake delivery's listener for a release that has finished (set by target-wake.ts). */
+let onHeldWorkReleased: ((targetId: string) => void) | null = null;
+
+export function setHeldWorkReleasedListener(listener: ((targetId: string) => void) | null): void {
+	onHeldWorkReleased = listener;
+}
+
+/** Takes one held operation through its launch. It leaves the list unless a pause held it again. */
+async function releaseHeldOperation(held: HeldOperation, cfg: HubConfig, log: Logger): Promise<void> {
+	const workflow = getWorkflow(held.workflowId);
+	const step = held.stepId !== null ? getStep(held.stepId) : null;
+	if (!workflow || (held.stepId !== null && !step)) {
+		// Its workflow or its step is gone: nothing can launch it.
+		dropHeldOperation(held.id);
+		return;
+	}
+	const claim: ReleaseClaim = {
+		rowId: held.id,
+		workflowId: held.workflowId,
+		stepId: held.stepId,
+		kind: held.kind,
+		heldAgain: false,
+		taken: false,
+		heldStepId: null,
+		deferred: null,
+	};
+	const took = { retry: false };
+	beginRelease(claim);
+	try {
+		await launchHeldOperation(held, workflow, step, took, cfg, log);
+	} catch (err) {
+		// A launch that throws fails as a launch fails today; the operations after it go on.
+		log(`held ${held.kind} of workflow ${held.workflowId} could not be launched: ${String((err as Error)?.message ?? err)}`, "error");
+	} finally {
+		endRelease(held.workflowId);
+	}
+	if (claim.heldAgain) {
+		patchHeldReplay(held.id, { requestSent: undefined });
+		// A pause came while the launch was under way: the operation is held again and stays in its place. Its
+		// step goes back to pending, once, and a retry the release took back is given back again. A run a
+		// pre-start check held names its step (claim.heldStepId); the other launches are as they were.
+		const stepHeld =
+			claim.heldStepId ?? (held.stepId !== null && (took.retry || held.kind === "judge" || held.kind === "branch") ? held.stepId : null);
+		if (stepHeld !== null) holdStepForQuotaWait(stepHeld, { releaseRetry: took.retry });
+		// A retry the release took back is held again with its row, so the row says its count is given back once more.
+		if (took.retry) patchHeldReplay(held.id, { retryReleased: true });
+		// A launch of the same step that came meanwhile waits for this row (target-guard.ts). It cannot be stored beside a row
+		// that is still held, and a result or another operation can only come for a run that was sent, which a held launch
+		// never was: so this does not happen. Should it, the waiting launch is logged, not stored.
+		if (claim.deferred !== null) log(`a launch of step ${held.stepId} waited for a held row that was held again: not stored`, "error");
+		writeStatusMd(held.workflowId);
+		return;
+	}
+	// Taken by another path while it launched (an abort, a reset): that path decided, so the count it gave back stays given back.
+	if (claim.taken && took.retry && held.stepId !== null) giveBackHeldRetry(held.stepId);
+	// The row goes, and a launch of its step that waited for it takes its place (one transaction: the step's key is free for
+	// it only once the row is gone). Not when another path took the operation meanwhile: that path settled the step.
+	replaceHeldOperation(held.id, claim.taken ? null : claim.deferred);
+	if (getWorkflow(held.workflowId)) writeStatusMd(held.workflowId);
+}
+
+/**
+ * The launch of one held operation: the function that launches its kind today, with its replay data, and the
+ * quota read (no skipping). The step's own state is what that launch does; nothing here changes the workflow's
+ * status, except what the launch does itself (a recovery sets `recovering`, as it does when it starts).
+ */
+async function launchHeldOperation(
+	held: HeldOperation,
+	workflow: Workflow,
+	step: Step | null,
+	took: { retry: boolean },
+	cfg: HubConfig,
+	log: Logger,
+): Promise<void> {
+	const replay = held.replay as QuotaWaitReplay | null;
+	// A cut operation continues as the same operation (rule H2); a pipeline's retry is never a cut continuation.
+	const cutResume: QuotaCutResume | undefined =
+		replay?.cut && held.kind !== "pipeline"
+			? { kind: held.kind, count: replay.cut.count, sessionId: replay.cut.sessionId, resetsAt: replay.cut.resetsAt }
+			: undefined;
+	switch (held.kind) {
+		case "exec": {
+			if (step && replay?.manual === true) {
+				await launchManualRun(step, workflow, cfg, log);
+				return;
+			}
+			if (step) {
+				// A queued engine run held with its step: it goes on only while the engine still runs the workflow, and only
+				// while the step is still ticked (P5): a step unticked during the pause does not run. Then the engine's turn is
+				// taken instead, which picks the next ticked step (the held row of this step is not picked again).
+				if (workflow.status !== "running" || step.status !== "pending") return;
+				if (!step.selected) {
+					await advance(workflow.id, cfg, log, held.id);
+					return;
+				}
+				await launchEngineStep(step, workflow, cfg, log);
+				return;
+			}
+			// The engine's turn: the next step is picked now, by the ticks, edits and deletions of now.
+			await advance(workflow.id, cfg, log, held.id);
+			return;
+		}
+		case "judge": {
+			// Judges the result that was stored when the judge was held; the step is taken back in flight for it.
+			if (!step || !resumeHeldStep(step.id)) return;
+			const judging = getStep(step.id);
+			if (judging) await launchJudge(judging, getWorkflow(workflow.id) ?? workflow, cfg, log, false, cutResume);
+			return;
+		}
+		case "retry":
+		case "timeout_retry": {
+			// Only a step still waiting for its retry is launched: one another path started is that path's run.
+			if (!step || step.status !== "pending") return;
+			took.retry = takeBackHeldRetry(held, step);
+			const fresh = getStep(step.id) ?? step;
+			if (cutResume) {
+				await launchCutContinuation(fresh, workflow, replay?.manual === true, cutResume, cfg, log, false);
+			} else if (held.kind === "retry") {
+				await launchJudgeRetry(fresh, workflow, replay?.retryReason ?? "", replay?.manual === true, cfg, log, false);
+			} else {
+				// No retry interval again: a timed-out run was killed when its retry was scheduled.
+				await launchTimeoutRetry(fresh, workflow, cfg, log, false);
+			}
+			return;
+		}
+		case "pipeline": {
+			// A pipeline's retry runs its pipeline once more. Not gated by the workflow's status: the pipeline's own
+			// launch does not change it, so a workflow the operator paused stays paused.
+			if (!step || (step.status !== "pending" && step.status !== "queued")) return;
+			took.retry = takeBackHeldRetry(held, step);
+			await startCommandStep(getStep(step.id) ?? step, workflow, cfg, log);
+			return;
+		}
+		case "branch": {
+			// The branch agent gets its task and the pipeline's report, which the step kept.
+			const branchTask = replay?.branchTask;
+			if (!step || !branchTask || !resumeHeldStep(step.id)) return;
+			const branching = getStep(step.id);
+			if (branching) await launchBranchAgent(branching, workflow, branchTask.branch, branchTask.task, cfg, log, false, cutResume);
+			return;
+		}
+		case "recovery": {
+			// A recovery that already had its row goes on as the same recovery.
+			if (step && replay?.recoveryHeld && replay.recoveryId) {
+				await relaunchRecoveryRun(
+					{
+						label: `held recovery ${replay.recoveryId}`,
+						workflowId: workflow.id,
+						stepId: step.id,
+						replay,
+						setReplay: (next) => setHeldReplay(held.id, next),
+						hold: () => holdLaunchIfPaused(workflow.id, { stepId: step.id, kind: "recovery", replay: held.replay }, log),
+					},
+					"its pause",
+					cfg,
+					log,
+				);
+				return;
+			}
+			// A new recovery starts now: its count is taken when it starts, once.
+			const recovery = replay?.recovery;
+			if (!step || !recovery) return;
+			await beginRecovery(step.id, recovery.failureKind as RecoveryFailureKind, recovery.reason, cfg, log, { releasing: true });
+			return;
+		}
+	}
+}
+
+/** Takes back the retry a hold gave back, when this launch is the retry's: true when it took it (it counts once in all). */
+function takeBackHeldRetry(held: HeldOperation, step: Step): boolean {
+	const replay = held.replay as QuotaWaitReplay | null;
+	if (!replay?.retryReleased) return false;
+	// One transaction: the count is taken and the row stops saying it is given back. A stop between the two would let the boot
+	// take the count again when it releases the row.
+	return atomically(() => {
+		const took = consumeHeldRetryCounted(step.id);
+		// The key stays (false, not removed): the row's replay keeps its shape, so the same operation reads the same when held again.
+		if (took) patchHeldReplay(held.id, { retryReleased: false });
+		return took;
+	});
 }
 
 /**
@@ -5533,7 +6051,7 @@ export function failCommandStepsLeftByRestart(log: Logger): number {
 	return count;
 }
 
-async function advance(workflowId: string, cfg: HubConfig, log: Logger): Promise<void> {
+async function advance(workflowId: string, cfg: HubConfig, log: Logger, releasingHoldId?: string): Promise<void> {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow || workflow.status !== "running") return;
 	// The next step's launch is under way (see `inEngineLaunch`): it is still `pending`
@@ -5550,8 +6068,9 @@ async function advance(workflowId: string, cfg: HubConfig, log: Logger): Promise
 	if (!next) {
 		if (steps.some((s) => s.status === "pending")) {
 			// A held operation of a paused Target owns the badge (target-guard.ts): with nothing
-			// selected left to run, the run keeps its status while the hold stands.
-			if (holdsOperation(workflowId)) return;
+			// selected left to run, the run keeps its status while the hold stands. The hold the
+			// release is launching now (`releasingHoldId`) is the turn being taken, not a hold to keep.
+			if (holdsOperationOtherThan(workflowId, releasingHoldId)) return;
 			// Only UNSELECTED steps are pending (nextPendingStep would have
 			// returned a selected one). The selected run has drained: settle
 			// instead of sitting `running` forever with nothing in flight.
@@ -6244,7 +6763,10 @@ function waitForRetry(
 	launch: () => HeldLaunch | null,
 	log: Logger,
 ): Promise<boolean> {
-	if (pausedTargetOfWorkflow(workflowId)) {
+	const pausedTarget = pausedTargetOfWorkflow(workflowId);
+	// Held only while the Target is really paused. While it resumes, a retry the release's run made waits its interval like
+	// any retry: the guard lets the release's own launch go on and would answer "go on" here, which would drop the retry.
+	if (pausedTarget && pauseHoldOf(pausedTarget) === "paused") {
 		// The step may have been settled while the wait was starting (an abort, a reset, a forced status): then nothing is held.
 		if (retryStillScheduled(getStep(stepId), scheduledRetryAt)) {
 			const held = launch();
@@ -6448,7 +6970,7 @@ function turnLaunchOf(step: Step): HeldLaunch {
 function holdWorkOfPausedTargets(log: Logger): number {
 	let held = 0;
 	for (const workflow of listWorkflows()) {
-		if (!pausedTargetOfWorkflow(workflow.id)) continue;
+		if (!pausedNowOf(workflow.id)) continue;
 		// A quota wait owns its workflow's launch (rearmQuotaWaits re-arms it after this repair): nothing is held here.
 		if (getActiveQuotaWait(workflow.id)) continue;
 		const steps = listSteps(workflow.id);
@@ -7550,8 +8072,8 @@ async function onJudgeVerdict(
 export async function runStep(workflowId: string, stepId: string, cfg: HubConfig, log: Logger): Promise<void> {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
-	// A paused Target refuses ▶ (409 target_paused) before anything changes (target-guard.ts).
-	refuseIfTargetPaused(workflowId);
+	// A paused Target refuses ▶ (409 target_paused) before anything changes, and a step with held work of its Target (target-guard.ts).
+	refuseIfTargetPaused(workflowId, stepId);
 	refuseArchived(workflow);
 	refuseScheduledArmed(workflow);
 	const step = getStep(stepId);
@@ -7597,6 +8119,12 @@ async function launchManualRun(step: Step, workflow: Workflow, cfg: HubConfig, l
 		// The ▶ run's own start, only once the quota gate let it through: a deferred
 		// ▶ run has not reset the step's retry count, result or session.
 		onLaunch: () => {
+			// The entry check of runStep ran before the awaits the launch makes first (the sandbox image, the broker's capabilities):
+			// another step of the workflow may have gone in flight meanwhile. Checked here, where nothing awaits before the step
+			// goes in flight, so two ▶ runs never go out for one workflow.
+			if (listSteps(workflowId).some((s) => s.id !== stepId && (s.status === "running" || s.status === "queued"))) {
+				throw new WorkflowError("a step is already running for this workflow");
+			}
 			if (!startManualRun(stepId)) throw new WorkflowError("this step is already running");
 			// Re-read: `startManualRun` reset the retry count and the session, which is how
 			// the dispatch of a standalone step knows this is a first attempt.
@@ -7656,6 +8184,9 @@ export async function abortStep(workflowId: string, stepId: string, log?: Logger
 	if (!workflow) throw new WorkflowError("unknown workflow");
 	const step = getStep(stepId);
 	if (!step || step.workflowId !== workflowId) throw new WorkflowError("unknown step");
+	// A launch the release is making for this step is taken by the abort: its held row is kept until the launch is
+	// decided, so the row goes now, and the launch (waiting on its quota reading, say) launches nothing.
+	if (step.status === "running" || step.status === "queued") dropHeldOperationsOfStep(stepId);
 	// A step a paused Target holds: nothing runs for it, so its hold is dropped and the step ends as
 	// the operator aborted it (as a quota-held one does). A recovery held for it is settled.
 	if (heldOperationsOfStep(stepId).length > 0 && step.status !== "running" && step.status !== "queued") {
@@ -7927,6 +8458,11 @@ async function beginRecovery(
 		quotaCleared?: boolean;
 		/** Told the id of the recovery row this call creates (the resume records it on its wait). */
 		onCreated?: (recoveryId: string) => void;
+		/**
+		 * The release's launch of a held recovery: the broker's capabilities are read before the guard is asked, so a
+		 * pause that came while they were read holds the recovery before its count, row, token or request exist.
+		 */
+		releasing?: boolean;
 	} = {},
 ): Promise<void> {
 	let step = getStep(stepId);
@@ -7972,12 +8508,22 @@ async function beginRecovery(
 			return;
 		}
 	}
+	const prefetched = options.releasing ? await readBrokerCapabilities(workflow.hookUrl) : null;
 	// Before the first side effect of the recovery: its count, its row, its token and its hook.
 	if (heldRecoveryLaunch(step, workflow, kind, reason, log)) return;
-	incrementRecoveryCount(stepId);
 	const token = crypto.randomBytes(32).toString("hex");
 	registerSecret(token);
-	const recovery = insertRecovery({ workflowId: workflow.id, stepId, failureKind: kind, reason, tokenHash: hashRecoveryToken(token) });
+	// The release's held row (a new recovery): its count, its row, and the row's naming of this recovery are stored in one
+	// transaction, so a stop leaves none of them or all of them. The row then relaunches this same recovery, never a second one.
+	const heldRow = options.releasing ? (ownReleaseOf(workflow.id, { kind: "recovery", stepId })?.rowId ?? null) : null;
+	const recovery = atomically(() => {
+		incrementRecoveryCount(stepId);
+		const created = insertRecovery({ workflowId: workflow.id, stepId, failureKind: kind, reason, tokenHash: hashRecoveryToken(token) });
+		if (heldRow !== null) {
+			patchHeldReplay(heldRow, { recoveryId: created.id, recoveryHeld: true, recoveryRelaunchSent: false, recoveryCountReleased: false, tokenBeforeLaunch: null });
+		}
+		return created;
+	});
 	options.onCreated?.(recovery.id);
 	if (getWorkflow(workflow.id)?.status !== "recovering") setWorkflowStatus(workflow.id, "recovering");
 	const started = getStep(stepId) ?? step;
@@ -8020,11 +8566,12 @@ async function beginRecovery(
 	const startedCallbackUrl = `${brokerOrigin}/api/recoveries/${recovery.id}/started?token=${recovery.callbackToken}`;
 	// The pre-start check (rule H1): only for a broker that advertises it (B3),
 	// authenticated by the recovery's own callback token, like the callbacks.
-	const pendingCapabilities = brokerCapabilities(hook.hookUrl);
-	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
+	const capabilities = prefetched ?? (await readBrokerCapabilities(hook.hookUrl));
 	const preflightUrl = capabilities.has(CAPABILITY_PREFLIGHT)
 		? `${brokerOrigin}/api/recoveries/${recovery.id}/preflight?token=${recovery.callbackToken}`
 		: null;
+	// The request is about to be sent: the held row says so before it (a stop after it leaves the row as sent).
+	if (heldRow !== null) patchHeldReplay(heldRow, { recoveryRelaunchSent: true });
 	try {
 		// No `sessionid` header: the recovery runs in a NEW session, never in the
 		// workflow's own conversation.
@@ -8289,7 +8836,9 @@ function expireStaleRecoveries(cfg: HubConfig, log: Logger): void {
 		const continued = waitsOfRecovery(recovery)
 			.map((w) => (w.clearedAt ? Date.parse(w.clearedAt) : Number.NaN))
 			.filter((t) => Number.isFinite(t));
-		const since = Math.max(Date.parse(recovery.runStartedAt ?? recovery.startedAt), ...continued);
+		// A recovery a held pause relaunched is measured from that relaunch too (its run cannot have started during the pause).
+		const relaunched = recovery.relaunchedAt === null ? [] : [Date.parse(recovery.relaunchedAt)].filter((t) => Number.isFinite(t));
+		const since = Math.max(Date.parse(recovery.runStartedAt ?? recovery.startedAt), ...continued, ...relaunched);
 		if (!Number.isFinite(since) || now - since < recoveryTimeoutMs(cfg)) continue;
 		void settleRecoveryGaveUp(recovery.id, "the recovery run timed out", log);
 	}
