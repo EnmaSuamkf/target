@@ -208,7 +208,7 @@ import {
 	getRecovery,
 	getRunningRecovery,
 	incrementRecoveryCount,
-	startRecoveryRunClock,
+	setRecoveryRelaunchedAt,
 	insertRecovery,
 	listRunningRecoveries,
 	markRecoveryRunStarted,
@@ -1654,7 +1654,7 @@ async function relaunchRecoveryRun(run: RecoveryRelaunch, cause: string, cfg: Hu
 		atomically(() => {
 			if (counted) incrementRecoveryCount(step.id);
 			run.setReplay({ ...run.replay, recoveryRelaunchSent: true, ...(counted ? { recoveryCountReleased: false } : {}) });
-			startRecoveryRunClock(recovery.id, new Date().toISOString());
+			setRecoveryRelaunchedAt(recovery.id, new Date().toISOString());
 		});
 	} else {
 		run.setReplay({ ...run.replay, recoveryRelaunchSent: true });
@@ -8836,7 +8836,9 @@ function expireStaleRecoveries(cfg: HubConfig, log: Logger): void {
 		const continued = waitsOfRecovery(recovery)
 			.map((w) => (w.clearedAt ? Date.parse(w.clearedAt) : Number.NaN))
 			.filter((t) => Number.isFinite(t));
-		const since = Math.max(Date.parse(recovery.runStartedAt ?? recovery.startedAt), ...continued);
+		// A recovery a held pause relaunched is measured from that relaunch too (its run cannot have started during the pause).
+		const relaunched = recovery.relaunchedAt === null ? [] : [Date.parse(recovery.relaunchedAt)].filter((t) => Number.isFinite(t));
+		const since = Math.max(Date.parse(recovery.runStartedAt ?? recovery.startedAt), ...continued, ...relaunched);
 		if (!Number.isFinite(since) || now - since < recoveryTimeoutMs(cfg)) continue;
 		void settleRecoveryGaveUp(recovery.id, "the recovery run timed out", log);
 	}

@@ -1097,6 +1097,11 @@ export function open(): DatabaseSync {
 		);
 		CREATE INDEX IF NOT EXISTS idx_recoveries_workflow ON recoveries(workflow_id, started_at);
 	`);
+	// When a held recovery was relaunched (see setRecoveryRelaunchedAt). A column of its own: run_started_at stays null until the
+	// broker reports the run started, which is what the pre-start check reads. Added to a table of an earlier version here.
+	if (!(database.prepare("PRAGMA table_info(recoveries)").all() as { name: string }[]).some((c) => c.name === "relaunched_at")) {
+		database.exec("ALTER TABLE recoveries ADD COLUMN relaunched_at TEXT;");
+	}
 	// Usage protection (quota-wait.ts): an agent launch deferred because the
 	// account's quota is above the threshold. One row per wait, kept as history
 	// once cleared; at most ONE active (uncleared) row per workflow, enforced by
@@ -2600,6 +2605,8 @@ export interface Recovery {
 	notification: string | null;
 	startedAt: string;
 	runStartedAt: string | null;
+	/** When a held recovery was relaunched (its pause is not run time); null for a recovery never relaunched from a hold. */
+	relaunchedAt: string | null;
 	finishedAt: string | null;
 }
 
@@ -2627,6 +2634,7 @@ function rowToRecovery(row: Record<string, unknown>): Recovery {
 		notification: nullableString(row.notification),
 		startedAt: String(row.started_at),
 		runStartedAt: nullableString(row.run_started_at),
+		relaunchedAt: nullableString(row.relaunched_at),
 		finishedAt: nullableString(row.finished_at),
 	};
 }
@@ -2731,12 +2739,12 @@ export function restartRecoveryRun(id: string): string | null {
 }
 
 /**
- * A held recovery's relaunch starts its run clock at the relaunch: the watchdog measures the relaunched run from there, not
- * from the recovery's first run, which a pause of hours made long ago. The started callback keeps this time (it sets the
- * clock only while it is empty, see markRecoveryRunStarted).
+ * Records when a held recovery was relaunched: the watchdog measures the relaunched run from there, not from the recovery's
+ * first run, which a pause of hours made long ago. run_started_at is left alone: it stays null until the broker reports the
+ * run started, because the pre-start check reads it to tell a run that is still waiting to start.
  */
-export function startRecoveryRunClock(id: string, at: string): void {
-	open().prepare("UPDATE recoveries SET run_started_at = ? WHERE id = ? AND status = 'running'").run(at, id);
+export function setRecoveryRelaunchedAt(id: string, at: string): void {
+	open().prepare("UPDATE recoveries SET relaunched_at = ? WHERE id = ? AND status = 'running'").run(at, id);
 }
 
 /** Replaces a running recovery's token hash (a continuation in a new conversation gets a new recovery token). */

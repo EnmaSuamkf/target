@@ -97,10 +97,12 @@ test("the resume of that Target works: it resumes, refuses changes while its hel
 	assert.equal(pauseHoldOf(resuming), "resuming");
 	assert.equal(pauseOf(resuming)?.state, "resuming");
 	assert.equal(pauseOf(resuming)?.held[0].stepNumber, null, "its held turn has no step");
+	// P8: the archive waits for the release; the status can change while the Target resumes (review finding 12).
 	assert.throws(
-		() => updateTarget("legacy-target", { status: "abandoned" }),
+		() => updateTarget("legacy-target", { archived: true }),
 		(err: unknown) => err instanceof TargetStoreError && err.code === "target_resuming",
 	);
+	assert.equal(updateTarget("legacy-target", { status: "abandoned" }).status, "abandoned", "the status changes while it resumes");
 	assert.equal(updateTarget("legacy-target", { goal: "after the upgrade" }).goal, "after the upgrade", "its goal still edits");
 
 	assert.equal(dropHeldOperation("legacy-held"), true);
@@ -108,5 +110,5 @@ test("the resume of that Target works: it resumes, refuses changes while its hel
 	assert.equal(settled.pausedAt, null);
 	assert.equal(settled.resumedAt, null);
 	assert.equal(pauseOf(settled), null);
-	assert.equal(updateTarget("legacy-target", { status: "abandoned" }).status, "abandoned", "and its status can change again");
+	assert.equal(updateTarget("legacy-target", { status: "active" }).status, "active", "and its status can change again");
 });

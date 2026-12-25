@@ -25,7 +25,7 @@ import {
 	holdsOperationOf,
 	pauseHoldOf,
 	pausedTargetOfWorkflow,
-	type HeldOperationInput,
+	type HoldOperationInput,
 	type HeldOperationKind,
 } from "./targets-store.ts";
 
@@ -78,7 +78,7 @@ export function holdLaunchIfPaused(workflowId: string, launch: HeldLaunch, log: 
 	}
 	const releaseRetry = isRetryHold(launch.kind, launch.replay);
 	const replay = releaseRetry ? { ...(launch.replay as object), retryReleased: true } : launch.replay;
-	const hold: HeldOperationInput = { targetId: target.id, workflowId, stepId: launch.stepId, kind: launch.kind, replay };
+	const hold: HoldOperationInput = { targetId: target.id, workflowId, stepId: launch.stepId, kind: launch.kind, replay };
 	// The release's row for this step is still held (its launch is under way, and a result or another operation for the
 	// step came before that launch returned): the step's key is the row's, so this operation waits for the row to go, and
 	// the release holds it in the row's place (releaseHeldOperation). The first one that waits stands.
@@ -129,7 +129,7 @@ export interface ReleaseClaim {
 	 * A launch of the same step that came while this operation's row was still held (see holdLaunchIfPaused): it takes
 	 * the row's place once the row goes (replaceHeldOperation). Null when none came.
 	 */
-	deferred: HeldOperationInput | null;
+	deferred: HoldOperationInput | null;
 }
 
 const releases = new Map<string, ReleaseClaim>();

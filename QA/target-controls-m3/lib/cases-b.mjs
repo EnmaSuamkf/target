@@ -564,6 +564,10 @@ export async function c11(c, pair) {
 
 export async function c12(c, pair) {
 	const t = await targetOf(c, pair, "C12 target", { status: "active" });
+	// A planner, so that clearing or replacing it is a change (naming the planner a Target has is not one).
+	const planner12 = await workflow(c, pair, "c12 planner");
+	const other12 = await workflow(c, pair, "c12 other planner");
+	check((await pair.api("PUT", `/api/targets/${t}/planner`, { workflowId: planner12.id })).status === 200, "link the planner");
 	const w = await linkedWorkflow(c, pair, t, "c12 broker");
 	const s1 = await addStep(pair, w.id, "[[QA-FAKE id=c12-a hold]] first");
 	const s2 = await addStep(pair, w.id, "[[QA-FAKE id=c12-b]] second, held while the broker does not answer");
@@ -581,19 +585,31 @@ export async function c12(c, pair) {
 		return p?.state === "resuming" && typeof p.message === "string" && p.message.length > 0 ? p : null;
 	}, 60_000);
 	check(/broker/i.test(waiting.message), `the message says why it waits: ${short(waiting.message)}`);
+	// P2: a resuming Target still offers Pause Target (pauseAction pause), and it is not shown as paused.
+	same((await targetDetail(pair, t)).pauseAction, "pause", "a resuming Target offers Pause Target");
 	await wait(5000);
 	same(runsOfId("c12-b").length, 0, "nothing was launched while the broker does not answer");
 	same((await stepOf(pair, w.id, s2)).status, "pending", "the step is not failed: it waits");
 	same(await statusOf(pair, w.id), "running", "the workflow is not failed");
 	same((await stepOf(pair, w.id, s2)).retryCount, 0, "no retry was counted");
 
-	// P8: the changes refused while resuming, and their statuses changing otherwise.
-	const refused = await pair.api("PATCH", `/api/targets/${t}`, { status: "abandoned" });
-	check(refused.status === 409 && refused.json?.error === "target_resuming", `a status change is refused while resuming: ${refused.status} ${short(refused.json)}`);
-	check(typeof refused.json?.message === "string" && refused.json.message.length > 0, "the refusal has a message");
+	// P8: while resuming, the archive, the planner and the workflow links are refused with target_resuming, and the status
+	// can change: the change is stored, and the resume still stands until the held work is released.
 	const archived = await pair.api("PATCH", `/api/targets/${t}`, { archived: true });
-	check(archived.status === 409 && archived.json?.error === "target_resuming", `archiving is refused while resuming: ${archived.status}`);
-	same((await targetDetail(pair, t)).status, "active", "the status is unchanged");
+	check(archived.status === 409 && archived.json?.error === "target_resuming", `archiving is refused while resuming: ${archived.status} ${short(archived.json)}`);
+	check(typeof archived.json?.message === "string" && archived.json.message.length > 0, "the refusal has a message");
+	const unplanned = await pair.api("PUT", `/api/targets/${t}/planner`, { workflowId: null });
+	check(unplanned.status === 409 && unplanned.json?.error === "target_resuming", `clearing the planner is refused while resuming: ${unplanned.status} ${short(unplanned.json)}`);
+	const replanned = await pair.api("PUT", `/api/targets/${t}/planner`, { workflowId: other12.id });
+	check(replanned.status === 409 && replanned.json?.error === "target_resuming", `replacing the planner is refused while resuming: ${replanned.status} ${short(replanned.json)}`);
+	same((await targetDetail(pair, t)).status, "active", "the refused changes left the status as it was");
+	const changed = await pair.api("PATCH", `/api/targets/${t}`, { status: "abandoned" });
+	check(changed.status === 200 && changed.json?.target?.status === "abandoned", `a status change is accepted while resuming: ${changed.status} ${short(changed.json)}`);
+	same((await targetDetail(pair, t)).pause?.state, "resuming", "the status change did not end the resume");
+	same((await targetDetail(pair, t)).status, "abandoned", "the status changed");
+	const back = await pair.api("PATCH", `/api/targets/${t}`, { status: "active" });
+	check(back.status === 200 && back.json?.target?.status === "active", `the status changes back: ${back.status}`);
+	same((await targetDetail(pair, t)).status, "active", "the Target is active again");
 
 	// A pause works while the broker is down; the next resume waits again.
 	const again = await pauseOk(pair, t, "pause while the broker is down");
@@ -793,6 +809,8 @@ export async function c5Queued(c, pair) {
 	check((await startWf(pair, h3.w.id, [h3.id])).status === 200, "start the third holder: queued behind the judge");
 	release("c5c-h3");
 	await until("the judge rejects, so the recovery starts", async () => (await statusOf(pair, w2.id)) === "recovering", 120_000);
+	const rowsBefore = await recoveryRows(pair, w2.id);
+	same(rowsBefore.length, 1, "one recovery row exists before the pause");
 	await until("the third holder runs, and the recovery waits behind it", () => runsOfId("c5c-h4").length >= 1, 120_000);
 	const paused = await pauseOk(pair, t, "pause while the recovery is queued on the broker");
 	check(paused.target.pause.running.some((r) => r.workflowId === w2.id && r.kind === "recovery"), `the queued recovery is in flight for the pause: ${short(paused.target.pause.running)}`);
@@ -805,5 +823,17 @@ export async function c5Queued(c, pair) {
 	await wait(3000);
 	same(recoveriesOf(w2.label).length, 1, "the same recovery ran once");
 	same((await stepOf(pair, w2.id, s)).recoveryCount, 1, "its count is taken once in all");
+	same(await recoveryIds(pair, w2.id), rowsBefore.map((r) => r.id), "the released recovery is the same row as the one held, not a new one");
 	same((await targetDetail(pair, t)).pause, null, "nothing is left held");
+}
+
+/** The recovery rows of a workflow now (admin API: GET /api/workflows/:id/recoveries). */
+async function recoveryRows(pair, wfId) {
+	const r = await pair.api("GET", `/api/workflows/${wfId}/recoveries`);
+	check(r.status === 200, `the recovery history of ${wfId} answers 200 (got ${r.status})`);
+	return r.json?.recoveries ?? [];
+}
+
+async function recoveryIds(pair, wfId) {
+	return (await recoveryRows(pair, wfId)).map((r) => r.id);
 }

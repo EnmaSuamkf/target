@@ -6,7 +6,8 @@
  *
  *   C1   The operation: resume answers 200 with resumed true once; ten at once and one later: one true;
  *        draft, active, achieved, abandoned and archived Targets answer false and change nothing; unknown 404.
- *        (The 403 of a missing permission is not run on this stack: an unlinked hub grants every permission.)
+ *        The 403 of a missing permission is checked twice: the owner keeps client.targets.manage and loses
+ *        client.workflows.execute (owner-server.mjs), and an unlinked-to-read-only hub lacks both (relink).
  *   C2   The next step: the engine's turn of a linked workflow and of the planner runs the next ticked step
  *        once, in the same session; an unticked step does not run; an added one does (agent and pipeline).
  *   C3   Judge and retries: a held judge judges the saved result once; a retry after a rejection carries the

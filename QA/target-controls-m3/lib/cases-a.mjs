@@ -151,6 +151,9 @@ async function turnScenario(c, pair, host, next) {
 	let third;
 	if (next === "agent") {
 		third = await addStep(pair, w.id, `[[QA-FAKE id=${k}-c]] third, added during the pause`);
+	} else if (next === "standalone") {
+		// A standalone step of its own (its own hook and its own session), added and ticked during the pause.
+		third = await addStep(pair, w.id, `[[QA-FAKE id=${k}-c]] third, a standalone step added during the pause`, { kind: "standalone", standaloneRunner: "claude", standaloneSandbox: "host" });
 	} else {
 		const pipeline = await trustedPipeline(pair, pair.cookie, `name: qa-c2-${tag}\nsteps:\n  - run: "echo ran >> runs.txt"\n`);
 		third = await addStep(pair, w.id, "run the checks", { kind: "command", pipelineId: pipeline, pipelineInputs: {} });
@@ -171,8 +174,11 @@ async function turnScenario(c, pair, host, next) {
 		const cRuns = runRecords({ id: `${k}-c` });
 		same(cRuns.length, 1, "the added step ran once");
 		same(cRuns[0].resume, aRun.session, "the added step resumed the first step's session");
-	} else {
+	} else if (next === "pipeline") {
 		same(pipelineRuns(w), 1, "the added pipeline step ran once");
+	} else {
+		// A standalone step runs on its own session (docs/targets.md), so only its count is checked here.
+		same(runRecords({ id: `${k}-c` }).length, 1, "the added standalone step ran once");
 	}
 	return { host, next };
 }
@@ -180,7 +186,7 @@ async function turnScenario(c, pair, host, next) {
 export async function c2(c, pair) {
 	const done = [];
 	for (const host of ["linked", "planner"]) {
-		for (const next of ["agent", "pipeline"]) done.push(await turnScenario(c, pair, host, next));
+		for (const next of ["agent", "pipeline", "standalone"]) done.push(await turnScenario(c, pair, host, next));
 	}
 	c.details.scenarios = done;
 }
@@ -343,6 +349,18 @@ export async function c10(c, pair) {
 	release("c10-a");
 	release("c10-j");
 	await waitHeld(pair, t, (held) => held.some((h) => h.workflowId === wt.id && h.kind === "exec") && held.some((h) => h.workflowId === wj.id && h.kind === "judge"), "the turn and the judge are held");
+	// A pause while resuming: the broker does not answer, so the release waits in the resuming state, and a pause holds what is left.
+	const keyOf = (list) => list.map((h) => `${h.workflowId}|${h.stepId ?? "turn"}|${h.kind}`);
+	const heldBeforeResume = keyOf(await heldOf(pair, t));
+	await pair.stopBroker();
+	const resuming = await resumeOk(pair, t, "resume with the broker down");
+	same(resuming.resumed, true, "the resume ends the pause while the broker does not answer");
+	await until("the release waits for the broker", async () => (await targetDetail(pair, t)).pause?.state === "resuming", 60_000);
+	const pausedWhileResuming = await pauseOk(pair, t, "pause while resuming");
+	same(pausedWhileResuming.target.pause.state, "paused", "a pause while resuming holds the Target again");
+	same(keyOf(await heldOf(pair, t)), heldBeforeResume, "what was held is held again, in the same order");
+	await pair.restartBroker();
+
 	// Five quick turns of pause and resume, with the work held.
 	for (let i = 1; i <= 5; i++) {
 		await resumeOk(pair, t, `turn ${i}: resume`);
