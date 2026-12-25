@@ -1680,6 +1680,18 @@ export async function addTargetLog(targetId: string, input: TargetLogInput): Pro
 	return data.target;
 }
 
+/** POST /api/targets/:id/pause: the Target with its pause; `paused` is false when the Target was already paused. */
+export interface PauseTargetResult {
+	target: TargetDetail;
+	paused: boolean;
+}
+
+/** POST /api/targets/:id/resume: the Target with its pause ended; `resumed` is true only for the request that ended it. */
+export interface ResumeTargetResult {
+	target: TargetDetail;
+	resumed: boolean;
+}
+
 /** POST /api/targets/:id/start: the Target's detail, and what this request did. */
 export interface StartTargetResult {
 	target: TargetDetail;
@@ -1696,6 +1708,16 @@ export interface StartTargetResult {
  */
 export function startTarget(targetId: string): Promise<StartTargetResult> {
 	return request<StartTargetResult>(`${targetPath(targetId)}/start`, { method: "POST", admin: true });
+}
+
+/** Pause Target: nothing new starts until it is resumed. 200 `{ target, paused }`; `paused` is false for a request that changed nothing. */
+export function pauseTarget(targetId: string): Promise<PauseTargetResult> {
+	return request<PauseTargetResult>(`${targetPath(targetId)}/pause`, { method: "POST", admin: true });
+}
+
+/** Resume Target: ends the pause; what it held goes on by itself. 200 `{ target, resumed }`; `resumed` is true only for the request that ended the pause. */
+export function resumeTarget(targetId: string): Promise<ResumeTargetResult> {
+	return request<ResumeTargetResult>(`${targetPath(targetId)}/resume`, { method: "POST", admin: true });
 }
 
 /** Sets the Target's planner workflow, or clears it with null. */

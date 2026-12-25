@@ -165,6 +165,7 @@ test("Targets CRUD: create, list, detail, update and validation", async () => {
 		"milestones",
 		"name",
 		"pause",
+		"pauseAction",
 		"planner",
 		"plannerPaused",
 		"queuedWakes",
@@ -312,14 +313,14 @@ test("links: PATCH /api/workflows/:id/milestone, publicWorkflow fields and POST 
 
 	const l1 = await call("PATCH", `/api/workflows/${w1.id}/milestone`, { milestoneId: ids.M1, order: 1 });
 	assert.equal(l1.status, 200, l1.text);
-	assert.deepEqual(l1.json.workflow.target, { id: t, name: "T1" });
+	assert.deepEqual(l1.json.workflow.target, { id: t, name: "T1", paused: false });
 	assert.deepEqual(l1.json.workflow.milestone, { id: ids.M1, position: 1, title: "M1", status: "ready" });
 	assert.equal(l1.json.workflow.milestoneOrder, 1);
 	await call("PATCH", `/api/workflows/${w2.id}/milestone`, { milestoneId: ids.M1, order: 2 });
 	await call("PATCH", `/api/workflows/${w3.id}/milestone`, { milestoneId: ids.M2 });
 
 	const w2read = await workflow(w2.id);
-	assert.deepEqual(w2read.target, { id: t, name: "T1" });
+	assert.deepEqual(w2read.target, { id: t, name: "T1", paused: false });
 	assert.deepEqual(w2read.milestone, { id: ids.M1, position: 1, title: "M1", status: "ready" });
 	assert.equal(w2read.milestoneOrder, 2);
 	const m1 = (await detail(t)).milestones.find((m: any) => m.id === ids.M1);
@@ -358,7 +359,7 @@ test("links: PATCH /api/workflows/:id/milestone, publicWorkflow fields and POST 
 	// Created already linked.
 	const w4 = await newWorkflow("W4", { milestoneId: ids.M1 });
 	ids.w4 = w4.id;
-	assert.deepEqual(w4.target, { id: t, name: "T1" });
+	assert.deepEqual(w4.target, { id: t, name: "T1", paused: false });
 	assert.equal(w4.milestone.id, ids.M1);
 	assert.equal(w4.milestoneOrder, 2);
 	const unknownCreate = await call("POST", "/api/workflows", { name: "nowhere", runner: "claude", workdir, milestoneId: "no-such-milestone" });
@@ -385,7 +386,7 @@ test("planner: PUT planner, workflow_is_planner, plannerOf and workflow_in_miles
 	assert.equal(refused.status, 409);
 	assert.equal(refused.json.error, "workflow_is_planner");
 	const read = await workflow(planner.id);
-	assert.deepEqual(read.plannerOf, { id: t, name: "T1" });
+	assert.deepEqual(read.plannerOf, { id: t, name: "T1", paused: false });
 	assert.equal(read.milestone, null);
 
 	const linkedAsPlanner = await call("PUT", `/api/targets/${t}/planner`, { workflowId: ids.w1 });
@@ -583,6 +584,10 @@ test("DELETE /api/targets/:id unlinks its workflows and archives its planner", a
 
 const { insertStep, insertWorkflow, listSteps } = await import("./db.ts");
 const { setConversationContext } = await import("./workflow.ts");
+// The release asks the broker before it launches or drops a held operation. This file's workflows have no broker behind
+// their hooks, and what it checks is the route and the settle, so the question is answered here.
+const { _brokerHealthImpl } = await import("./workflow.ts");
+_brokerHealthImpl.ask = async () => true;
 
 /** A fake broker: answers every dispatch 200 and records the job it was given. */
 const startDispatches: string[] = [];
@@ -817,10 +822,10 @@ test("POST pause pauses once under concurrent requests; the detail's pause and t
 	const at = later.json.target.pause.at;
 	assert.equal(typeof at, "string");
 	for (const answer of answers) assert.equal(answer.json.target.pause.at, at, "every answer carries the same time");
-	assert.deepEqual(later.json.target.pause, { state: "paused", at, running: [], held: [] });
+	assert.deepEqual(later.json.target.pause, { state: "paused", at, running: [], held: [], message: null });
 
 	const read = await detail(id);
-	assert.deepEqual(read.pause, { state: "paused", at, running: [], held: [] });
+	assert.deepEqual(read.pause, { state: "paused", at, running: [], held: [], message: null });
 	assert.equal(read.status, "active", "the Target stays active");
 	assert.equal(read.displayStatus, "paused");
 	assert.equal(read.plannerPaused, false, "plannerPaused stays the planner-only pause");
@@ -833,7 +838,7 @@ test("POST pause pauses once under concurrent requests; the detail's pause and t
 	assert.equal((await call("POST", `/api/targets/${id}/planner/pause`)).json.target.plannerPaused, true);
 	assert.equal((await call("POST", `/api/targets/${id}/planner/resume`)).json.target.plannerPaused, false);
 	const stillPaused = await detail(id);
-	assert.deepEqual(stillPaused.pause, { state: "paused", at, running: [], held: [] });
+	assert.deepEqual(stillPaused.pause, { state: "paused", at, running: [], held: [], message: null });
 	assert.equal(stillPaused.displayStatus, "paused");
 });
 
@@ -909,4 +914,116 @@ test("POST start on a paused Target is 409 target_start_blocked with target_paus
 	assert.equal(read.start?.state, "blocked");
 	assert.equal(read.start?.reason, "target_paused");
 	assert.equal(read.status, "active");
+});
+
+// --- POST /api/targets/:id/resume and the detail's pause and pauseAction (target-resume.ts) ---
+
+const { dropHeldOperation, holdOperation, listHeldOperations } = await import("./targets-store.ts");
+
+test("POST resume needs both permissions, and its 403 names the one missing; an unknown Target is 404", async () => {
+	try {
+		linkWith(["client.read", "client.workflows.execute"]);
+		let res = await call("POST", "/api/targets/any/resume");
+		assert.equal(res.status, 403, res.text);
+		assert.equal(res.json.permission, "client.targets.manage");
+
+		linkWith(["client.read", "client.targets.manage"]);
+		res = await call("POST", "/api/targets/any/resume");
+		assert.equal(res.status, 403, res.text);
+		assert.equal(res.json.permission, "client.workflows.execute");
+
+		linkWith(["client.read", "client.targets.manage", "client.workflows.execute"]);
+		res = await call("POST", "/api/targets/any/resume");
+		assert.equal(res.status, 404, res.text);
+		assert.equal(res.json.error, "unknown_target");
+	} finally {
+		deleteDeviceLink();
+	}
+});
+
+test("POST resume ends the pause once under concurrent requests; a Target that is not paused answers false and changes nothing", async () => {
+	const make = async (name: string, status: string): Promise<string> => {
+		const res = await call("POST", "/api/targets", { name, status });
+		assert.equal(res.status, 201, res.text);
+		return res.json.target.id as string;
+	};
+	const id = await make("T resume once", "active");
+	const draft = await make("T resume draft", "draft");
+	const achieved = await make("T resume achieved", "achieved");
+	const active = await make("T resume active", "active");
+	assert.equal((await call("POST", `/api/targets/${id}/pause`)).json.paused, true);
+
+	const answers = await Promise.all(Array.from({ length: 10 }, () => call("POST", `/api/targets/${id}/resume`)));
+	for (const answer of answers) assert.equal(answer.status, 200, answer.text);
+	assert.equal(answers.filter((a) => a.json.resumed === true).length, 1, "one request ended the pause");
+	const later = await call("POST", `/api/targets/${id}/resume`);
+	assert.equal(later.status, 200, later.text);
+	assert.equal(later.json.resumed, false);
+	assert.equal(later.json.target.id, id);
+
+	const read = await detail(id);
+	assert.equal(read.pause, null, "nothing was held: no pause is left");
+	assert.equal(read.pauseAction, "pause", "Pause Target applies again");
+	assert.equal(read.displayStatus, "active");
+	assert.equal(read.status, "active");
+	assert.equal(read.plannerPaused, false);
+	const resumedEntries = read.log.filter((e: any) => e.kind === "wake" && e.message === "Target resumed: the held work goes on");
+	assert.equal(resumedEntries.length, 1, "one log entry");
+
+	for (const [target, action] of [
+		[draft, null],
+		[achieved, null],
+		[active, "pause"],
+	] as const) {
+		const before = await detail(target);
+		assert.equal(before.pauseAction, action, `${before.status}: its pauseAction`);
+		const res = await call("POST", `/api/targets/${target}/resume`);
+		assert.equal(res.status, 200, res.text);
+		assert.equal(res.json.resumed, false);
+		assert.deepEqual(await detail(target), before, `${before.status}: nothing changed`);
+	}
+});
+
+test("resume answers with what it holds, and the release then takes it: a held turn of a draft planner is dropped, and the Target settles", async () => {
+	const planner = await newWorkflow("resume route planner");
+	const linked = await newWorkflow("resume route linked");
+	const created = await call("POST", "/api/targets", { name: "T resume route", status: "active" });
+	const t = created.json.target.id as string;
+	assert.equal((await call("PUT", `/api/targets/${t}/planner`, { workflowId: planner.id })).status, 200);
+	const m1 = (await call("POST", `/api/targets/${t}/milestones`, { title: "M1" })).json.milestone;
+	assert.equal((await call("PATCH", `/api/workflows/${linked.id}/milestone`, { milestoneId: m1.id })).status, 200);
+
+	assert.equal((await call("POST", `/api/targets/${t}/pause`)).json.paused, true);
+	// The pause shows on the workflows of the Target: the planner plans it, the linked workflow is in it.
+	assert.equal((await workflow(planner.id)).plannerOf.paused, true, "the planner's page knows its Target is paused");
+	assert.equal((await workflow(linked.id)).target.paused, true, "the linked workflow's page knows it too");
+
+	// A held turn of the planner, as a launch of the paused Target would hold it.
+	holdOperation({ targetId: t, workflowId: planner.id, stepId: null, kind: "exec", replay: null });
+	assert.equal(listHeldOperations(t).length, 1);
+
+	const resumed = await call("POST", `/api/targets/${t}/resume`);
+	assert.equal(resumed.status, 200, resumed.text);
+	assert.equal(resumed.json.resumed, true);
+	const shown = resumed.json.target;
+	assert.equal(shown.pause.state, "resuming", "the answer says what is held");
+	assert.deepEqual(
+		shown.pause.held.map((h: any) => [h.kind, h.stepNumber, h.workflowId]),
+		[["exec", null, planner.id]],
+	);
+	assert.equal(shown.displayStatus, "active", "from the resume on it is not shown as paused");
+	assert.equal(shown.pauseAction, "pause");
+	assert.equal((await workflow(planner.id)).plannerOf.paused, false, "and neither are its workflows");
+
+	// The release starts after the answer. The planner is a draft, which the engine does not run: its turn is dropped,
+	// and with nothing held left the Target is no longer paused.
+	let read = await detail(t);
+	for (let i = 0; i < 100 && read.pause !== null; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		read = await detail(t);
+	}
+	assert.equal(read.pause, null, "nothing is held any more");
+	assert.equal(listHeldOperations(t).length, 0, "the held turn left the list");
+	assert.equal((await workflow(planner.id)).status, "draft", "the planner did not run");
+	assert.equal((await call("PATCH", `/api/targets/${t}`, { status: "abandoned" })).status, 200, "its status can change once it has settled");
 });

@@ -1089,8 +1089,10 @@ keeps its wait, as it is. While the Target is paused:
 - after a restart the boot re-arms the waits as before and launches none of them
   for a paused Target.
 
-This version has no operation that resumes a paused Target: until Resume Target
-exists, the waits of a paused Target stay as they are.
+Resume Target ends the pause ([Resuming a Target](targets.md#resuming-a-target)).
+From the resume on a wait's checks work again, as for any Target; a wait the
+operator paused stays paused. A launch that the release makes is launched as any
+launch is: one over the usage limit becomes a quota wait and counts as released.
 
 ### The operator
 

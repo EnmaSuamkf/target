@@ -30,7 +30,7 @@ installs it in every agent harness with the other Target skills.
 
 | Table | Columns |
 | --- | --- |
-| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `paused_at` (the Target pause's time, nullable: [Pausing a Target](#pausing-a-target)), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)), and the Start attempt of [Start Target](#start-target): `start_phase`, `start_step_id`, `start_cause`, `start_at` and `start_plan` (JSON: the ticked steps and the planner's status before the launch), all nullable; added in place by `ensureTargetsSchema()` |
+| `targets` | `id`, `name`, `goal`, `done_criteria`, `instructions`, `workdirs` (JSON array), `release_tag_pattern`, `status` (default `draft`), `planner_workflow_id` (nullable), `planner_paused` (0/1), `paused_at` (the Target pause's time, nullable: [Pausing a Target](#pausing-a-target)), `resumed_at` (the resume's time, nullable: set while the Target resumes, see [Resuming a Target](#resuming-a-target)), `created_at`, `updated_at`, `archived_at` (nullable), `reported_digest` (nullable, see [Reporting](#reporting)), and the Start attempt of [Start Target](#start-target): `start_phase`, `start_step_id`, `start_cause`, `start_at` and `start_plan` (JSON: the ticked steps and the planner's status before the launch), all nullable; added in place by `ensureTargetsSchema()` |
 | `milestones` | `id`, `target_id`, `position`, `title`, `description`, `created_by` (`operator`/`planner`), `skipped` (0/1), `created_at`, `updated_at` |
 | `target_releases` | `id`, `target_id`, `milestone_id`, `version`, `tag`, `notes`, `links` (JSON `[{label, url}]`), `created_at` |
 | `target_log` | `id`, `target_id`, `milestone_id` (nullable), `kind`, `message`, `created_at`, `reported_at` (nullable, see [Reporting](#reporting)) |
@@ -216,10 +216,11 @@ planner; for `no_planner` only the `/target` hint is shown. A `failed` or
 `unconfirmed` launch shows an alert with its message and its time, and it goes
 away when a start works. A missing permission disables it and its tooltip names
 the missing one. A detail without `start` (an older hub) shows no button and no
-error. Achieved, abandoned and unknown Targets have no button. A paused Target has no
-Start button either: while it is paused Start is blocked with `target_paused`
-(the route answers 409), and the page shows the Target as paused with its queued
-wakes. Pause planner and Resume planner are unchanged.
+error. Achieved, abandoned and unknown Targets have no button. A paused or resuming
+Target has no Start button either: Start is blocked with `target_paused` (the route
+answers 409) while it is paused, except a launch the pause held, which goes on
+([Resuming a Target](#resuming-a-target)). The page shows the Target as paused, with its
+queued wakes. Pause planner and Resume planner are unchanged.
 
 **Reporting.** `target.snapshot` and the other `target.*` events keep their keys
 and meanings. The launch and its state are not reported.
@@ -229,11 +230,10 @@ it; normal use keeps it.
 
 ## Pausing a Target
 
-**Status of this version.** The pause is built in the hub, and it has **no
-Resume Target operation and no button yet**: nothing in this version resumes a
-paused Target, and the page shows no Pause Target or Resume Target button. The
-route is not meant for a hub in use until Resume Target exists (a later version).
-Until then a paused Target stays paused.
+A pause stops a whole Target: nothing new starts in its planner or in its linked
+workflows until the Target is resumed ([Resuming a Target](#resuming-a-target)).
+It is an operator action, and the Target's page has a **Pause Target** button
+(see *The page* under [Resuming a Target](#resuming-a-target)).
 
 **The operation.** `POST /api/targets/:id/pause`, with an empty or `{}` body. It
 needs both `client.targets.manage` and `client.workflows.execute`; a missing one
@@ -250,21 +250,38 @@ answers no launch of that Target can pass.
 The pause kills nothing and cancels nothing. It changes no workflow's status,
 step, selection or session, and the Target stays `active`. It writes one log
 entry of kind `wake`: `Target paused: nothing new starts until it is resumed`.
+A pause that arrives while a resumed Target is still releasing its held work
+holds what has not been launched yet ([Resuming a Target](#resuming-a-target)).
 
-**The detail.** `GET /api/targets/:id` has one more field, `pause`: `null` when
-the Target is not paused by this operation, else `{ state, at, running, held }`.
+**The detail.** `GET /api/targets/:id` has two fields for the pause:
 
-- `state` is `pausing` while something launched before the pause is still in
-  flight, and `paused` when nothing is. It is worked out when the detail is read,
-  never stored.
-- `running` lists what is still in flight, `{ workflowId, workflowName, stepId,
-  kind }`, with `kind` one of `step`, `judge`, `pipeline`, `branch`, `recovery`.
-  A launch the broker has not answered yet, and a run queued on the broker, count.
-- `held` lists what the pause held, in the order it was held, `{ workflowId,
-  workflowName, stepId, kind, at }`.
+- `pause` is `null` when the Target is not paused, else `{ state, at, running,
+  held, message }`.
+  - `state` is `pausing` while something launched before the pause is still in
+    flight, `paused` when nothing is, and `resuming` while the work the pause held
+    is being released. It is worked out when the detail is read; the only stored
+    part is the resume's time (`resumed_at`).
+  - `at` is the time of the pause, or of the resume while `resuming`.
+  - `running` lists what is still in flight, `{ workflowId, workflowName, stepId,
+    stepNumber, kind }`, with `kind` one of `step`, `judge`, `pipeline`, `branch`
+    or `recovery`. A launch the broker has not answered yet, and a run queued on
+    the broker, count. It is empty while `resuming`.
+  - `held` lists what the pause held, in the order it was held, `{ workflowId,
+    workflowName, stepId, stepNumber, kind, at }`.
+  - `stepNumber` is the step's place in its workflow, counted from 1 as the pages
+    count it; `null` for the engine's next step.
+  - `message` says why a `resuming` Target waits (the broker does not answer), and
+    is `null` in the other two states.
+- `pauseAction` is what the page may offer: `pause` when Pause Target applies now
+  (an active, not archived Target that is not paused, and also while it is
+  `resuming`), `resume` while the operator's pause holds (`pausing` or `paused`),
+  else `null`. A detail from an older hub has neither field; its page shows no
+  Pause Target and no Resume Target button.
 
 `plannerPaused` keeps meaning only the planner-only pause. `displayStatus` is
-`paused` when the Target is `active` and either pause is on, in the list too.
+`paused` while the operator's pause holds (`pausing` or `paused`), and the
+planner-only pause shows it too. From the resume on it is no longer `paused`, unless
+the planner-only pause is on.
 
 **What is held.** Every launch of the Target's planner and of its linked workflows
 is held: the linked ones of a milestone, skipped milestones included. A scheduled
@@ -275,11 +292,11 @@ that did not leaves no trace: no `step.started`, no token, no run record, no
 pipeline run, no call to the broker, no quota wait, no retry and no recovery.
 
 The operation is stored in `target_held`, with its Target, workflow, step, kind,
-its order and the replay data of the quota wait, so that a later resume can
-launch it as it would have been launched. At most one is held per workflow and
-step, and the same event twice holds it once. When the engine was about to run
-the next step, what is held is the engine's **turn**, with no step: a selection,
-an edit, a new step or a deletion made meanwhile counts when the turn is taken.
+its order and the replay data of the quota wait, so that a resume can launch it
+as it would have been launched. At most one is held per workflow and step, and the
+same event twice holds it once. When the engine was about to run the next step,
+what is held is the engine's **turn**, with no step: a selection, an edit, a new
+step or a deletion made meanwhile counts when the turn is taken.
 
 | Held | What it is |
 | --- | --- |
@@ -299,37 +316,40 @@ that was already waiting its interval is held by the pause itself, at once: its
 timer does nothing when the interval ends. Every retry and every recovery counts
 once; a held retry gives its count back while it is held.
 
-A run queued on the broker when the pause came does not start. Its pre-start
-check answers `{ "proceed": false, "reason": "target_paused" }`, what its dispatch
-had consumed is given back, and the operation is held. The same check gets the
-same answer again. If the broker started the run anyway, the hub follows it and
-nothing stays held.
+A run queued on the broker when the pause came does not start. Its pre-start check
+answers `{ "proceed": false, "reason": "target_paused" }`, what its dispatch had
+consumed is given back, and the operation is held. The same check gets the same
+answer again. If the broker started the run anyway, the hub follows it and nothing
+stays held.
 
-Start, Resume, Restart, the approval of a manual review, the ▶ run of a step and
-a scheduled run that comes due are answered as they are without the pause, and
-their effect (the selection, the approval, the status) is stored. Only their
-launch is held. ▶ alone is refused: `409 target_paused`, and nothing changes.
-Aborting a running step works as it does today. Aborting, resetting, deleting or
-forcing the status of a step with a held operation drops that operation.
+Start, Resume, Restart, the approval of a manual review, the ▶ run of a step and a
+scheduled run that comes due are answered as they are without the pause, and their
+effect (the selection, the approval, the status) is stored. Only their launch is
+held. ▶ alone is refused: `409 target_paused`, and nothing changes. Aborting a
+running step works as it does today. Aborting, resetting, deleting or forcing the
+status of a step with a held operation drops that operation.
 
 **Wakes.** No wake is delivered while the Target is paused, whichever path asks
 for it: a milestone, an operator note, an edit, a new planner, Resume planner, the
 unarchiving of the Target, or a boot. They stay queued, in order, and show in the
-detail's `queuedWakes`.
+detail's `queuedWakes`. Resuming delivers them after the held work is released
+([Resuming a Target](#resuming-a-target)).
 
-**Start.** Where Start would otherwise be ready, failed or unconfirmed, its
-reason is `target_paused` and its route answers `409 target_start_blocked`. A Start
-launch that the pause held counts as launched: after a restart it is accepted,
-not rolled back.
+**Start.** Where Start would otherwise be ready, failed or unconfirmed, its reason
+is `target_paused` and its route answers `409 target_start_blocked`. A Start launch
+that the pause held is not a refusal: it counts as launched, goes on once the
+Target is resumed, and is not sent again by a second Start. After a restart it is
+accepted, not rolled back.
 
-**Refused meanwhile.** These answer `409 target_paused` with a message, and
-nothing changes: another status for the Target (draft, achieved, abandoned),
-archiving or deleting it, replacing or clearing its planner (naming the planner it
-already has is not a change), unlinking one of its workflows, deleting its planner or
-one of its milestone's workflows (each would clear the planner or unlink a workflow),
-and moving one to another Target. Editing the texts, adding milestones, notes and releases, linking
-new workflows and moving a workflow between milestones of the same Target all
-work as before.
+**Refused meanwhile.** These answer `409 target_paused` with a message, and nothing
+changes: another status for the Target (draft, achieved, abandoned), archiving or
+deleting it, replacing or clearing its planner (naming the planner it already has
+is not a change), unlinking one of its workflows, deleting its planner or one of
+its milestone's workflows (each would clear the planner or unlink a workflow), and
+moving one to another Target. Editing the texts, adding milestones, notes and
+releases, linking new workflows and moving a workflow between milestones of the
+same Target all work as before. While the Target is `resuming` the same changes
+answer `409 target_resuming` instead ([Resuming a Target](#resuming-a-target)).
 
 **Independent of the other pauses.** The planner-only pause (`planner_paused`,
 Pause planner) is a separate flag: it can be turned on and off during the pause and
@@ -344,18 +364,145 @@ its checks are only recorded: nothing is launched from a recheck, a Resume or a
 settings change, and a run cut by the usage limit during the pause still gets its
 wait. See [`docs/quota.md`](quota.md#a-paused-target).
 
-**After a restart.** The pause, its time and the held operations are stored. A
-hub that stops and starts again keeps them, in the same order, and its boot
-launches nothing for that Target: no wake, retry, quota wait, scheduled run or next
+**After a restart.** The pause, its time and the held operations are stored. A hub
+that stops and starts again keeps them, in the same order, and its boot launches
+nothing for a paused Target: no wake, retry, quota wait, scheduled run or next
 step. A retry held before the stop is still held (and its workflow is not made
-`paused`). A running workflow with nothing in flight and nothing held gets its
-engine's turn held, or the launch its stored step was waiting for. A run in flight
-on the broker reports in after the restart, and what follows it is held. A pipeline
-the stop killed fails its step and its workflow, as before, and is never run again
-by itself. A hub with no paused Target boots as it did before.
+`paused`). A run in flight on the broker reports in after the restart, and what
+follows it is held. A pipeline the stop killed fails its step and its workflow, as
+before, and is never run again by itself. A hub with no paused Target boots as it
+did before.
 
-**Reporting.** `target.snapshot` keeps its keys; `planner_paused` is true while
-either pause is on, and `status` stays `active`. No new event kind is reported.
+**Reporting.** `target.snapshot` keeps its keys. `planner_paused` is true while the
+operator's pause holds (`pausing` or `paused`), and false while the Target is
+`resuming`, unless the planner-only pause is on. `status` stays `active`. No new
+event kind is reported.
+
+## Resuming a Target
+
+Resume Target ends the operator's pause of a whole Target and continues exactly the
+work the pause held: each operation once, in the order it was held, in the same
+session. The operator does it from the Target's page, with **Resume Target**.
+
+**The operation.** `POST /api/targets/:id/resume`, with an empty or `{}` body. It
+needs both `client.targets.manage` and `client.workflows.execute`, like Start Target
+and Pause Target; a missing one is a 403 that names it. It answers at once:
+
+| Answer | Meaning |
+| --- | --- |
+| 200 `{ target, resumed: true }` | the request that ended the pause. `target` is the Target's detail. |
+| 200 `{ target, resumed: false }` | a repeated or concurrent request, or a Target that is not paused, whatever its status. Nothing changes. |
+| 404 `unknown_target` | no such Target. |
+
+It works while the Target is still `pausing`: what was in flight goes on as an
+ordinary run. The resume is one transaction with nothing awaited: the pause ends
+(`resumed_at` is set), what is held is marked to be released, and one log entry of
+kind `wake` is written: `Target resumed: the held work goes on`. It changes no
+workflow's status, step, tick, session or result, and no other pause.
+
+**Resuming.** When the pause held nothing, the Target is settled at once and `pause`
+is `null`. Otherwise `pause` is `{ state: "resuming", at, running: [], held,
+message }` until the held work is released: `at` is the time of the resume, `held`
+is what is left, and `message` says why it waits. The Target's pause is still set
+during that time, so the launch guard holds every launch of the Target that is not
+the release's own, and such a launch joins the held list in its place. The queued
+wakes stay queued.
+
+**The release.** The hub launches the held operations one after another, in the
+order they were held. Each one goes through the function that launches its kind
+today, with the replay data stored when it was held:
+
+- the engine's turn picks the next step by the ticks, edits, new steps and deletions
+  of now. A turn whose workflow no longer runs by the engine (paused by the operator,
+  waiting for a review, draft, failed or completed) is dropped: that workflow's own
+  control launches its next step later;
+- a judge judges the saved result, and its step does not run again;
+- a retry after a rejection carries the judge's reason; a retry after a timeout
+  carries the timeout; a retry that was waiting its interval is launched without
+  waiting it again; a pipeline's retry runs that pipeline once more;
+- an on-success or on-failure agent gets its task and the pipeline's report;
+- a recovery that already had a row goes on as the same recovery; a new recovery
+  starts as one.
+
+Every retry and every recovery counts once in all. A held retry gives its count
+back while it is held and takes it again when it is launched. A held operation
+leaves the list only when its launch was accepted, became a quota wait, failed the
+way a launch fails today, or was dropped (the turn above, an abort, a reset, a
+deletion or a forced status). A failed launch does not stop the ones after it.
+
+The release never changes a workflow's status: a workflow the operator paused stays
+`paused` while its held judge or retry runs. A launch that is over the usage limit
+becomes a quota wait, and counts as released. A callback, Start, Resume, Restart or
+an approval that reaches a held operation's work first is the one that goes on: the
+release does not launch it again, so a step never has two runs. Callbacks of a
+stopped run change nothing.
+
+**What Resume never releases.** A manual review that waits; a workflow the operator
+paused, before or during the pause; the planner-only pause (Pause planner stays
+on); a quota wait (its own checks work again, and a wait the operator paused stays
+paused); a schedule that is not due; steps that are not ticked; draft, failed or
+completed workflows.
+
+**The broker.** Before each operation the hub asks the broker whether it answers. At
+the resume, at a boot and on each try, nothing is launched while it does not answer,
+and nothing fails: `pause` stays `resuming` with its `message`, and the hub tries
+again by itself every 3 seconds. There is one timer per Target. It ends when nothing
+is left, when the Target is paused again, or when the hub stops. A retry or a
+recovery is not counted while it waits.
+
+**Wakes after the release.** The queued wakes are delivered once the held work is
+released, in their order, each once, with one log entry each. The planner's own
+held step comes before any wake. A wake that arrives while the Target resumes goes
+behind them. With the planner-only pause on they stay queued until it is lifted. A
+repeated resume sends none again.
+
+**Pause again.** A pause while the Target resumes holds what was not launched yet,
+with the same replay data and in the same place in the order. What was launched is
+in flight. Any quick sequence of pause and resume, also from two requests at once,
+loses nothing and repeats nothing.
+
+**A run the pre-start check stopped.** A run the broker's pre-start check stopped
+(`target_paused`) and that the broker started anyway is followed, and its hold is
+dropped, if its operation was not launched again yet. After the new launch, the
+callbacks of the old run change nothing.
+
+**Restart.** Stopped before the resume was stored: still paused. Stopped after it:
+the boot finishes the release once the server listens and the broker answers, and
+the wakes go out after that, once each. An operation whose request may have reached
+the broker is followed and never sent twice; one that was not sent is launched.
+While the Target resumes, the boot's repairs for waiting retries and for running
+workflows leave what is held alone. A hub with no paused or resuming Target boots as
+it did before.
+
+**Refused while resuming.** What the pause refuses (a status, the archive, the
+planner, the workflow links) is refused with `409 target_resuming` and a message
+until nothing is left to release. The Target's status can change in the meantime.
+
+**The page.** Pause Target and Resume Target sit next to Start Target, and the page
+shows the Target's `pauseAction` only:
+
+- `pause` shows **Pause Target**; `resume` shows **Resume Target** as the primary
+  button; `null`, or no field, shows neither. Never both.
+- A press sends one request, also when it is pressed twice. The button says
+  **Pausing…** or **Resuming…** meanwhile. Without `client.targets.manage` or
+  `client.workflows.execute` it is disabled, and its tooltip names what is missing.
+  After an error the message is shown and the state is read again. There is no
+  confirmation: both can be undone.
+- A block under the actions says the state in words. **Pausing**: nothing new starts,
+  and what is still finishing. **Paused**: since when, and what goes on at the resume.
+  **Resuming**: what is still to be launched, and the message when it waits. Each
+  line names its workflow, which opens it, and what it is (`step 3 · judge`, `next
+  step`). Pausing and paused also say that Resume does not approve reviews or lift
+  other pauses.
+- The pill of the Target says **Pausing**, **Paused** or its status.
+- A workflow of a paused Target (a linked one, or its planner) has one line that
+  says nothing new starts there until the Target is resumed, with a link to the
+  Target.
+- Start Target keeps its own rule. Pause planner and Resume planner keep their labels
+  and work in every state.
+
+A detail without `pauseAction` (an older hub) gives the page as it was before: no
+Pause Target or Resume Target button and no error.
 
 ## HTTP API
 
@@ -378,7 +525,8 @@ permission-gated; every write needs `client.targets.manage` (see
 | `POST` | `/api/targets/:id/log` | `{ kind, message, milestoneId? }` | 201 `{ entry, target }`; kind `operator` wakes the planner ([Planner](#planner)) |
 | `PUT` | `/api/targets/:id/planner` | `{ workflowId }` (null clears it) | `{ target }` |
 | `POST` | `/api/targets/:id/planner/pause` | | `{ target }`; wakes queue until resume |
-| `POST` | `/api/targets/:id/pause` | `{}` or empty | `{ target, paused }`; 404 `unknown_target`; 409 `target_pause_blocked` (draft, achieved, abandoned, archived). No resume route yet: [Pausing a Target](#pausing-a-target) |
+| `POST` | `/api/targets/:id/pause` | `{}` or empty | `{ target, paused }`; 404 `unknown_target`; 409 `target_pause_blocked` (draft, achieved, abandoned, archived): [Pausing a Target](#pausing-a-target) |
+| `POST` | `/api/targets/:id/resume` | `{}` or empty | `{ target, resumed }`; 404 `unknown_target`; `resumed: false` for a Target that is not paused: [Resuming a Target](#resuming-a-target) |
 | `POST` | `/api/targets/:id/planner/resume` | | `{ target }`, after the queued wakes are delivered in order |
 | `POST` | `/api/targets/:id/start` | (none) | `{ target, started, activated }`; 404, 409 `target_start_blocked`, 502 `planner_launch_failed` or `planner_launch_unconfirmed` ([Start Target](#start-target)) |
 | `PATCH` | `/api/workflows/:id/milestone` | `{ milestoneId, order? }` (null takes it out) | `{ workflow }` |
@@ -388,16 +536,16 @@ plannerPaused, goal, doneCriteria, instructions, workdirs, releaseTagPattern,
 planner: { workflowId, name, status } | null, milestones: [{ id, position,
 title, description, createdBy, skipped, status, workflows: [{ id, name, status,
 order, progress }], release: { id, version, tag, createdAt } | null }],
-releases, log, queuedWakes: [{ id, milestoneId, reason, summary, createdAt }], start: { state, reason, message, at } | null, createdAt, updatedAt, archivedAt }`.
+releases, log, queuedWakes: [{ id, milestoneId, reason, summary, createdAt }], start: { state, reason, message, at } | null, pause: { state, at, running, held, message } | null, pauseAction: "pause" | "resume" | null, createdAt, updatedAt, archivedAt }`. The pause fields are in [Pausing a Target](#pausing-a-target).
 Releases and log are newest first; the log returns at most 200 entries. `start`
 is what [Start Target](#start-target) would answer now, computed by the same
 function the start route uses.
 
 `POST /api/workflows` and `POST /api/workflows/:id/clone` take an optional
 `milestoneId` (an unknown one is a 404 before anything is created). Every
-workflow the API returns carries `target: { id, name } | null`, `milestone: {
+workflow the API returns carries `target: { id, name, paused } | null`, `milestone: {
 id, position, title, status } | null`, `milestoneOrder` and `plannerOf: { id,
-name } | null`.
+name, paused } | null`. `paused` is true while that Target's operator pause holds (`pausing` or `paused`), and absent on a hub that predates it.
 
 Errors are `{ error: "<code>", ... }`:
 
@@ -407,7 +555,7 @@ Errors are `{ error: "<code>", ... }`:
 | 401 | `login_required` (no session and no admin token) |
 | 403 | `forbidden`, with `permission` (a linked hub whose owner lacks it) |
 | 404 | `unknown_target`, `unknown_milestone`, `unknown_workflow` |
-| 409 | `milestone_not_empty` (with `workflowIds`), `workflow_is_planner`, `workflow_in_milestone`, `target_start_blocked` (with `reason` and `message`; the start route only) |
+| 409 | `milestone_not_empty` (with `workflowIds`), `workflow_is_planner`, `workflow_in_milestone`, `target_start_blocked` (with `reason` and `message`; the start route only), `target_pause_blocked` (with `reason` and `message`; the pause route), `target_paused` and `target_resuming` (with `message`; a change refused while the Target is paused or resuming) |
 | 502 | `planner_launch_failed` (refused: nothing was launched), `planner_launch_unconfirmed` (no answer: the broker may have the run); the start route only |
 
 ## MCP tools
@@ -446,7 +594,9 @@ permission. Start Target (`POST /api/targets/:id/start`) needs **both**
 `client.targets.manage` and `client.workflows.execute`: it changes a Target and
 runs the planner's work. A missing one answers 403 with `permission` naming it.
 Creating or cloning a workflow with `milestoneId` needs only the create
-permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#targets).
+permission. Pause Target and Resume Target (`POST /api/targets/:id/pause` and
+`POST /api/targets/:id/resume`) need both as well. The full table is in
+[`docs/hub-permissions.md`](hub-permissions.md#targets).
 
 ## UI
 
@@ -456,7 +606,8 @@ permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#
   each milestone's status (skipped ones are left out). An empty hub shows what a
   Target is and a New target button.
 - **Target detail**: **Start Target** first in the actions (see [Start
-  Target](#start-target)); then Pause or Resume planner (or the hint "Create the
+  Target](#start-target)), then **Pause Target** or **Resume Target** ([Pausing a Target](#pausing-a-target),
+  [Resuming a Target](#resuming-a-target)), then Pause or Resume planner (or the hint "Create the
   planner with /target" when there is none), Add milestone, Edit goal, Archive and
   Delete; the facts Planner, Agent (the planner's agent, model and reasoning
   effort, e.g. "claude · claude-opus-5-5 · high effort"), Progress and Release
@@ -467,12 +618,15 @@ permission. The full table is in [`docs/hub-permissions.md`](hub-permissions.md#
   down and Skip; Releases; the Planner log, newest first. Clicking a workflow
   opens it in the Workflows view. While wakes wait for the planner, a "Queued
   wakes (n)" block lists them (oldest first) and the Planner fact says
-  "paused · n queued"; Resume delivers them and the block goes away.
+  "paused · n queued"; Resume delivers them and the block goes away. The block under the actions says the
+  Target's pause in words (Pausing, Paused, Resuming), and the pill says Pausing, Paused
+  or the status.
 - **Workflow header**: a Target block under the facts. Linked: Target ›
   M<n> · title (both open the Targets tab there), the milestone status,
   "Milestone n of m · workflow i of k" and a chip per workflow of the milestone.
   Change opens Target, Milestone and Position selects. Not linked: "Add to a
-  target". A planner: "Planner of <target>".
+  target". A planner: "Planner of <target>". A workflow of a paused Target has one line that
+  says nothing new starts there until the Target is resumed, with a link to the Target.
 - **Workflow card**: in the Flat view of All workflows, under the directory,
   the Target name and "M<n> · title" with "i/k" on the right; a planner's card
   has a violet "Planner of this target" line. In the rail and the Grouped view
@@ -613,7 +767,8 @@ On delivery the log gets a `wake` entry: `M<n> done → planner (step <k>)`,
 
 **Target pause.** While the whole Target is paused ([Pausing a Target](#pausing-a-target))
 no wake is delivered, whichever path asks for it. Each one stays `pending`, in
-order, and the log gets `wake queued (Target paused): <reason>` once for it.
+order, and the log gets `wake queued (Target paused): <reason>` once for it. Resuming delivers
+them, in order, once the held work is released ([Resuming a Target](#resuming-a-target)).
 
 ### The wake step
 
@@ -728,10 +883,10 @@ The code is `hub/target-report.ts`.
 ```
 
 - `status` is the Target's stored status (`draft`, `active`, `achieved`,
-  `abandoned`); paused is the separate `planner_paused` flag. `planner_paused`
-  is true while either pause is on (the planner-only pause, or the whole-Target
-  pause of [Pausing a Target](#pausing-a-target)): under the whole-Target pause
-  no wake reaches the planner. `status` stays `active`; the keys do not change.
+  `abandoned`); paused is the separate `planner_paused` flag. `planner_paused` is true while either pause is on: the planner-only pause, or the
+  operator's whole-Target pause (`pausing` or `paused`, see [Pausing a Target](#pausing-a-target)).
+  Under the whole-Target pause no wake reaches the planner. It is false while the
+  Target resumes, unless the planner-only pause is on ([Resuming a Target](#resuming-a-target)). `status` stays `active`; the keys do not change.
 - Milestones come in position order. Each `status` is the
   [derived status](#derived-milestone-status), `workflow_ids` lists its
   workflows in milestone order, and `release` is its latest release or `null`.

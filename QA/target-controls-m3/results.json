@@ -1,0 +1,1197 @@
+{
+  "generatedAt": "2026-12-25T02:23:35.939Z",
+  "selected": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8",
+    "C9",
+    "C10",
+    "C11",
+    "C12",
+    "C13",
+    "C14",
+    "C15",
+    "C16",
+    "C17"
+  ],
+  "planned": 17,
+  "passed": 17,
+  "failed": 0,
+  "durationMs": 222026,
+  "bridge": {
+    "branch": "main"
+  },
+  "stacks": "one hub and one broker per pair, children of this script, on free ports; temporary homes; fake claude executables except C17 (the real claude); the target-server of C14 is ../target-server itself, run from its folder with TARGET_SKIP_UI_STALE_CHECK=1 and its databases, working directory and key in the temporary folder; C1's owner is a fake one on a free port",
+  "targetServerFolderUnchanged": true,
+  "ignoredQaVariables": [],
+  "setupErrors": {},
+  "launches": [
+    {
+      "label": "c3-c3a judged-6",
+      "id": "c3-a",
+      "kind": "task"
+    },
+    {
+      "label": "c1-c1 running-5",
+      "id": "c1-a",
+      "kind": "task"
+    },
+    {
+      "label": "c12-c12 broker-7",
+      "id": "c12-a",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11a turn-8",
+      "id": "c11a-a",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11a judge-13",
+      "id": "c11a-j",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "plain-p1",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 review-9",
+      "id": "c7-r",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain first-10",
+      "id": "plain-a",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain second-15",
+      "id": "plain-x",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain second-15",
+      "id": "c15-c15 plain second-15",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "c15-c15 plain planner-4",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 plain second-15",
+      "id": "plain-x",
+      "kind": "task"
+    },
+    {
+      "label": "c4-c4a success-11",
+      "id": "c4-c4a success-11",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "plain-p2",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 operator before-12",
+      "id": "c7-ob",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain second-15",
+      "id": "c15-c15 plain second-15",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 plain first-10",
+      "id": "c15-c15 plain first-10",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 plain first-10",
+      "id": "plain-r",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "c15-c15 plain planner-4",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 operator during-14",
+      "id": "c7-dg",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "c15-c15 plain planner-4",
+      "kind": "judge"
+    },
+    {
+      "label": "c7-c7 unticked-16",
+      "id": "c7-u1",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "c15-c15 plain planner-4",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 plain planner-4",
+      "id": "c15-c15 plain planner-4",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3a judged-6",
+      "id": "c3-c3a judged-6",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "paused-p1",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused first-19",
+      "id": "paused-a",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused second-20",
+      "id": "paused-x",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "c15-c15 paused planner-18",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3b rejected-21",
+      "id": "c3-b",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused second-20",
+      "id": "c15-c15 paused second-20",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "paused-p2",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3b rejected-21",
+      "id": "c3-c3b rejected-21",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 paused second-20",
+      "id": "paused-x",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused second-20",
+      "id": "c15-c15 paused second-20",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3b rejected-21",
+      "id": "c3-b",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3b rejected-21",
+      "id": "c3-c3b rejected-21",
+      "kind": "judge"
+    },
+    {
+      "label": "c11-c11a turn-8",
+      "id": "c11a-b",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11a judge-13",
+      "id": "c11-c11a judge-13",
+      "kind": "judge"
+    },
+    {
+      "label": "c11-c11a planner-3",
+      "id": "c11-c11a planner-3",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11a planner-3",
+      "id": "c11-c11a planner-3",
+      "kind": "judge"
+    },
+    {
+      "label": "c11-c11a planner-3",
+      "id": "c11-c11a planner-3",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3c waiting-22",
+      "id": "c3-c",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11a planner-3",
+      "id": "c11-c11a planner-3",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3c waiting-22",
+      "id": "c3-c3c waiting-22",
+      "kind": "judge"
+    },
+    {
+      "label": "c11-c11a planner-3",
+      "id": "c11-c11a planner-3",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11a planner-3",
+      "id": "c11-c11a planner-3",
+      "kind": "judge"
+    },
+    {
+      "label": "c4-c4c failure-23",
+      "id": "c4-c4c failure-23",
+      "kind": "task"
+    },
+    {
+      "label": "c12-c12 broker-7",
+      "id": "c12-b",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 planner-2",
+      "id": "c7-pl",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused first-19",
+      "id": "c15-c15 paused first-19",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5a fails-24",
+      "id": "c5a-f",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "c15-c15 paused planner-18",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 linked-agent-25",
+      "id": "c2-linked-agent-a",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 planner-2",
+      "id": "c7-c7 planner-2",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5a fails-24",
+      "id": "c5-c5a fails-24",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "c15-c15 paused planner-18",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 paused first-19",
+      "id": "paused-r",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 planner-2",
+      "id": "c7-c7 planner-2",
+      "kind": "judge"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "c15-c15 paused planner-18",
+      "kind": "task"
+    },
+    {
+      "label": "c15-c15 paused planner-18",
+      "id": "c15-c15 paused planner-18",
+      "kind": "judge"
+    },
+    {
+      "label": "c2-c2 linked-agent-25",
+      "id": "c2-linked-agent-c",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5a fails-24",
+      "id": "c5a-f",
+      "kind": "recovery"
+    },
+    {
+      "label": "c2-c2 linked-pipeline-30",
+      "id": "c2-linked-pipeline-a",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11b turn-29",
+      "id": "c11b-a",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11b judge-32",
+      "id": "c11b-j",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 pausing work-34",
+      "id": "c16-pausing-a",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 paused work-36",
+      "id": "c16-paused-a",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 resuming work-38",
+      "id": "c16-resuming-a",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-390 work-44",
+      "id": "c16-press-paused-390-a",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-1440 work-47",
+      "id": "c16-press-paused-1440-a",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11b turn-29",
+      "id": "c11b-b",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11b judge-32",
+      "id": "c11-c11b judge-32",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3c waiting-22",
+      "id": "c3-c",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3c waiting-22",
+      "id": "c3-c3c waiting-22",
+      "kind": "judge"
+    },
+    {
+      "label": "c16-c16 press-paused-390 work-44",
+      "id": "c16-press-paused-390-b",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-390 planner-43",
+      "id": "c16-press-paused-390-planner",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-390 planner-43",
+      "id": "c16-c16 press-paused-390 planner-43",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-390 planner-43",
+      "id": "c16-c16 press-paused-390 planner-43",
+      "kind": "judge"
+    },
+    {
+      "label": "c16-c16 press-paused-1440 work-47",
+      "id": "c16-press-paused-1440-b",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-1440 planner-46",
+      "id": "c16-press-paused-1440-planner",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-1440 planner-46",
+      "id": "c16-c16 press-paused-1440 planner-46",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 press-paused-1440 planner-46",
+      "id": "c16-c16 press-paused-1440 planner-46",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5b recovery-48",
+      "id": "c5b-f",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5b recovery-48",
+      "id": "c5-c5b recovery-48",
+      "kind": "judge"
+    },
+    {
+      "label": "c5-c5b recovery-48",
+      "id": "c5b-f",
+      "kind": "recovery"
+    },
+    {
+      "label": "c2-c2 planner-agent-49",
+      "id": "c2-planner-agent-a",
+      "kind": "task"
+    },
+    {
+      "label": "c11-c11c in flight-50",
+      "id": "c11c-a",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5b recovery-48",
+      "id": "c5b-f",
+      "kind": "task"
+    },
+    {
+      "label": "c5-c5b recovery-48",
+      "id": "c5-c5b recovery-48",
+      "kind": "judge"
+    },
+    {
+      "label": "c11-c11c in flight-50",
+      "id": "c11c-c",
+      "kind": "task"
+    },
+    {
+      "label": "c2-c2 planner-agent-49",
+      "id": "c2-planner-agent-c",
+      "kind": "task"
+    },
+    {
+      "label": "c5c-shared-1798165276360",
+      "id": "c5c-h1",
+      "kind": "task"
+    },
+    {
+      "label": "c3-c3d timeout-51",
+      "id": "c3-d",
+      "kind": "task"
+    },
+    {
+      "label": "c5c-shared-1798165276360",
+      "id": "c5c-s",
+      "kind": "task"
+    },
+    {
+      "label": "c5c-shared-1798165276360",
+      "id": "c5c-h3",
+      "kind": "task"
+    },
+    {
+      "label": "c5c-shared-1798165276360",
+      "id": "c5c-shared-1798165276360",
+      "kind": "judge"
+    },
+    {
+      "label": "c5c-shared-1798165276360",
+      "id": "c5c-h4",
+      "kind": "task"
+    },
+    {
+      "label": "c5c-shared-1798165276360",
+      "id": "c5c-s",
+      "kind": "recovery"
+    },
+    {
+      "label": "c2-c2 planner-pipeline-52",
+      "id": "c2-planner-pipeline-a",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6a start-53",
+      "id": "c6-s",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6b review-54",
+      "id": "c6-r",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6b review-54",
+      "id": "c6-nx",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6c operator-55",
+      "id": "c6-s0",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6c operator-55",
+      "id": "c6-x",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 resuming work-38",
+      "id": "c16-resuming-b",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 resuming planner-37",
+      "id": "c16-resuming-planner",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 resuming planner-37",
+      "id": "c16-c16 resuming planner-37",
+      "kind": "task"
+    },
+    {
+      "label": "c16-c16 resuming planner-37",
+      "id": "c16-c16 resuming planner-37",
+      "kind": "judge"
+    },
+    {
+      "label": "c3-c3d timeout-51",
+      "id": "c3-d",
+      "kind": "task"
+    },
+    {
+      "label": "c6-c6d scheduled-56",
+      "id": "c6-z",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-p1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 done-60",
+      "id": "c9-w1",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 failed-61",
+      "id": "c9-w2",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-p2",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-c9 planner-59",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-c9 planner-59",
+      "kind": "judge"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-c9 planner-59",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-c9 planner-59",
+      "kind": "judge"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-c9 planner-59",
+      "kind": "task"
+    },
+    {
+      "label": "c9-c9 planner-59",
+      "id": "c9-c9 planner-59",
+      "kind": "judge"
+    },
+    {
+      "label": "c10-c10 turn-62",
+      "id": "c10-a",
+      "kind": "task"
+    },
+    {
+      "label": "c10-c10 judge-63",
+      "id": "c10-j",
+      "kind": "task"
+    },
+    {
+      "label": "c10-c10 turn-62",
+      "id": "c10-b",
+      "kind": "task"
+    },
+    {
+      "label": "c10-c10 judge-63",
+      "id": "c10-c10 judge-63",
+      "kind": "judge"
+    },
+    {
+      "label": "c13-c13 paused other work-66",
+      "id": "c13-p1",
+      "kind": "task"
+    },
+    {
+      "label": "c13-c13 other target work-64",
+      "id": "c13-o1",
+      "kind": "task"
+    },
+    {
+      "label": "c13-c13 no target work-65",
+      "id": "c13-n1",
+      "kind": "task"
+    },
+    {
+      "label": "c13-c13 this target work-67",
+      "id": "c13-m1",
+      "kind": "task"
+    },
+    {
+      "label": "c13-c13 other target work-64",
+      "id": "c13-o2",
+      "kind": "task"
+    },
+    {
+      "label": "c13-c13 no target work-65",
+      "id": "c13-n2",
+      "kind": "task"
+    },
+    {
+      "label": "c13-c13 this target work-67",
+      "id": "c13-m2",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 quota over-27",
+      "id": "c7-h",
+      "kind": "task"
+    },
+    {
+      "label": "c7-c7 quota before-26",
+      "id": "c7-q",
+      "kind": "task"
+    },
+    {
+      "label": "c8-shared-1798165408799",
+      "id": "c8-a",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 turn-68",
+      "id": "c8-c1",
+      "kind": "task"
+    },
+    {
+      "label": "c8-c8 turn-68",
+      "id": "c8-c2",
+      "kind": "task"
+    },
+    {
+      "label": "c8-shared-1798165408799",
+      "id": "c8-b",
+      "kind": "task"
+    }
+  ],
+  "transportRetries": [],
+  "targetServerFolder": {
+    "entries": 16483,
+    "sha256Before": "403ab4acec9cebb1c5d78bcb09a18db674159011c6c5e0c87525d84a480bc9c2"
+  },
+  "cases": [
+    {
+      "id": "C1",
+      "title": "The operation: resume answers 200 once; ten at once and one later; not-paused Targets and unknown answer false or 404; without the permission 403 naming it",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 11941,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "ten": [
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "id": "C2",
+      "title": "Next step: the engine's turn runs the next ticked step once, in the same session (agent and pipeline, linked and planner)",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 72189,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "scenarios": [
+          {
+            "host": "linked",
+            "next": "agent"
+          },
+          {
+            "host": "linked",
+            "next": "pipeline"
+          },
+          {
+            "host": "planner",
+            "next": "agent"
+          },
+          {
+            "host": "planner",
+            "next": "pipeline"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C3",
+      "title": "Judge and retries: a held judge judges the saved result; a retry carries its reason; interval and timeout retries run once",
+      "pair": "B",
+      "pass": true,
+      "durationMs": 145778,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C4",
+      "title": "Pipelines: a held on-success agent and the next pipeline run once; a held retry runs once more; a held on-failure agent runs once",
+      "pair": "C",
+      "pass": true,
+      "durationMs": 11914,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C5",
+      "title": "Recovery: a held recovery starts once and counts once; a relaunch held as the turn reopens its step; a queued recovery held with its row goes on once",
+      "pair": "C",
+      "pass": true,
+      "durationMs": 73018,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C6",
+      "title": "Decisions during the pause: a Start, an approval, an operator's Resume and a due schedule each run once after the resume",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 67921,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C7",
+      "title": "Gates: a review, paused workflows, an unticked step and the planner-only pause stay; a quota wait stays; an over-limit launch becomes a wait",
+      "pair": "D",
+      "pass": true,
+      "durationMs": 212718,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C8",
+      "title": "Queue: two workflows share a folder; the queued run stopped by its pre-start check runs once, in the held order",
+      "pair": "D",
+      "pass": true,
+      "durationMs": 6389,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C9",
+      "title": "Wakes: milestone done, milestone failed and an operator note reach the planner after its held step, in order, once each",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 6574,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "wakeSteps": [
+          3,
+          4,
+          5
+        ]
+      }
+    },
+    {
+      "id": "C10",
+      "title": "Five quick turns of pause and resume with a held turn and a held judge: each runs once; nothing is left",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 2857,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "turns": 5
+      }
+    },
+    {
+      "id": "C11",
+      "title": "Restart: killed while paused, right after the resume, and during a broker request: each run once; the run in flight is followed; the wakes go out once, and a second boot adds none",
+      "pair": "F",
+      "pass": true,
+      "durationMs": 84173,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C12",
+      "title": "The broker is down: resumed true, resuming with its message, nothing fails; P8 refusals; a pause works; then the work goes on once",
+      "pair": "K",
+      "pass": true,
+      "durationMs": 15943,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {}
+    },
+    {
+      "id": "C13",
+      "title": "Isolation and report: other Targets run through the pause; target.snapshot keys and planner_paused; no new event kind",
+      "pair": "A",
+      "pass": true,
+      "durationMs": 6954,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "kinds": 15
+      }
+    },
+    {
+      "id": "C14",
+      "title": "../target-server itself, run from its folder: its Targets API, its stored events, and its Targets page at 390 and 1440 with no pause control in active, paused, active again and achieved",
+      "pair": "G",
+      "pass": true,
+      "durationMs": 15936,
+      "entries": [
+        {
+          "size": "api",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "shots": [
+          "C14-390x844-targets-active.jpg",
+          "C14-1440x900-targets-active.jpg",
+          "C14-390x844-targets-paused.jpg",
+          "C14-1440x900-targets-paused.jpg",
+          "C14-390x844-targets-active-again.jpg",
+          "C14-1440x900-targets-active-again.jpg",
+          "C14-390x844-targets-achieved.jpg",
+          "C14-1440x900-targets-achieved.jpg"
+        ],
+        "tsStatuses": [
+          "active",
+          "paused",
+          "active",
+          "achieved"
+        ],
+        "ingest": {
+          "acked": 25,
+          "rejected": 0
+        }
+      }
+    },
+    {
+      "id": "C15",
+      "title": "The whole life: an uninterrupted run and a paused run with a restart give the same runs, results, statuses, sessions, counts and wakes",
+      "pair": "N",
+      "pass": true,
+      "durationMs": 16032,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "plain": {
+          "p1": 1,
+          "p2": 1,
+          "a": 1,
+          "r": 1,
+          "x": 2,
+          "judges": 4,
+          "pipeline": 1
+        },
+        "paused": {
+          "p1": 1,
+          "p2": 1,
+          "a": 1,
+          "r": 1,
+          "x": 2,
+          "judges": 4,
+          "pipeline": 1
+        },
+        "sessions": {
+          "plain": [
+            "session 0",
+            "session 0",
+            "session 1",
+            "none",
+            "session 1",
+            "session 2"
+          ],
+          "paused": [
+            "session 0",
+            "session 0",
+            "session 1",
+            "none",
+            "session 1",
+            "session 2"
+          ],
+          "stepStatuses": [
+            "done",
+            "done",
+            "done",
+            "done",
+            "done",
+            "done"
+          ]
+        }
+      }
+    },
+    {
+      "id": "C16",
+      "title": "(browser) The page of each state at 390 and 1440: buttons, block, pill, presses, the planner's pause, the workflow line, a detail without pauseAction; the disabled control without the permission",
+      "pair": "G",
+      "pass": true,
+      "durationMs": 95593,
+      "entries": [
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "390x844",
+          "pass": true,
+          "reason": null
+        },
+        {
+          "size": "1440x900",
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "shots": [
+          "C16-390x844-state-draft-390x844.jpg",
+          "C16-390x844-state-active-390x844.jpg",
+          "C16-390x844-state-pausing-390x844.jpg",
+          "C16-390x844-state-paused-390x844.jpg",
+          "C16-390x844-state-achieved-390x844.jpg",
+          "C16-390x844-state-abandoned-390x844.jpg",
+          "C16-390x844-state-archived-390x844.jpg",
+          "C16-1440x900-state-draft-1440x900.jpg",
+          "C16-1440x900-state-active-1440x900.jpg",
+          "C16-1440x900-state-pausing-1440x900.jpg",
+          "C16-1440x900-state-paused-1440x900.jpg",
+          "C16-1440x900-state-achieved-1440x900.jpg",
+          "C16-1440x900-state-abandoned-1440x900.jpg",
+          "C16-1440x900-state-archived-1440x900.jpg",
+          "C16-390x844-press-done-390x844.jpg",
+          "C16-1440x900-press-done-1440x900.jpg",
+          "C16-1440x900-workflow-line.jpg",
+          "C16-390x844-state-resuming-390x844.jpg",
+          "C16-1440x900-state-resuming-1440x900.jpg",
+          "C16-390x844-state-resumed-390x844.jpg",
+          "C16-1440x900-state-resumed-1440x900.jpg",
+          "C16-390x844-permission-390x844.jpg",
+          "C16-1440x900-permission-1440x900.jpg"
+        ],
+        "states": 18
+      }
+    },
+    {
+      "id": "C17",
+      "title": "(real run) the real claude CLI: a word remembered across a pause and a resume, in the same conversation",
+      "pair": "G",
+      "pass": true,
+      "durationMs": 11499,
+      "entries": [
+        {
+          "size": null,
+          "pass": true,
+          "reason": null
+        }
+      ],
+      "details": {
+        "sessionSame": true,
+        "answer": "ORCHID",
+        "paused": true,
+        "screenshot": "C17-target-1440x900.jpg"
+      }
+    }
+  ]
+}

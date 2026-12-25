@@ -65,7 +65,8 @@ import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
 import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
 import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
-import { beginLaunchPastGuard, holdLaunchIfPaused } from "./target-guard.ts";
+import { beginLaunchPastGuard, holdLaunchIfPaused, ownReleaseOf } from "./target-guard.ts";
+import { patchHeldReplay } from "./targets-store.ts";
 import { brokerCapabilities, CAPABILITY_PREFLIGHT, isPendingCapabilities } from "./awb-capabilities.ts";
 import { noteEffortNotApplied } from "./effort-note.ts";
 import {
@@ -844,6 +845,14 @@ async function dispatchStepPastGuard(
 			return "deferred";
 		}
 	}
+	// The awaits this launch makes before its first side effect come before any of them: the sandbox image and
+	// the broker's capabilities. A pause that came while they were awaited holds the launch, as a pause that came
+	// while the quota was read does: nothing is reported, rotated, recorded or sent for it.
+	const preparing = stepTarget(step, workflow);
+	const sandboxReady = preparing.runtime.sandbox ? await ensureSandboxImage(preparing.runtime.sandbox.image, log) : null;
+	const pendingCapabilities = brokerCapabilities(preparing.hookUrl);
+	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
+	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
 	// What this launch is, as a quota wait would hold it, from the step as it is
 	// before its launch bookkeeping: the run record a pre-start check reads
 	// (quota-preflight.ts) to defer exactly this operation.
@@ -1041,16 +1050,11 @@ async function dispatchStepPastGuard(
 			return "failed";
 		}
 	}
-	if (sandbox) {
-		const ready = await ensureSandboxImage(sandbox.image, log);
-		if (!ready.ok) {
-			completeStep(step.id, { ok: false, error: ready.error });
-			log(`step ${step.id} (workflow ${workflow.id}) has no runnable image: ${ready.error}`, "error");
-			return "failed";
-		}
+	if (sandbox && sandboxReady && !sandboxReady.ok) {
+		completeStep(step.id, { ok: false, error: sandboxReady.error });
+		log(`step ${step.id} (workflow ${workflow.id}) has no runnable image: ${sandboxReady.error}`, "error");
+		return "failed";
 	}
-	const pendingCapabilities = brokerCapabilities(target.hookUrl);
-	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
 	const preflight = capabilities.has(CAPABILITY_PREFLIGHT);
 	// The run record: which operation this run is and what this dispatch
 	// consumes, under a hash of the run's token. A pre-start check that defers the
@@ -1073,6 +1077,11 @@ async function dispatchStepPastGuard(
 		startedAnyway: false,
 	});
 	markDispatchInFlight(step.id);
+	// The release's own held row for this run: its request is about to be sent. The marker is stored before the request,
+	// so a stop after it leaves the row as sent (followed at the boot, never sent again), and a stop before it as not sent.
+	const turnRun = launched.operation.kind === "exec" && launched.operation.manual !== true;
+	const releaseRow = ownReleaseOf(workflow.id, { kind: launched.operation.kind, stepId: turnRun ? null : step.id });
+	if (releaseRow) patchHeldReplay(releaseRow.rowId, { requestSent: step.id });
 	try {
 		const res = await fetch(target.hookUrl, {
 			method: "POST",

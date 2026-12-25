@@ -187,7 +187,8 @@ Targets are not part of the synced catalog.
 | `POST` | `/api/targets/:id/planner/pause` | `client.targets.manage` |
 | `POST` | `/api/targets/:id/planner/resume` | `client.targets.manage` |
 | `POST` | `/api/targets/:id/start` | `client.targets.manage` **and** `client.workflows.execute` (Start Target: it changes the Target and runs the planner's work; a missing one is a 403 naming it) |
-| `POST` | `/api/targets/:id/pause` | `client.targets.manage` **and** `client.workflows.execute` (Pause Target: nothing new starts until a resume exists; a missing one is a 403 naming it. No resume route in this version) |
+| `POST` | `/api/targets/:id/pause` | `client.targets.manage` **and** `client.workflows.execute` (Pause Target: nothing new starts until it is resumed; a missing one is a 403 naming it) |
+| `POST` | `/api/targets/:id/resume` | `client.targets.manage` **and** `client.workflows.execute` (Resume Target: ends the pause and releases the held work; a missing one is a 403 naming it) |
 | `PATCH`/`PUT` | `/api/workflows/:id/milestone` | `client.targets.manage` **or** `client.workflows.manage` |
 
 Without a session or the admin token every route is `401 login_required`.

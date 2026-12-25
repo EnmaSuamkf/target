@@ -53,6 +53,13 @@ export type TargetStatus = (typeof TARGET_STATUSES)[number];
 /** What a Target shows: `paused` while it is `active` and its planner is paused, else its status. */
 export type TargetDisplayStatus = TargetStatus | "paused";
 
+/**
+ * Where a Target's pause stands (target-pause.ts, target-resume.ts): `paused` while the
+ * operator's pause holds (pausing or paused); `resuming` once Resume ended it and what it
+ * held is still to be released. Null when the Target is not paused.
+ */
+export type PauseHold = "paused" | "resuming";
+
 export const MILESTONE_CREATORS = ["operator", "planner"] as const;
 export type MilestoneCreator = (typeof MILESTONE_CREATORS)[number];
 
@@ -89,6 +96,13 @@ export const TARGET_PAUSED_LOG_MESSAGE = "Target paused: nothing new starts unti
 export const TARGET_PAUSED_CHANGE_MESSAGE =
 	"The Target is paused: its status, its archive, its planner and its workflow links cannot change until it is resumed.";
 
+/** The log entry a resume writes (kind `wake`). */
+export const TARGET_RESUMED_LOG_MESSAGE = "Target resumed: the held work goes on";
+
+/** What a change of a resuming Target says (409 `target_resuming`): its held work is still to be released. */
+export const TARGET_RESUMING_CHANGE_MESSAGE =
+	"The Target is resuming: its held work is still to be released. Its status, its archive, its planner and its workflow links cannot change until it is released.";
+
 /** Newest-first log entries a detail read returns. */
 export const TARGET_LOG_LIMIT = 200;
 
@@ -115,8 +129,13 @@ export interface Target {
 	plannerWorkflowId: string | null;
 	/** The planner-only pause (Pause planner). */
 	plannerPaused: boolean;
-	/** When the operator paused the whole Target (the Target pause, target-pause.ts); null when it is not paused. */
+	/**
+	 * When the operator paused the whole Target (the Target pause, target-pause.ts). It stays set while the
+	 * Target resumes: `pauseHoldOf` says which of the two it is.
+	 */
 	pausedAt: string | null;
+	/** When the operator resumed it, while what it held is still to be released (target-resume.ts); null otherwise. */
+	resumedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
 	archivedAt: string | null;
@@ -262,10 +281,11 @@ export interface QueuedWake {
 
 /** What a workflow shows about its Target (publicWorkflow). */
 export interface WorkflowTargetLink {
-	target: { id: string; name: string } | null;
+	/** `paused`: the Target's pause shows as paused (`pauseHoldOf`); a resuming Target is not. */
+	target: { id: string; name: string; paused: boolean } | null;
 	milestone: MilestoneRef | null;
 	milestoneOrder: number | null;
-	plannerOf: { id: string; name: string } | null;
+	plannerOf: { id: string; name: string; paused: boolean } | null;
 }
 
 // --- Errors --------------------------------------------------------------
@@ -279,7 +299,8 @@ export type TargetStoreErrorCode =
 	| "workflow_is_planner"
 	| "workflow_in_milestone"
 	| "target_pause_blocked"
-	| "target_paused";
+	| "target_paused"
+	| "target_resuming";
 
 export interface TargetFieldError {
 	field: string;
@@ -421,6 +442,9 @@ export function ensureTargetsSchema(): void {
 	// the operations that pause holds. A held operation is one per workflow and step
 	// (`step_key` is '' for the engine's turn), in the order it was held (rowid).
 	addColumnIfMissing(db, "targets", "paused_at", "paused_at TEXT NULL");
+	// The resume of a paused Target (target-resume.ts): set when Resume ends the pause while what it held is
+	// still to be released. `paused_at` stays set until nothing is held (settleResumedTargets).
+	addColumnIfMissing(db, "targets", "resumed_at", "resumed_at TEXT NULL");
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS target_held (
 			id TEXT PRIMARY KEY,
@@ -480,6 +504,16 @@ export function displayStatusOf(status: TargetStatus, plannerPaused: boolean, ta
 	return status === "active" && (plannerPaused || targetPaused) ? "paused" : status;
 }
 
+/**
+ * Where a Target's pause stands, from its two columns: `paused_at` set and `resumed_at`
+ * null is the operator's pause (pausing or paused); with `resumed_at` set it is resuming.
+ * Null when the Target is not paused.
+ */
+export function pauseHoldOf(target: Target): PauseHold | null {
+	if (target.pausedAt === null) return null;
+	return target.resumedAt === null ? "paused" : "resuming";
+}
+
 // --- Row mapping ---------------------------------------------------------
 
 function parseJsonArray(value: unknown): unknown[] {
@@ -505,6 +539,7 @@ function rowToTarget(row: Record<string, unknown>): Target {
 		plannerWorkflowId: row.planner_workflow_id == null ? null : String(row.planner_workflow_id),
 		plannerPaused: Number(row.planner_paused ?? 0) === 1,
 		pausedAt: row.paused_at == null ? null : String(row.paused_at),
+		resumedAt: row.resumed_at == null ? null : String(row.resumed_at),
 		createdAt: String(row.created_at ?? ""),
 		updatedAt: String(row.updated_at ?? ""),
 		archivedAt: row.archived_at == null ? null : String(row.archived_at),
@@ -899,9 +934,14 @@ export function createTarget(input: TargetInput): Target {
 	return readTarget(id) as Target;
 }
 
-/** The refusal of a change that a Target pause holds (409 `target_paused`). */
-function pausedRefusal(): TargetStoreError {
-	return new TargetStoreError("target_paused", { message: TARGET_PAUSED_CHANGE_MESSAGE });
+/**
+ * The refusal of a change that a Target pause holds: 409 `target_paused` while it is paused,
+ * `target_resuming` while what it held is still to be released (the change waits for that).
+ */
+function pausedRefusal(target: Target): TargetStoreError {
+	return pauseHoldOf(target) === "resuming"
+		? new TargetStoreError("target_resuming", { message: TARGET_RESUMING_CHANGE_MESSAGE })
+		: new TargetStoreError("target_paused", { message: TARGET_PAUSED_CHANGE_MESSAGE });
 }
 
 export function updateTarget(id: string, input: TargetInput): Target {
@@ -910,7 +950,7 @@ export function updateTarget(id: string, input: TargetInput): Target {
 	const changes = validateTargetInput(input, false);
 	// A paused Target stays active and unarchived: its status and its archive wait for the resume.
 	if (target.pausedAt !== null && ((changes.status !== undefined && changes.status !== "active") || changes.archived === true)) {
-		throw pausedRefusal();
+		throw pausedRefusal(target);
 	}
 	const sets: string[] = [];
 	const params: (string | number | null)[] = [];
@@ -957,7 +997,7 @@ export interface DeletedTarget {
 export function deleteTarget(id: string): DeletedTarget {
 	ensureTargetsSchema();
 	const target = requireTarget(id);
-	if (target.pausedAt !== null) throw pausedRefusal();
+	if (target.pausedAt !== null) throw pausedRefusal(target);
 	return withTransaction(() => {
 		const database = open();
 		const at = now();
@@ -1168,7 +1208,7 @@ export function setTargetPlanner(targetId: string, workflowId: string | null): T
 		if (other && other.id !== targetId) throw new TargetStoreError("workflow_is_planner");
 	}
 	// Replacing or clearing the planner waits for the resume; naming the same one changes nothing.
-	if (target.pausedAt !== null && workflowId !== target.plannerWorkflowId) throw pausedRefusal();
+	if (target.pausedAt !== null && workflowId !== target.plannerWorkflowId) throw pausedRefusal(target);
 	const previous = readTarget(targetId)?.plannerWorkflowId ?? null;
 	open()
 		.prepare("UPDATE targets SET planner_workflow_id = ?, updated_at = ? WHERE id = ?")
@@ -1379,7 +1419,7 @@ export function setWorkflowMilestone(workflowId: string, milestoneId: string | n
 	// Linking one into a paused Target, or moving it between milestones of the same Target, does not.
 	const pausedSource = previousMilestone ? readTarget(previousMilestone.targetId) : null;
 	if (pausedSource?.pausedAt != null && (milestoneId === null || requireMilestoneForLink(milestoneId).targetId !== pausedSource.id)) {
-		throw pausedRefusal();
+		throw pausedRefusal(pausedSource);
 	}
 	if (milestoneId === null) {
 		if (previous) {
@@ -1436,14 +1476,14 @@ export function workflowTargetLink(workflowId: string): WorkflowTargetLink {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) return unlinked;
 	const planned = plannerTargetOf(workflowId);
-	const plannerOf = planned ? { id: planned.id, name: planned.name } : null;
+	const plannerOf = planned ? { id: planned.id, name: planned.name, paused: pauseHoldOf(planned) === "paused" } : null;
 	const milestone = workflow.milestoneId ? readMilestone(workflow.milestoneId) : null;
 	const target = milestone ? readTarget(milestone.targetId) : null;
 	if (!milestone || !target) return { ...unlinked, plannerOf };
 	const linked = linkedWorkflows([milestone.id]);
 	const order = (linked.get(milestone.id) ?? []).find((w) => w.id === workflowId)?.order ?? null;
 	return {
-		target: { id: target.id, name: target.name },
+		target: { id: target.id, name: target.name, paused: pauseHoldOf(target) === "paused" },
 		milestone: { id: milestone.id, position: milestone.position, title: milestone.title, status: statusOf(milestone, linked) },
 		milestoneOrder: order,
 		plannerOf,
@@ -1477,7 +1517,7 @@ export function workflowTargetLinks(): Map<string, WorkflowTargetLink> {
 		};
 		for (const workflow of linked.get(milestone.id) ?? []) {
 			links.set(workflow.id, {
-				target: { id: target.id, name: target.name },
+				target: { id: target.id, name: target.name, paused: pauseHoldOf(target) === "paused" },
 				milestone: ref,
 				milestoneOrder: workflow.order,
 				plannerOf: null,
@@ -1487,7 +1527,7 @@ export function workflowTargetLinks(): Map<string, WorkflowTargetLink> {
 	for (const target of targets.values()) {
 		if (!target.plannerWorkflowId) continue;
 		const existing = links.get(target.plannerWorkflowId);
-		const plannerOf = { id: target.id, name: target.name };
+		const plannerOf = { id: target.id, name: target.name, paused: pauseHoldOf(target) === "paused" };
 		links.set(
 			target.plannerWorkflowId,
 			existing ? { ...existing, plannerOf } : { target: null, milestone: null, milestoneOrder: null, plannerOf },
@@ -1879,7 +1919,7 @@ export function listTargets(options: { q?: string; archived?: TargetArchivedFilt
 			id: target.id,
 			name: target.name,
 			status: target.status,
-			displayStatus: displayStatusOf(target.status, target.plannerPaused, target.pausedAt !== null),
+			displayStatus: displayStatusOf(target.status, target.plannerPaused, pauseHoldOf(target) === "paused"),
 			plannerPaused: target.plannerPaused,
 			plannerWorkflowId: target.plannerWorkflowId,
 			milestoneCount: own.length,
@@ -1917,7 +1957,7 @@ export function getTargetDetail(id: string): TargetDetail | null {
 		id: target.id,
 		name: target.name,
 		status: target.status,
-		displayStatus: displayStatusOf(target.status, target.plannerPaused, target.pausedAt !== null),
+		displayStatus: displayStatusOf(target.status, target.plannerPaused, pauseHoldOf(target) === "paused"),
 		plannerPaused: target.plannerPaused,
 		goal: target.goal,
 		doneCriteria: target.doneCriteria,
@@ -1998,14 +2038,54 @@ export interface TargetPauseOutcome {
 export function pauseTargetRow(targetId: string, at: string = now()): TargetPauseOutcome {
 	ensureTargetsSchema();
 	const target = requireTarget(targetId);
-	if (target.pausedAt !== null) return { target, paused: false };
+	if (pauseHoldOf(target) === "paused") return { target, paused: false };
 	const reason = pauseBlockOf(target);
 	if (reason) throw new TargetStoreError("target_pause_blocked", { reason, message: PAUSE_BLOCK_MESSAGES[reason] });
 	atomically(() => {
-		open().prepare("UPDATE targets SET paused_at = ? WHERE id = ?").run(at, targetId);
+		// A pause again while resuming takes the resume back: what is still held stays held, in its order.
+		open().prepare("UPDATE targets SET paused_at = ?, resumed_at = NULL WHERE id = ?").run(at, targetId);
 		recordTargetLog(targetId, null, "wake", TARGET_PAUSED_LOG_MESSAGE, at);
 	});
 	return { target: readTarget(targetId) as Target, paused: true };
+}
+
+export interface TargetResumeOutcome {
+	target: Target;
+	/** True only for the call that ended the pause: a repeated resume, or one for a Target that is not paused, changes nothing. */
+	resumed: boolean;
+}
+
+/**
+ * Ends the operator's pause of a Target (target-resume.ts). One transaction: the
+ * resume is stored (the pause ends and what it held is marked to be released, through
+ * `resumed_at`) and the one log entry is written. Nothing is launched here. A Target
+ * with nothing held is settled at once: its pause ends completely.
+ */
+export function resumeTargetRow(targetId: string, at: string = now()): TargetResumeOutcome {
+	ensureTargetsSchema();
+	const target = requireTarget(targetId);
+	if (pauseHoldOf(target) !== "paused") return { target, resumed: false };
+	atomically(() => {
+		open().prepare("UPDATE targets SET resumed_at = ? WHERE id = ?").run(at, targetId);
+		recordTargetLog(targetId, null, "wake", TARGET_RESUMED_LOG_MESSAGE, at);
+		settleResumedTargets();
+	});
+	return { target: readTarget(targetId) as Target, resumed: true };
+}
+
+/**
+ * Ends the resume of every resuming Target that has nothing held left: its pause
+ * (`paused_at`) and its resume (`resumed_at`) clear together, so the launch guard lets
+ * its work go on as it did before the pause. Called after every change that drops held
+ * operations, so a resuming Target never waits for work that no longer exists.
+ */
+export function settleResumedTargets(): void {
+	open()
+		.prepare(
+			`UPDATE targets SET paused_at = NULL, resumed_at = NULL
+			 WHERE resumed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM target_held h WHERE h.target_id = targets.id)`,
+		)
+		.run();
 }
 
 /**
@@ -2047,13 +2127,13 @@ export function refuseRemovalWhilePaused(workflowId: string): void {
 	ensureTargetsSchema();
 	const held = open()
 		.prepare(
-			`SELECT id FROM targets WHERE paused_at IS NOT NULL AND (
+			`SELECT * FROM targets WHERE paused_at IS NOT NULL AND (
 			   planner_workflow_id = ?1
 			   OR id IN (SELECT m.target_id FROM milestones m JOIN workflows w ON w.milestone_id = m.id WHERE w.id = ?1)
 			 ) LIMIT 1`,
 		)
 		.get(workflowId);
-	if (held) throw pausedRefusal();
+	if (held) throw pausedRefusal(rowToTarget(held as Record<string, unknown>));
 }
 
 /**
@@ -2083,7 +2163,9 @@ export function holdsOperationOf(workflowId: string): boolean {
  */
 export function dropHeldTurn(workflowId: string): number {
 	ensureTargetsSchema();
-	return Number(open().prepare("DELETE FROM target_held WHERE workflow_id = ? AND step_key = ''").run(workflowId).changes);
+	const dropped = Number(open().prepare("DELETE FROM target_held WHERE workflow_id = ? AND step_key = ''").run(workflowId).changes);
+	settleResumedTargets();
+	return dropped;
 }
 
 /** The workflows of a Target: its planner first, then its milestones' workflows in milestone order. */
@@ -2182,6 +2264,15 @@ export function listHeldOperations(targetId: string): HeldOperation[] {
 }
 
 /** The held operations of one step, in the order they were held. */
+/** The engine's held turn of a workflow (a row with no step), if it holds one. */
+export function heldTurnOfWorkflow(workflowId: string): HeldOperation | null {
+	ensureTargetsSchema();
+	const row = open()
+		.prepare("SELECT * FROM target_held WHERE workflow_id = ? AND step_id IS NULL AND kind = 'exec' ORDER BY rowid LIMIT 1")
+		.get(workflowId);
+	return row ? rowToHeld(row as Record<string, unknown>) : null;
+}
+
 export function heldOperationsOfStep(stepId: string): HeldOperation[] {
 	ensureTargetsSchema();
 	return (
@@ -2198,10 +2289,62 @@ export function heldStepIdsOf(workflowId: string): Set<string> {
 	return new Set(rows.map((r) => String(r.step_id)));
 }
 
+/** Whether a held operation with this id is still held. */
+export function heldOperationExists(id: string): boolean {
+	ensureTargetsSchema();
+	return open().prepare("SELECT 1 FROM target_held WHERE id = ?").get(id) !== undefined;
+}
+
+/** Replaces the replay data of a held operation (the release stores what it sent before a request). */
+export function setHeldReplay(id: string, replay: unknown): void {
+	ensureTargetsSchema();
+	open().prepare("UPDATE target_held SET replay = ? WHERE id = ?").run(JSON.stringify(replay ?? null), id);
+}
+
+/**
+ * Sets keys of a held row's replay data: the release's markers (the request it sent, the recovery the row names).
+ * A key set to `undefined` is removed, so a cleared marker leaves the replay as it was before it was set. Stored in
+ * the same row, so a stop leaves the marker and the row together.
+ */
+export function patchHeldReplay(id: string, patch: Record<string, unknown>): void {
+	ensureTargetsSchema();
+	const row = open().prepare("SELECT replay FROM target_held WHERE id = ?").get(id) as { replay?: unknown } | undefined;
+	if (!row) return;
+	let current: Record<string, unknown> = {};
+	try {
+		const parsed = JSON.parse(String(row.replay ?? "null")) as unknown;
+		if (typeof parsed === "object" && parsed !== null) current = { ...(parsed as Record<string, unknown>) };
+	} catch {
+		current = {};
+	}
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete current[key];
+		else current[key] = value;
+	}
+	setHeldReplay(id, current);
+}
+
+/** The Targets whose resume is stored (paused and resuming): their held work is not released yet, or not all of it. */
+export function listResumingTargetIds(): string[] {
+	ensureTargetsSchema();
+	return (
+		open().prepare("SELECT id FROM targets WHERE paused_at IS NOT NULL AND resumed_at IS NOT NULL ORDER BY rowid").all() as { id: string }[]
+	).map((row) => String(row.id));
+}
+
+/** Whether a workflow holds an operation other than `exceptId` (the release's own hold, when it is being launched). */
+export function holdsOperationOtherThan(workflowId: string, exceptId: string | undefined): boolean {
+	if (exceptId === undefined) return holdsOperationOf(workflowId);
+	ensureTargetsSchema();
+	return open().prepare("SELECT 1 FROM target_held WHERE workflow_id = ? AND id != ? LIMIT 1").get(workflowId, exceptId) !== undefined;
+}
+
 /** Drops one held operation (its run started anyway, or it was taken back). Returns whether it was there. */
 export function dropHeldOperation(id: string): boolean {
 	ensureTargetsSchema();
-	return open().prepare("DELETE FROM target_held WHERE id = ?").run(id).changes > 0;
+	const dropped = open().prepare("DELETE FROM target_held WHERE id = ?").run(id).changes > 0;
+	settleResumedTargets();
+	return dropped;
 }
 
 /**
@@ -2210,13 +2353,17 @@ export function dropHeldOperation(id: string): boolean {
  */
 export function dropHeldOperationsOfStep(stepId: string): number {
 	ensureTargetsSchema();
-	return Number(open().prepare("DELETE FROM target_held WHERE step_id = ?").run(stepId).changes);
+	const dropped = Number(open().prepare("DELETE FROM target_held WHERE step_id = ?").run(stepId).changes);
+	settleResumedTargets();
+	return dropped;
 }
 
 /** Drops every held operation of a workflow (the workflow was removed). Returns how many went. */
 export function dropHeldOperationsOfWorkflow(workflowId: string): number {
 	ensureTargetsSchema();
-	return Number(open().prepare("DELETE FROM target_held WHERE workflow_id = ?").run(workflowId).changes);
+	const dropped = Number(open().prepare("DELETE FROM target_held WHERE workflow_id = ?").run(workflowId).changes);
+	settleResumedTargets();
+	return dropped;
 }
 
 /** Marks a held wake as logged, so the log says once that the Target pause holds it. True the first time only. */

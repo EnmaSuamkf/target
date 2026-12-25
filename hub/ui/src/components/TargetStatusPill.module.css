@@ -21,7 +21,8 @@
 	color: var(--info-700);
 }
 
-.pill_paused {
+.pill_paused,
+.pill_pausing {
 	background: var(--warn-50);
 	border-color: var(--warn-200);
 	color: var(--warn-700);

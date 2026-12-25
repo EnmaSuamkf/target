@@ -31,7 +31,7 @@ import { completeStep, getStep, getWorkflow, listSteps, type Step, type Workflow
 import { getStepRunRecord, isDispatchInFlight } from "./quota-preflight.ts";
 import type { Logger } from "./runner.ts";
 import { stepTarget } from "./standalone.ts";
-import { pauseOf, type TargetPause } from "./target-pause.ts";
+import { pauseActionOf, pauseOf, type PauseAction, type TargetPause } from "./target-pause.ts";
 import { deliverPendingWakes } from "./target-wake.ts";
 import {
 	beginStartAttempt,
@@ -88,8 +88,15 @@ export type TargetStart =
 	| { state: "failed"; reason: null; message: string; at: string }
 	| { state: "unconfirmed"; reason: null; message: string; at: string };
 
-/** A Target's detail as the routes answer it: `start` (what Start would answer) and `pause` (the Target pause, target-pause.ts). */
-export type TargetDetailWithStart = TargetDetail & { start: TargetStart | null; pause: TargetPause | null };
+/**
+ * A Target's detail as the routes answer it: `start` (what Start would answer), `pause` (the Target pause,
+ * target-pause.ts) and `pauseAction` (what the page offers for the pause now: target-pause.ts `pauseActionOf`).
+ */
+export type TargetDetailWithStart = TargetDetail & {
+	start: TargetStart | null;
+	pause: TargetPause | null;
+	pauseAction: PauseAction | null;
+};
 
 export interface StartOutcome {
 	target: TargetDetailWithStart;
@@ -299,7 +306,7 @@ export function targetDetailWithStart(targetId: string): TargetDetailWithStart |
 	const detail = getTargetDetail(targetId);
 	const target = getTarget(targetId);
 	if (!detail || !target) return null;
-	return { ...detail, start: startStateOf(target), pause: pauseOf(target) };
+	return { ...detail, start: startStateOf(target), pause: pauseOf(target), pauseAction: pauseActionOf(target) };
 }
 
 function detailOf(targetId: string): TargetDetailWithStart {

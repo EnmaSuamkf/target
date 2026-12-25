@@ -3229,6 +3229,20 @@ export function consumeHeldRetry(id: string): void {
 }
 
 /**
+ * The release of a held retry takes it back, when the step is still `pending` (its launch is
+ * about to go): true when it took it. A release whose launch was then taken by another path
+ * gives it back again (`giveBackHeldRetry`).
+ */
+export function consumeHeldRetryCounted(id: string): boolean {
+	return open().prepare("UPDATE steps SET retry_count = retry_count + 1 WHERE id = ? AND status = 'pending'").run(id).changes > 0;
+}
+
+/** Gives back a retry the release took back, when its launch never happened (the launch was taken by another path). */
+export function giveBackHeldRetry(id: string): void {
+	open().prepare("UPDATE steps SET retry_count = retry_count - 1 WHERE id = ? AND retry_count > 0").run(id);
+}
+
+/**
  * Puts a step a quota wait held in its judge or branch phase back in flight for
  * the resume of that launch: `pending` → `running` in the phase it was held
  * in, its clocks seeded now (the watchdog measures the agent being launched),

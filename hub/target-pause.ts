@@ -12,13 +12,15 @@
  * the state, what is still in flight, and what the pause holds) and what the
  * operation does (`pauseTarget`). The state is worked out when it is read, never
  * stored: `pausing` while something launched before the pause is still in flight,
- * `paused` when nothing is.
+ * `paused` when nothing is. A resumed Target whose held work is still to be released
+ * reads `resuming` (target-resume.ts); its stored columns are in targets-store.ts.
  */
 
-import { atomically, getWorkflow, listRunningRecoveries, listSteps, type Step } from "./db.ts";
+import { atomically, getStep, getWorkflow, listRunningRecoveries, listSteps, type Step } from "./db.ts";
 import { getStepRunRecord, isDispatchInFlight } from "./quota-preflight.ts";
 import {
 	listHeldOperations,
+	pauseHoldOf,
 	pauseTargetRow,
 	targetWorkflowIds,
 	type HeldOperationKind,
@@ -26,7 +28,15 @@ import {
 	type TargetPauseOutcome,
 } from "./targets-store.ts";
 import { noteHeldWakes } from "./target-wake.ts";
-import { engineLaunchInFlight, holdRetryWaitsOf, recoveryHeldByPause, releaseRetryWaits, waitHoldingRecovery } from "./workflow.ts";
+import {
+	cancelBrokerWait,
+	engineLaunchInFlight,
+	holdRetryWaitsOf,
+	recoveryHeldByPause,
+	releaseRetryWaits,
+	releaseWaitMessage,
+	waitHoldingRecovery,
+} from "./workflow.ts";
 import { launchPastGuard } from "./target-guard.ts";
 import { seriesMembersOf } from "./targets-store.ts";
 
@@ -39,6 +49,8 @@ export interface RunningOperation {
 	workflowName: string;
 	/** The step it belongs to; null for a launch of the engine's turn that has no step yet. */
 	stepId: string | null;
+	/** The step's place in its workflow, counted from 1 as the pages count it; null for the engine's turn. */
+	stepNumber: number | null;
 	kind: RunningKind;
 }
 
@@ -47,18 +59,29 @@ export interface HeldOperationView {
 	workflowId: string;
 	workflowName: string;
 	stepId: string | null;
+	/** The step's place in its workflow, counted from 1 as the pages count it; null for the engine's turn. */
+	stepNumber: number | null;
 	kind: HeldOperationKind;
 	at: string;
 }
 
-/** `pause` of a Target's detail: null when the Target is not paused by this operation. */
+/**
+ * `pause` of a Target's detail: null when the Target is not paused by this operation.
+ * `resuming` once Resume ended the pause and what it held is still to be released: then
+ * `at` is the time of the resume, nothing is running for it, and `message` says why it
+ * waits (null here; the release tells it, target-resume.ts).
+ */
 export interface TargetPause {
-	state: "pausing" | "paused";
-	/** When the operator paused the Target. */
+	state: "pausing" | "paused" | "resuming";
+	/** When the operator paused the Target (the time of the resume while resuming). */
 	at: string;
 	running: RunningOperation[];
 	held: HeldOperationView[];
+	message: string | null;
 }
+
+/** What the page offers for the Target's pause now: Pause Target, Resume Target, or nothing. */
+export type PauseAction = "pause" | "resume";
 
 /**
  * Pauses the Target and, when it was not paused yet, logs the wakes the pause
@@ -66,6 +89,8 @@ export interface TargetPause {
  * can pass the guard.
  */
 export function pauseTarget(targetId: string, log: (message: string, type?: "info" | "warning" | "error") => void = () => {}): TargetPauseOutcome {
+	// A pause ends the release's wait for the broker: its timer goes with it (the release, if any, ends when it sees the pause).
+	cancelBrokerWait(targetId);
 	// One transaction: the pause, the held wakes and the retries already waiting are stored together, so a stop
 	// leaves either no pause or all of it. The timers of the retries taken are released once the pause is stored.
 	const taken: string[] = [];
@@ -126,23 +151,42 @@ export function runningOperationsOf(targetId: string): RunningOperation[] {
 			const kind = inFlightKindOf(step);
 			if (kind === null) continue;
 			inFlight.add(step.id);
-			running.push({ workflowId, workflowName: workflow.name, stepId: step.id, kind });
+			running.push({ workflowId, workflowName: workflow.name, stepId: step.id, stepNumber: step.orderIndex + 1, kind });
 		}
 		// The engine's next step, between its turn and its dispatch (a quota reading, the pre-start
 		// check): the first selected pending step is the one that launch sends.
 		if (engineLaunchInFlight(workflowId) !== null) {
 			const next = steps.find((s) => s.status === "pending" && s.selected && s.kind !== "context") ?? null;
 			if (next === null || !inFlight.has(next.id)) {
-				running.push({ workflowId, workflowName: workflow.name, stepId: next?.id ?? null, kind: "step" });
+				running.push({
+					workflowId,
+					workflowName: workflow.name,
+					stepId: next?.id ?? null,
+					stepNumber: next ? next.orderIndex + 1 : null,
+					kind: "step",
+				});
 			}
 		}
 		for (const recovery of recoveries) {
 			if (recovery.workflowId === workflowId) {
-				running.push({ workflowId, workflowName: workflow.name, stepId: recovery.stepId, kind: "recovery" });
+				running.push({
+					workflowId,
+					workflowName: workflow.name,
+					stepId: recovery.stepId,
+					stepNumber: stepNumberOf(recovery.stepId),
+					kind: "recovery",
+				});
 			}
 		}
 	}
 	return running;
+}
+
+/** The step's place in its workflow, counted from 1 as the pages count it; null for the engine's turn or a step that is gone. */
+function stepNumberOf(stepId: string | null): number | null {
+	if (stepId === null) return null;
+	const step = getStep(stepId);
+	return step ? step.orderIndex + 1 : null;
 }
 
 /** The operations the pause holds, with their workflows' names, in the order they were held. */
@@ -151,19 +195,42 @@ function heldViewsOf(targetId: string): HeldOperationView[] {
 		workflowId: held.workflowId,
 		workflowName: getWorkflow(held.workflowId)?.name ?? "",
 		stepId: held.stepId,
+		stepNumber: stepNumberOf(held.stepId),
 		kind: held.kind,
 		at: held.heldAt,
 	}));
 }
 
-/** `pause` of a Target's detail: null unless the operator paused the Target. */
+/**
+ * `pause` of a Target's detail: null unless the Target is paused or resuming. Paused and
+ * pausing come from the operator's pause; resuming (target-resume.ts) is a resumed Target
+ * whose held work is still to be released, and it runs nothing of its own.
+ */
 export function pauseOf(target: Target): TargetPause | null {
-	if (target.pausedAt === null) return null;
+	const hold = pauseHoldOf(target);
+	if (hold === null) return null;
+	if (hold === "resuming") {
+		const held = heldViewsOf(target.id);
+		// Settled when nothing is held (targets-store.ts settleResumedTargets), so this is only a guard.
+		if (held.length === 0) return null;
+		return { state: "resuming", at: target.resumedAt as string, running: [], held, message: releaseWaitMessage(target.id) };
+	}
 	const running = runningOperationsOf(target.id);
 	return {
 		state: running.length > 0 ? "pausing" : "paused",
-		at: target.pausedAt,
+		at: target.pausedAt as string,
 		running,
 		held: heldViewsOf(target.id),
+		message: null,
 	};
+}
+
+/**
+ * `pauseAction` of a Target's detail: `resume` while the operator's pause holds (pausing or
+ * paused), `pause` when Pause Target applies now (active and not archived, also while
+ * resuming), else null. The page shows its buttons from this field alone.
+ */
+export function pauseActionOf(target: Target): PauseAction | null {
+	if (pauseHoldOf(target) === "paused") return "resume";
+	return target.status === "active" && target.archivedAt === null ? "pause" : null;
 }

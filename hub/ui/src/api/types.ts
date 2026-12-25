@@ -392,11 +392,12 @@ export interface Workflow {
 	 * Targets (hub/targets-store.ts): the Target and milestone this workflow is
 	 * in, its 1-based place among the milestone's workflows, and the Target it
 	 * is the planner of. Null when none; absent on a hub that predates Targets.
+	 * `paused` is true while that Target is paused (or pausing); absent on a hub that predates it.
 	 */
-	target?: { id: string; name: string } | null;
+	target?: { id: string; name: string; paused?: boolean } | null;
 	milestone?: MilestoneRef | null;
 	milestoneOrder?: number | null;
-	plannerOf?: { id: string; name: string } | null;
+	plannerOf?: { id: string; name: string; paused?: boolean } | null;
 	/**
 	 * The launch deferred for quota (docs/quota.md, contract row G3), or null when
 	 * none waits. Set while the workflow is `quota_wait`, and kept, with
@@ -684,6 +685,8 @@ export interface TargetPauseRunning {
 	workflowId: string;
 	workflowName: string;
 	stepId: string | null;
+	/** The step's place in its workflow, counted from 1 (absent on a hub that predates it). */
+	stepNumber?: number | null;
 	kind: "step" | "judge" | "pipeline" | "branch" | "recovery";
 }
 
@@ -692,17 +695,28 @@ export interface TargetPauseHeld {
 	workflowId: string;
 	workflowName: string;
 	stepId: string | null;
+	/** The step's place in its workflow, counted from 1; null for the engine's next step (absent on a hub that predates it). */
+	stepNumber?: number | null;
 	kind: "exec" | "judge" | "retry" | "timeout_retry" | "branch" | "recovery" | "pipeline";
 	at: string;
 }
 
-/** `pause` of a Target's detail: `pausing` while something launched before the pause is still in flight. */
+/**
+ * `pause` of a Target's detail: `pausing` while something launched before the pause is still in flight, `paused`
+ * while it holds, and `resuming` while the work it held is being launched again (its `message` says why it waits,
+ * or is null).
+ */
 export interface TargetPause {
-	state: "pausing" | "paused";
+	state: "pausing" | "paused" | "resuming";
 	at: string;
 	running: TargetPauseRunning[];
 	held: TargetPauseHeld[];
+	/** Why a resuming Target waits (the broker does not answer); null otherwise (absent on a hub that predates it). */
+	message?: string | null;
 }
+
+/** What the Pause Target control offers now: the operator's pause, or its end (absent on a hub that predates it). */
+export type TargetPauseAction = "pause" | "resume";
 
 /** GET /api/targets/:id. */
 export interface TargetDetail {
@@ -728,6 +742,8 @@ export interface TargetDetail {
 	start?: TargetStart | null;
 	/** The pause of the whole Target; null when it is not paused, absent on a hub that predates it. */
 	pause?: TargetPause | null;
+	/** The Pause Target / Resume Target control: `pause`, `resume`, or null; absent on a hub that predates it. */
+	pauseAction?: TargetPauseAction | null;
 	createdAt: string;
 	updatedAt: string;
 	archivedAt?: string | null;

@@ -19,8 +19,10 @@
 
 import { atomically, holdStepForQuotaWait } from "./db.ts";
 import {
+	heldOperationExists,
 	holdOperation,
 	holdsOperationOf,
+	pauseHoldOf,
 	pausedTargetOfWorkflow,
 	type HeldOperationKind,
 } from "./targets-store.ts";
@@ -55,8 +57,23 @@ export function isRetryHold(kind: HeldOperationKind, replay: unknown): boolean {
  * back. A repeated ask changes nothing: the first hold stands.
  */
 export function holdLaunchIfPaused(workflowId: string, launch: HeldLaunch, log: GuardLogger): boolean {
+	// The release's own launch (workflow.ts, the release of a resumed Target): while its row is still held it goes
+	// on, and a row another path took meanwhile means nothing launches. This is read before the Target's pause: the
+	// row's removal can settle the Target (no held work left), and the launch must still see that it was taken.
+	const release = releases.get(workflowId);
+	const own = release !== undefined && releaseMatches(release, launch);
+	if (own && release && !heldOperationExists(release.rowId)) {
+		release.taken = true;
+		log(`${launch.kind} of workflow ${workflowId} was taken by another path while the release waited: not launched`, "info");
+		return true;
+	}
 	const target = pausedTargetOfWorkflow(workflowId);
 	if (!target) return false;
+	if (own && release) {
+		// Still held and the Target still resuming: the release's launch goes on. Paused again: it is held again, its row staying.
+		if (pauseHoldOf(target) === "resuming") return false;
+		release.heldAgain = true;
+	}
 	const releaseRetry = isRetryHold(launch.kind, launch.replay);
 	const replay = releaseRetry ? { ...(launch.replay as object), retryReleased: true } : launch.replay;
 	// One transaction: the held operation and the step's move out of flight are stored together, or neither
@@ -78,7 +95,61 @@ export function holdLaunchIfPaused(workflowId: string, launch: HeldLaunch, log: 
 		`${what} of workflow ${workflowId} held: its Target ${target.id} is paused (${launch.kind}${stored ? "" : ", already held"})`,
 		"info",
 	);
+	// A hold taken while the Target resumes is for the release to take in order: it is started (or kept going) here.
+	if (!own && pauseHoldOf(target) === "resuming") heldWhileResuming?.(target.id);
 	return true;
+}
+
+/** The release's listener for a hold taken while its Target resumes (set by workflow.ts). */
+let heldWhileResuming: ((targetId: string) => void) | null = null;
+
+export function setHeldWhileResumingListener(listener: ((targetId: string) => void) | null): void {
+	heldWhileResuming = listener;
+}
+
+/** One held operation the release is launching now, for the workflow it belongs to (at most one per workflow). */
+export interface ReleaseClaim {
+	rowId: string;
+	workflowId: string;
+	stepId: string | null;
+	kind: HeldOperationKind;
+	/** A pause came while the launch was under way: the operation is held again and its row stays. */
+	heldAgain: boolean;
+	/** The row was taken by another path (an abort, a reset, a deletion) while the launch was under way. */
+	taken: boolean;
+	/**
+	 * The step a pre-start check held the launch of, when that launch was in flight (a run the broker has): the release
+	 * puts it back to pending once its launch returns. Null for a launch that was not in flight.
+	 */
+	heldStepId: string | null;
+}
+
+const releases = new Map<string, ReleaseClaim>();
+
+/** Registers the launch the release is making for its workflow (see `holdLaunchIfPaused`). */
+export function beginRelease(claim: ReleaseClaim): void {
+	releases.set(claim.workflowId, claim);
+}
+
+/** Ends the release's registration for its workflow. */
+export function endRelease(workflowId: string): void {
+	releases.delete(workflowId);
+}
+
+/**
+ * Whether a launch is the operation a release claim is making. The engine's turn (no step) is the
+ * same launch whichever step its pick chooses, and a queued engine step is launched through it too.
+ */
+function releaseMatches(claim: ReleaseClaim, launch: HeldLaunch): boolean {
+	if (claim.kind !== launch.kind) return false;
+	if (claim.kind === "exec" && launch.stepId === null) return true;
+	return claim.stepId === launch.stepId;
+}
+
+/** The release's claim for the launch given, if the release is making that one (for the workflow's own held row). */
+export function ownReleaseOf(workflowId: string, launch: { kind: HeldLaunch["kind"]; stepId: string | null }): ReleaseClaim | null {
+	const release = releases.get(workflowId);
+	return release !== undefined && releaseMatches(release, { ...launch, replay: null }) ? release : null;
 }
 
 /**
