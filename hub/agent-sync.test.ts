@@ -64,11 +64,11 @@ test("syncSkills writes skill files for installed runners (Cursor under ~/.curso
 	}
 });
 
-test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 18", () => {
-	assert.equal(TARGET_SKILL_VERSION, "18");
+test("skill version: the bundled skills and agent-sync agree on TARGET_SKILL_VERSION 19", () => {
+	assert.equal(TARGET_SKILL_VERSION, "19");
 	for (const name of ["build-workflow", "create-workflow", "target", "target-workflows"]) {
 		const source = fs.readFileSync(path.join(repoRoot(), "skills", name, "SKILL.md"), "utf8");
-		assert.match(source, /^TARGET_SKILL_VERSION: "18"$/m, `${name} carries the same stamp`);
+		assert.match(source, /^TARGET_SKILL_VERSION: "19"$/m, `${name} carries the same stamp`);
 		assert.match(source, /Failure recovery/, `${name} documents Failure recovery`);
 	}
 });
@@ -81,7 +81,7 @@ test("the /target skill is bundled and synced like the others, with its own name
 		assert.ok(actions.some((a) => a.harness === "claude" && a.action === "synced" && a.path === dest), "claude got target");
 		const content = fs.readFileSync(dest, "utf8");
 		assert.match(content, /^name: target$/m);
-		assert.match(content, /^TARGET_SKILL_VERSION: "18"$/m);
+		assert.match(content, /^TARGET_SKILL_VERSION: "19"$/m);
 		assert.ok(!content.includes("DRAFT"), "the installed copy is the finished skill, not the draft");
 		assert.ok(actions.every((a) => a.path.startsWith(home)), "nothing is written outside the given home");
 	} finally {
@@ -145,7 +145,7 @@ test("syncSkills rewrites an installed version 6 copy, then reports it unchanged
 		for (const dest of dests) {
 			assert.ok(first.some((a) => a.path === dest && a.action === "synced"), `${dest} rewritten`);
 			const content = fs.readFileSync(dest, "utf8");
-			assert.match(content, /^TARGET_SKILL_VERSION: "18"$/m);
+			assert.match(content, /^TARGET_SKILL_VERSION: "19"$/m);
 			assert.ok(!content.includes("old copy"));
 			assert.match(content, /Failure recovery/);
 		}

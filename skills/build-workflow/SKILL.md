@@ -18,7 +18,7 @@ description: >-
   builds one milestone of a Target: every workflow linked with milestoneId,
   ClickUp optional, a release step that records the milestone's release, and an
   autonomous mode (no questions) when the Target's planner calls it.
-TARGET_SKILL_VERSION: "18"
+TARGET_SKILL_VERSION: "19"
 managedBy: target
 ---
 
@@ -143,7 +143,7 @@ The memory's "Roles → templates and pipelines" section wins over the typical s
 | serve module (+ its QA dependencies from their feature branches) | serve/start pipeline |
 | pack/install a library dependency from its feature branch | pack pipeline |
 | API checks for QA | HTTP/request pipeline |
-| stop servers started by this workflow | stop pipeline |
+| stop servers started by this workflow (one step per port, §5) | stop pipeline |
 | PR | PR template/pipeline |
 | merge | merge template/pipeline |
 
@@ -169,9 +169,11 @@ The step count is **not fixed**: it depends on how many dev steps the module nee
 | 8 | Serve on the operator's port (+ QA dependencies) | command | 2 | onSuccess | Starts the module and every QA dependency from its **feature branch** (where the earlier workflow left it). Libraries are packed and installed from their feature branch through a pipeline. Prefer servers that reload code by themselves (nodemon, webpack/next dev server), so a QA fix needs no restart. onSuccessTask = **environment preflight** (§7.0): if it fails, the agent calls `fail_attempt` (§7.2) so the retry re-runs the serve pipeline. |
 | 9 | QA + report | **task** (agent step) | 3 | — | **Its own agent step, right after the serve step.** The description is the QA task in §7; the acceptanceCriteria are §7.3. Never put QA in a command step's onSuccessTask or onFailureTask (§7.2 says why). `recoverOnFailure: true` with Max recoveries 2 is recommended. |
 | 9b | QA gate (optional, recommended for `api`) | command (QA case script or results-check pipeline) | 1 | — | No agent. Re-runs the case script (`api`) or a results check written in a dev step (`browser`) through a pipeline, so a pass does not rest only on the QA agent's word. If it fails, Failure recovery fixes the plan (for example adds a QA fix step before it). |
-| 10 | Stop servers started by this workflow | command | 0 | — | Runs after QA passes. When QA fails the workflow stops at step 9 (or 9b) and the servers **stay up** for the operator to inspect. |
+| 10 | Stop servers started by this workflow (one step per port: 10a, 10b…) | command | 0 | — | Frees **every** port this workflow opened (the ports rule below). Runs after QA passes. When QA fails the workflow stops at step 9 (or 9b) and the servers **stay up** for the operator to inspect. |
 | 11 | PR | command (PR template) | 3 | onFailure + onSuccess | onFailureTask: resolve conflicts and PR errors. onSuccessTask: the chain task in §8. This step is the **merge gate**. In the last workflow (and in a program of one) `manualReview: false`: nobody approves it. In the earlier workflows `manualReview: true`, only as an automatic hold that the release step (§5.1) releases, never the operator. With `Cada PR a mano` every one keeps `manualReview: true` and the operator approves them. **With the PR review (§5.4)** the order changes: the PR opens before QA and the gate and the chain task go on the PR update after QA. |
 | 12 | Merge | command | 0 | onSuccess | onSuccessTask: move the task to "completada". If this is the last workflow of the epic, move the epic to "completada" too. |
+
+**Ports rule: every workflow frees every port it used.** List each port that any step of this workflow opens: the module, the servers of **other repos** started as QA dependencies, mocks, extra stores or databases, and whatever a serve step added later opens. Each port has its own stop step (the stop pipeline, with that port), after the last step that uses it and **before the merge-gate step**, because the chain task there starts the next workflow. A port that is served again on the way needs one stop step, at the end. Stop a server even when the next workflow uses the same one: that workflow starts its own. Never leave a port for the operator or for another workflow to free, and never stop a process this workflow did not start. The only exception is a failed QA (step 10): the servers stay up while it is being fixed, and the stop steps run once it passes. (Why: a workflow that left its API on port 3000 kept the next one waiting for 9 hours.)
 
 **Module with QA `none` (library)**: 8 fixed steps + N dev steps. Same table without 8 (serve), 9 (QA) and 10 (stop), and no report. Lint, test and build are its validation. With the PR review, both shapes follow the order in §5.4 instead.
 
@@ -275,7 +277,7 @@ With the PR review the PR opens **before QA**, so QA tests the code that the rev
 | R6 | Build (pack in a library) | command | 0 | 2 | As §5 step 7. |
 | 8 | Serve (+ QA dependencies) | command | 2 | 2 | As §5 step 8, with its preflight. |
 | 9 (+9b) | QA + report (+ QA gate) | task (+ command) | 3 | 3 | As §5 steps 9 and 9b. QA may fix bugs; those fixes are not code-reviewed (QA re-tests them and CI checks them in the PR update). |
-| 10 | Stop servers | command | 0 | 2 | As §5 step 10. |
+| 10 | Stop servers (one step per port) | command | 0 | 2 | As §5 step 10: every port this workflow opened (ports rule). |
 | PR update | PR update | command (the PR pipeline again) | 3 | 3 | The merge gate: `manualReview: true` in the earlier workflows (an automatic hold, released by step 11b), `false` in the last one (§5). Same pipeline and inputs as step 7, with the title `test(<scope>): QA report and QA fixes`. It commits and pushes the QA report and whatever QA (or R3–R6) changed, to the same PR, and waits for CI. onSuccessTask: the chain task (§8). onFailureTask: like §5 step 11's, for an existing PR (CI failing, conflicts with the base, wrong branch checked out; never force-push or merge). |
 | 12 | Merge | command | 0 | 2 | As §5 step 12. |
 
@@ -320,11 +322,14 @@ It must let a stranger agent run the whole workflow. Include:
 - Rules from §0 (no hand-run commands, data safety, languages, ClickUp MCP only for ClickUp)
 - Merge policy: PRs stay open, each on its own branch, until every workflow has passed QA. Then the last workflow's release step (§5.1) merges the earlier ones in order and its own goes last, without the operator's approval; or, with `Cada PR a mano`, the operator approves the merges in execution order. Name the confirmation step (11a) when there is one. Say which one applies, whether the PR review (§5.4) runs before the merge gate, and whether a Slack message is sent at the end (where, and after the last merge or after the deploy).
 - **Creation summary** block, the same fields as the final delivery (§10) in English. The QA agent copies it into the report.
-- **The recovery rule, always, copied word for word into every workflow of the program** (even when steps use subagents). The recovery agent never reads this skill; the context is what reaches it:
+- **The recovery rule and the ports rule, always, copied word for word into every workflow of the program** (even when steps use subagents). The recovery agent never reads this skill; the context is what reaches it:
 
   ```markdown
   ## Failure recovery rule: added steps run without a subagent
   This is for the Failure recovery agent. Every step a recovery adds must run inline, without a subagent: always send `"useSubagent": false` in the body of the recovery API's add-step request (`POST .../steps`). Never leave the field out: some hub versions turn the subagent on when it is missing. Before you relaunch, read the workflow again: if a step you added shows `useSubagent: true`, edit it to `false`. The operator asked for this; it applies whatever the other steps use.
+
+  ## Ports rule: this workflow frees every port it used
+  Every port a step of this workflow opens (the module, servers of other repos, mocks, extra stores) has a stop step after QA and before the PR update or PR step that holds the merge. This is also for the Failure recovery agent: when you add a step that serves on a port with no stop step, add its stop step too. Never stop a process this workflow did not start.
   ```
 
 ## 7. QA step (step 9, an agent step), what it must say
@@ -408,6 +413,7 @@ It goes on the merge-gate step: the PR update with the PR review (§5.4), otherw
 - `get_workflow` on each one. Confirm the step count and order, retries, that only the merge-gate step of the earlier workflows has `manualReview`, never the PR or Merge step of the last one (plus the confirmation step 11a when there is one, every merge-gate step with `Cada PR a mano`, and the last Merge with "after the deploy"), every onSuccess/onFailure task, and the context.
 - PR review, when chosen (§5.4): the order is checkout → install → dev → lint/install/test → PR → R1 → R2 → lint/install/test/build → serve → QA (+gate) → stop → PR update → Merge (before 11b in the last workflow); the PR step has no `manualReview` and no chain task; the PR update has the chain task, and `manualReview: true` only in the earlier workflows; R1 is standalone with the chosen agent, model and effort (`standaloneEffort`) and no subagent, and returns the comment id of each finding; R2 comes right after it and commits, pushes and replies to every comment; the release step names the PR update step IDs.
 - QA is an agent step (kind task) with acceptance criteria right after the serve step; no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
+- **Ports** (§5, ports rule): write the list of ports that the serve steps open (read their `pipelineInputs`, also the ones that serve another repo or a mock) and the list of ports that the stop steps free. The two lists are equal, and every stop step comes after QA and before the merge-gate step. A port without its stop step: add it before you finish.
 - **Contract congruence**: every row has a provider dev step in an earlier (or the same) workflow whose acceptance criteria name the item exactly; every consumer dev step and QA case that needs another module points to a row; no gaps are left.
 - For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
 - Standalone steps, when chosen (§5.3): each one has self-contained text, acceptance criteria and no subagent, an agent step that uses its output comes right after it, and any `acceptBypassRisk` has the operator's explicit yes (in autonomous mode, the memory's standing yes, §11.3). The default shape is otherwise intact.

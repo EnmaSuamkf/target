@@ -10,7 +10,7 @@ description: >-
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form. Optionally the new
   workflow joins a Target's milestone from the start (milestoneId).
-TARGET_SKILL_VERSION: "18"
+TARGET_SKILL_VERSION: "19"
 managedBy: target
 ---
 
@@ -301,6 +301,7 @@ When the work needs a QA run (browser cases, API cases, any check that must pass
 3. The QA agent never calls `fail_attempt`, `abort_step` or `set_step_status`. When a case still fails, a server is down, a fix needs a restart it may not do, or another module is missing something (contract gap), it writes the report with status `failed`, adds a short note saying exactly what blocked it (for example "restart needed: mock on 9300" or "contract gap: server does not provide <item>") and ends its turn. The judge rejects it, the step retries, and Failure recovery reads the note and fixes the plan (for example by adding the restart steps before the reopened QA step).
 4. Optional: a **QA gate** command step after it that re-runs the case script or a results check through a pipeline, with no agent, so a pass does not rest only on the QA agent's word.
 5. Prefer servers that reload code by themselves (nodemon, a dev server) so a QA fix does not need a restart.
+6. **The workflow frees every port it used.** Each port that one of its steps opens (this module, servers of other repos, mocks) has its own stop step (command) after the QA passes and before the step that holds the merge or starts another workflow. Never leave a port for the operator or another workflow to free, and never stop a process this workflow did not start. When QA fails, the servers stay up until it passes.
 
 ### Template chosen
 

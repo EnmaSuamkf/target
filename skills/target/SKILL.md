@@ -12,7 +12,7 @@ description: >-
   and pauses or resumes it. Use when the user types /target, asks to "crear un
   target", "perseguir un objetivo", or to reach a goal across several
   milestones.
-TARGET_SKILL_VERSION: "18"
+TARGET_SKILL_VERSION: "19"
 managedBy: target
 ---
 
