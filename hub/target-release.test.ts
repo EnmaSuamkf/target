@@ -28,6 +28,13 @@ const dispatches: { path: string; jobId: string; input: string; sessionId: strin
 let aborts = 0;
 /** Jobs the broker refuses (it answers 500 to their dispatch): a launch the broker refuses fails as it does today. */
 const refusedJobs = new Set<string>();
+/** Jobs whose NEXT dispatch the broker holds: its answer goes out when the test answers it (the POST still under way). */
+const withholdNext = new Set<string>();
+const withheldAnswers: (() => void)[] = [];
+/** Sends the answers the broker held. */
+function answerWithheld(): void {
+	for (const answer of withheldAnswers.splice(0)) answer();
+}
 const broker = http.createServer((req, res) => {
 	let body = "";
 	req.on("data", (chunk: Buffer) => {
@@ -53,6 +60,13 @@ const broker = http.createServer((req, res) => {
 				if (refusedJobs.has(parsed.jobId)) {
 					res.writeHead(500, { "content-type": "application/json" });
 					res.end(JSON.stringify({ error: "refused" }));
+					return;
+				}
+				if (withholdNext.delete(parsed.jobId)) {
+					withheldAnswers.push(() => {
+						res.writeHead(200, { "content-type": "application/json" });
+						res.end(JSON.stringify({ ok: true }));
+					});
 					return;
 				}
 			}
@@ -96,9 +110,12 @@ const {
 	startWorkflow,
 	continueStep,
 	editStep,
+	followSentHeldWorkAtBoot,
+	runStep,
 	setSchedule,
 } = await import("./workflow.ts");
-const { getRecovery, getStep, getWorkflow, insertStep, insertWorkflow, listRecoveries, listSteps, open, saveReportSettings } = await import("./db.ts");
+const { getRecovery, getStep, getWorkflow, insertStep, insertWorkflow, listRecoveries, listSteps, open, resumeHeldStep, saveReportSettings } = await import("./db.ts");
+const { holdLaunchIfPaused } = await import("./target-guard.ts");
 const { getStepRunRecord } = await import("./quota-preflight.ts");
 const { insertPipeline } = await import("./pipeline-store.ts");
 const { _quotaLaunchImpl, getActiveQuotaWait } = await import("./quota-wait.ts");
@@ -128,6 +145,7 @@ saveReportSettings({ enabled: true, url: "http://127.0.0.1:9/ingest", token: "te
 
 test.after(() => {
 	answerHeldReads();
+	answerWithheld();
 	_quotaLaunchImpl.read = null;
 	saveQuotaSettings({ enabled: false });
 	uninstallTargetWakes();
@@ -853,19 +871,24 @@ test("a Start of the workflow arriving while the release launches the held turn 
 	quotaOff();
 });
 
-test("a Start of the Target arriving while the release launches the held turn is refused, and launches nothing", async () => {
+test("a Start of the Target arriving while the release launches the held turn is accepted: its launch is held and released in order, once", async () => {
 	quotaOn();
 	const { target, wf, one, two, start } = turnHeld("race start target");
 	await start();
 	pauseTarget(target.id);
 	await onStepResult(one.id, { ok: true, result: "first done", sessionId: "s-st" }, cfg, silent);
 	await resumeAtReading(target.id);
+	const plannerStep = listSteps(getTarget(target.id)!.plannerWorkflowId!)[0];
+	// P3, P4: a Start runs normally from the resume on. It is not refused as paused while the Target resumes; its launch is held
+	// and the release launches it in order.
 	const refused = await errorOf(() => startTarget(target.id, cfg, silent));
-	assert.ok(refused instanceof TargetStartBlocked, "Start of the Target is blocked while the Target resumes");
+	assert.equal(refused, null, `Start of the Target is accepted while the Target resumes (${String(refused)})`);
+	assert.equal(runsOfJob(plannerStep.id).length, 0, "accepted, not sent: the release launches it in order");
 	answerHeldReads();
 	holdQuotaReads(false);
 	await releasedOf(target.id);
 	assert.equal(runsOfJob(two.id).length, 1, "the held turn launched once");
+	assert.equal(runsOfJob(plannerStep.id).length, 1, "the Start's launch went out once");
 	quotaOff();
 });
 
@@ -1404,4 +1427,210 @@ test("a workflow in no Target and a Target's held work are released independentl
 	await releasedOf(target.id);
 	assert.equal(runsOfJob(solo.id).length, 1, "and nothing of it was launched again");
 	assert.equal(runsOfJob(two.id).length, 1, "the held turn ran once");
+});
+
+// --- the review findings of the release: each one is a race or a stop the release must survive ---
+
+test("a result that arrives while the release's retry is still being sent waits for the retry's row, and is judged once, after the retry", async () => {
+	withholdNext.clear();
+	answerWithheld();
+	quotaOn();
+	const { target, first } = targetFixture("release defer");
+	const wf = createdWorkflow("release defer run", [{ description: "write the file", options: { acceptanceCriteria: "exact", maxRetries: 2 } }], first.id);
+	const [step] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [step.id]);
+	await onStepResult(step.id, { ok: true, result: "a file", sessionId: "s-defer" }, cfg, silent);
+	assert.equal(runsOfJob(step.id).length, 2, "the exec run and its judge");
+	pauseTarget(target.id);
+	await onStepResult(step.id, { ok: true, result: REJECT("the file is empty"), sessionId: "s-defer" }, cfg, silent);
+	assert.deepEqual(heldOf(target.id, wf), [[step.id, "retry"]]);
+	// The retry's request is still under way when the result of its run comes back.
+	withholdNext.add(step.id);
+	assert.equal(resume(target.id), true);
+	await until(() => withheldAnswers.length === 1);
+	assert.equal(runsOfJob(step.id).length, 3, "the retry was sent");
+	await onStepResult(step.id, { ok: true, result: "a second file", sessionId: "s-defer" }, cfg, silent);
+	assert.equal(runsOfJob(step.id).length, 3, "its judge waits: the step's key is still the retry's row");
+	assert.equal(getStep(step.id)?.status, "pending", "the step is not in flight while it waits");
+	answerWithheld();
+	await until(() => runsOfJob(step.id).length === 4);
+	await onStepResult(step.id, { ok: true, result: ACCEPT, sessionId: "s-defer" }, cfg, silent);
+	await releasedOf(target.id);
+	assert.equal(getStep(step.id)?.status, "done", "judged once, and accepted");
+	assert.equal(runsOfJob(step.id).length, 4, "the exec run, its judge, the retry and the judge of the retry: no more");
+	assert.deepEqual(heldOf(target.id, wf), [], "nothing is left held");
+	quotaOff();
+});
+
+test("a pipeline retry the release launches is refused at its launch, and the next retry waits its interval while the Target resumes", async () => {
+	const { target, first } = targetFixture("release pipeline interval");
+	// A pipeline of its own (its source is not the shared failing one), trusted until the pause takes its trust away.
+	const revocable = insertPipeline({ source: "name: revocable\nsteps:\n  - run: exit 1\n", approve: true });
+	const wf = commandWorkflow("release pipeline interval run", [
+		{ description: "run the checks", options: { kind: "command", pipelineId: revocable.id, pipelineInputs: {}, maxRetries: 2, retryIntervalSeconds: 1 } },
+	], first.id);
+	const [command] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [command.id]);
+	pauseTarget(target.id);
+	await until(() => heldOf(target.id, wf).length === 1);
+	assert.deepEqual(heldOf(target.id, wf), [[command.id, "pipeline"]]);
+	// The pipeline loses its trust during the pause: the release's launch is refused at the start, a failure that ran nothing.
+	open().prepare("UPDATE pipelines SET trusted_hash = NULL WHERE id = ?").run(revocable.id);
+	assert.equal(resume(target.id), true);
+	await releasedOf(target.id);
+	// Each refused attempt is a failure with a retry left: the interval is waited (not dropped), and the attempts go on until none is left.
+	await until(() => getStep(command.id)?.status === "failed", 20_000);
+	assert.equal(getStep(command.id)?.retryCount, 2, "both retries counted once, and none was dropped");
+	assert.equal(pipelineRunsOf(wf), 1, "only the first attempt ran: each later one was refused at its start");
+	assert.equal(heldOf(target.id, wf).length, 0, "nothing is left held");
+});
+
+test("a held retry whose launch reads the quota takes its count and stops saying it is given back in one step, so a stop cannot take it twice", async () => {
+	quotaOn();
+	const { target, first } = targetFixture("release retry mark");
+	const wf = createdWorkflow("release retry mark run", [{ description: "write the file", options: { acceptanceCriteria: "exact", maxRetries: 2 } }], first.id);
+	const [step] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [step.id]);
+	await onStepResult(step.id, { ok: true, result: "a file", sessionId: "s-mark" }, cfg, silent);
+	pauseTarget(target.id);
+	await onStepResult(step.id, { ok: true, result: REJECT("the file is empty"), sessionId: "s-mark" }, cfg, silent);
+	assert.equal(getStep(step.id)?.retryCount, 0, "given back while it is held");
+	await resumeAtReading(target.id);
+	assert.equal(getStep(step.id)?.retryCount, 1, "taken by the release, which is reading the quota for the retry");
+	assert.equal((listHeldOperations(target.id)[0]?.replay as { retryReleased?: boolean } | undefined)?.retryReleased, false, "the row no longer says the count is given back");
+	answerHeldReads();
+	holdQuotaReads(false);
+	await releasedOf(target.id);
+	assert.equal(getStep(step.id)?.retryCount, 1, "counted once in all");
+	assert.equal(runsOfJob(step.id).length, 3, "the exec run, its judge and the retry");
+	quotaOff();
+});
+
+test("a stop during the quota read of a held judge: the boot puts its step back to pending, and the judge runs once after the release", async () => {
+	const { target, first } = targetFixture("release boot judge");
+	const wf = createdWorkflow("release boot judge run", [{ description: "write the file", options: { acceptanceCriteria: "exact" } }], first.id);
+	const [step] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [step.id]);
+	pauseTarget(target.id);
+	await onStepResult(step.id, { ok: true, result: "a file", sessionId: "s-boot" }, cfg, silent);
+	assert.deepEqual(heldOf(target.id, wf), [[step.id, "judge"]]);
+	// The state a stop leaves while the release reads the quota for the judge: the Target resumed, the judge's row unsent,
+	// and its step taken in flight by the release. No release is running.
+	resumeTarget(target.id);
+	assert.equal(resumeHeldStep(step.id), true);
+	assert.equal(getStep(step.id)?.status, "running");
+	// The boot: nothing was sent, so nothing is followed, and the step goes back to pending. The row stays for the release.
+	assert.equal(followSentHeldWorkAtBoot(silent), 0);
+	assert.equal(getStep(step.id)?.status, "pending");
+	assert.deepEqual(heldOf(target.id, wf), [[step.id, "judge"]], "the row stays");
+	const before = dispatches.length;
+	startTargetRelease(target.id, cfg, silent);
+	await until(() => runsOfJob(step.id).length === 2);
+	await onStepResult(step.id, { ok: true, result: ACCEPT, sessionId: "s-boot" }, cfg, silent);
+	await releasedOf(target.id);
+	assert.equal(dispatchesAfter(before).filter((d) => d.jobId === step.id).length, 1, "the judge went out once");
+	assert.equal(getStep(step.id)?.status, "done", "judged and accepted");
+});
+
+test("a held engine run whose step was unticked during the pause does not run; the engine takes its turn for the next ticked step", async () => {
+	const { target, first } = targetFixture("release unticked");
+	const wf = createdWorkflow("release unticked run", [{ description: "one" }, { description: "two" }, { description: "three" }], first.id);
+	const [one, two, three] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [one.id, two.id, three.id]);
+	pauseTarget(target.id);
+	await onStepResult(one.id, { ok: true, result: "one done", sessionId: "s-unt" }, cfg, silent);
+	assert.deepEqual(heldOf(target.id, wf), [[null, "exec"]], "the engine's turn is held");
+	// Step two's own engine run is held as well, the way a pre-start check holds a queued run.
+	holdLaunchIfPaused(wf, { stepId: two.id, kind: "exec", replay: null }, silent);
+	assert.deepEqual(heldOf(target.id, wf), [[null, "exec"], [two.id, "exec"]]);
+	// The operator unticks step two during the pause.
+	open().prepare("UPDATE steps SET selected = 0 WHERE id = ?").run(two.id);
+	assert.equal(resume(target.id), true);
+	await until(() => runsOfJob(three.id).length === 1);
+	await releasedOf(target.id);
+	assert.equal(runsOfJob(two.id).length, 0, "the unticked step did not run");
+	assert.equal(runsOfJob(three.id).length, 1, "the next ticked step ran once");
+});
+
+test("two ▶ runs of one workflow that start at once: one goes out, the other is refused", async () => {
+	const wf = createdWorkflow("manual race run", [{ description: "one" }, { description: "two" }]);
+	const [one, two] = listSteps(wf);
+	const outcomes = await Promise.allSettled([runStep(wf, one.id, cfg, silent), runStep(wf, two.id, cfg, silent)]);
+	assert.equal(outcomes.filter((o) => o.status === "fulfilled").length, 1, "one of the two runs is refused");
+	await until(() => runsOfJob(one.id).length + runsOfJob(two.id).length === 1);
+	await sleep(300);
+	assert.equal(runsOfJob(one.id).length + runsOfJob(two.id).length, 1, "one run went out for the workflow");
+});
+
+test("while the Target resumes a ▶ is held and runs after the release, and a step with held work of its Target is refused until that work is released", async () => {
+	quotaOn();
+	const { target, first } = targetFixture("release manual resume");
+	const wf = createdWorkflow("release manual resume run", [{ description: "one" }], first.id);
+	const [one] = listSteps(wf);
+	// Another workflow of the same Target holds a ▶ run: the release launches it first, and its quota reading is the one held.
+	const other = createdWorkflow("release manual resume other", [{ description: "two" }], first.id);
+	const [two] = listSteps(other);
+	pauseTarget(target.id);
+	// Paused: a ▶ is refused, whichever step it is for.
+	assert.equal(((await errorOf(() => runStep(wf, one.id, cfg, silent))) as Error).name, "TargetPausedError");
+	holdLaunchIfPaused(other, { stepId: two.id, kind: "exec", replay: { manual: true } }, silent);
+	await resumeAtReading(target.id);
+	// While the release reads the quota: a ▶ of step one, which holds nothing, is accepted; its launch is held for the release.
+	await runStep(wf, one.id, cfg, silent);
+	assert.equal(runsOfJob(one.id).length, 0, "accepted, not sent: the release launches it in order");
+	// A ▶ of step two, which holds work already, is refused until that work is released.
+	assert.equal(((await errorOf(() => runStep(other, two.id, cfg, silent))) as Error).name, "TargetPausedError");
+	answerHeldReads();
+	holdQuotaReads(false);
+	await until(() => runsOfJob(one.id).length === 1 && runsOfJob(two.id).length === 1);
+	await releasedOf(target.id);
+	assert.equal(runsOfJob(two.id).length, 1, "the other workflow's held ▶ went out once");
+	assert.equal(runsOfJob(one.id).length, 1, "the ▶ run of step one went out once, after the release");
+	quotaOff();
+});
+
+test("the broker reports a held recovery started before its relaunch is answered: it is followed, and counted once", async () => {
+	withholdNext.clear();
+	answerWithheld();
+	const { target, first } = targetFixture("release recovery early");
+	const wf = createdWorkflow("release recovery early run", [RECOVERABLE], first.id);
+	const [step] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [step.id]);
+	await onStepResult(step.id, { ok: true, result: "wrote hello", sessionId: "s-early" }, cfg, silent);
+	await onStepResult(step.id, { ok: true, result: REJECT("still hello"), sessionId: "s-early" }, cfg, silent);
+	const [rec] = listRecoveries(wf);
+	pauseTarget(target.id);
+	const answer = await preflightRecoveryRun(rec.id, rec.callbackToken, silent);
+	assert.equal(answer.proceed, false, "the pre-start check answers target_paused");
+	// The relaunch's request is still under way when the broker reports the recovery started.
+	withholdNext.add(rec.id);
+	assert.equal(resume(target.id), true);
+	await until(() => withheldAnswers.length === 1);
+	assert.equal(reclaimHeldRecovery(rec.id, silent), true, "the early started callback takes the run back");
+	assert.equal(getStep(step.id)?.recoveryCount, 1, "counted once while the relaunch's answer is out");
+	answerWithheld();
+	await releasedOf(target.id);
+	assert.equal(getStep(step.id)?.recoveryCount, 1, "counted once in all");
+	assert.equal(listRecoveries(wf).length, 1, "no second recovery");
+});
+
+test("a held recovery's relaunch is measured from the relaunch: a pause of hours does not give its run up as timed out", async () => {
+	const { target, first } = targetFixture("release recovery clock");
+	const wf = createdWorkflow("release recovery clock run", [RECOVERABLE], first.id);
+	const [step] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [step.id]);
+	await onStepResult(step.id, { ok: true, result: "wrote hello", sessionId: "s-clock" }, cfg, silent);
+	await onStepResult(step.id, { ok: true, result: REJECT("still hello"), sessionId: "s-clock" }, cfg, silent);
+	const [rec] = listRecoveries(wf);
+	pauseTarget(target.id);
+	const answer = await preflightRecoveryRun(rec.id, rec.callbackToken, silent);
+	assert.equal(answer.proceed, false);
+	// The recovery started two days ago: the pause came long after its first run.
+	const longAgo = new Date(Date.now() - 48 * 3_600_000).toISOString();
+	open().prepare("UPDATE recoveries SET started_at = ?, run_started_at = NULL WHERE id = ?").run(longAgo, rec.id);
+	assert.equal(resume(target.id), true);
+	await until(() => runsOfJob(rec.id).length === 2);
+	await releasedOf(target.id);
+	expireStale(cfg, silent);
+	assert.equal(getRecovery(rec.id)?.status, "running", "not given up: its clock starts at the relaunch");
 });

@@ -63,7 +63,7 @@ import { listWorkflowResourceSelections } from "./rci-store.ts";
 import { tcpCatalogPreamble } from "./tcp-catalog.ts";
 import { resourcesCatalogPreamble } from "./rci-catalog.ts";
 import { hubHostForStep, hubReachableFromSandbox } from "./sandbox-net.ts";
-import { ensureStandaloneHook, launchRuntime, stepTarget } from "./standalone.ts";
+import { ensureStandaloneHook, launchRuntime, standaloneRuntime, stepTarget } from "./standalone.ts";
 import { deferLaunch, dispatchOperation, gateLaunch, isPendingGate, quotaUnknownLine, type QuotaCutResume } from "./quota-wait.ts";
 import { beginLaunchPastGuard, holdLaunchIfPaused, ownReleaseOf } from "./target-guard.ts";
 import { patchHeldReplay } from "./targets-store.ts";
@@ -849,7 +849,11 @@ async function dispatchStepPastGuard(
 	// the broker's capabilities. A pause that came while they were awaited holds the launch, as a pause that came
 	// while the quota was read does: nothing is reported, rotated, recorded or sent for it.
 	const preparing = stepTarget(step, workflow);
-	const sandboxReady = preparing.runtime.sandbox ? await ensureSandboxImage(preparing.runtime.sandbox.image, log) : null;
+	// The image the run will use. A standalone step's is its own settings' (what ensureStandaloneHook writes for this launch,
+	// below), not the image of the hook it had from an earlier run: that hook may name none, and the run would then start in
+	// docker with an image nobody built.
+	const image = step.kind === "standalone" ? (standaloneRuntime(step, workflow)?.image ?? null) : (preparing.runtime.sandbox?.image ?? null);
+	const sandboxReady = image !== null ? await ensureSandboxImage(image, log) : null;
 	const pendingCapabilities = brokerCapabilities(preparing.hookUrl);
 	const capabilities = isPendingCapabilities(pendingCapabilities) ? await pendingCapabilities : pendingCapabilities;
 	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
@@ -1103,7 +1107,7 @@ async function dispatchStepPastGuard(
 			signal: AbortSignal.timeout(dispatchTiming.timeoutMs),
 		});
 		if (res.ok) {
-			endDispatch(step.id, tokenHash);
+			const reportedIn = endDispatch(step.id, tokenHash);
 			// A broker that was not busy may have asked the pre-start check before
 			// this answer was handled, and the check may have deferred the run: the
 			// quota wait holds the step now. Nothing of the dispatch is recorded
@@ -1123,8 +1127,10 @@ async function dispatchStepPastGuard(
 			// waiting on the workdir `flock` behind another run. The broker's
 			// `started` callback flips it to `running` and starts the timeout clock
 			// at the real run start (fair to queued steps).
-			// A ▶ run's retry keeps its manual flag: the step's own flag, unless this dispatch says otherwise.
-			markStepQueued(step.id, options.manual ?? step.manualRun);
+			// A ▶ run's retry keeps its manual flag: the step's own flag, unless this dispatch says otherwise. A run that reported in
+			// while this answer was out has moved on already (acceptInFlightRun): a hold taken since, a judge held for its result,
+			// keeps the step pending, and the answer does not put it back in flight.
+			if (!(reportedIn && getStep(step.id)?.status === "pending")) markStepQueued(step.id, options.manual ?? step.manualRun);
 			// Only now does the agent have them: a rejected or unreachable dispatch
 			// leaves the reports undelivered, so the retry carries them again.
 			if (reports.length > 0) markReportsDelivered(reports.map((r) => r.stepId));

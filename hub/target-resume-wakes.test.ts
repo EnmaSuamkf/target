@@ -127,6 +127,8 @@ const { createServer } = await import("./server.ts");
 const { preflightStepRun: preflightStep } = await import("./workflow.ts");
 const { _brokerCapabilitiesImpl, clearBrokerCapabilitiesCache } = await import("./awb-capabilities.ts");
 const { _impl: awbImpl, refreshDockerAvailable } = await import("./awb.ts");
+const { _brokerHealthImpl, _releaseRetryImpl, releaseWaitMessage, runStep } = await import("./workflow.ts");
+const { dropHeldOperationsOfWorkflow } = await import("./targets-store.ts");
 
 const cfg = loadConfig();
 const silent = () => {};
@@ -420,6 +422,35 @@ test("the wakes queued during the pause reach the planner after the held work wa
 		assert.equal(runsOfJob(w.id).length, 2, "its exec run and its judge, once each");
 		assert.equal(getStep(w.id)?.status, "done", "the wake step is done");
 	}
+});
+
+test("a release that waits for a broker that does not answer, and whose held work goes away meanwhile, still delivers the wakes queued during the pause", async () => {
+	const { target, planner } = wakeFixture("wakes broker down");
+	await startWorkflow(planner, cfg, silent, listSteps(planner).map((x) => x.id));
+	const [p1] = listSteps(planner);
+	pauseTarget(target.id);
+	await onStepResult(p1.id, { ok: true, result: "plan one done", sessionId: "s-broker" }, cfg, silent);
+	assert.deepEqual(heldOf(target.id, planner), [[null, "exec"]], "the planner's next step is held");
+	queueOperatorNoteWake(target.id, addTargetLog(target.id, { kind: "operator", message: "a note while the broker is down" }));
+	assert.equal(listTargetWakes(target.id, "pending").length, 1, "the note waits for the release");
+	const answers = _brokerHealthImpl.ask;
+	const interval = _releaseRetryImpl.intervalMs;
+	_brokerHealthImpl.ask = async () => false;
+	_releaseRetryImpl.intervalMs = 50;
+	try {
+		assert.equal(resume(target.id), true);
+		await until(() => releaseWaitMessage(target.id) !== null);
+		// While the broker does not answer, the held work goes away (an abort, a forced status): the Target settles.
+		dropHeldOperationsOfWorkflow(planner);
+		assert.equal(getTarget(target.id)?.pausedAt, null, "settled: nothing is held any more");
+		await until(() => listTargetWakes(target.id, "pending").length === 0, 10_000);
+		await whenTargetWakesIdle();
+	} finally {
+		_brokerHealthImpl.ask = answers;
+		_releaseRetryImpl.intervalMs = interval;
+	}
+	assert.equal(wakeStepsOf(planner).length, 1, "the note reached the planner once, without another wake event");
+	assert.equal(reachedPlanner(target.id).length, 1, "one delivery");
 });
 
 test("an event that arrives while the Target resumes goes behind the wakes queued during the pause", async () => {
@@ -798,6 +829,32 @@ function holdCapabilities(): { holding: boolean; answer: ((list: string[]) => vo
 	clearBrokerCapabilitiesCache();
 	return probing;
 }
+
+test("a standalone step changed to docker and run again checks its own image first: without docker the run fails, and nothing is sent", async () => {
+	const wf = createdWorkflow("standalone docker recheck", [
+		{ description: "the work", options: { kind: "standalone", useSubagent: false, standaloneRunner: "claude", standaloneSandbox: "host" } },
+	]);
+	const [own] = listSteps(wf);
+	await startWorkflow(wf, cfg, silent, [own.id]);
+	await onStepResult(own.id, { ok: true, result: "ran on the host", sessionId: "s-recheck" }, cfg, silent);
+	assert.equal(getStep(own.id)?.status, "done", "its first run, on the host, is done: its hook names no sandbox");
+	// The step is changed to docker, and its image is not on this machine (docker does not answer).
+	editStep(wf, own.id, "the docker work", { standaloneSandbox: "docker" } as never);
+	const docker = fakeDocker();
+	try {
+		const probe = refreshDockerAvailable(true);
+		docker.infos[0]?.emit("exit", 1);
+		await probe;
+		const sent = runsOfJob(own.id).length;
+		await runStep(wf, own.id, cfg, silent);
+		await sleep(200);
+		assert.equal(runsOfJob(own.id).length, sent, "nothing was sent to the broker: the image was checked before the launch");
+		assert.equal(getStep(own.id)?.status, "failed", "the run fails, as a run with no image does");
+		assert.match(getStep(own.id)?.error ?? "", /docker is not available/, "the reason says why");
+	} finally {
+		docker.restore();
+	}
+});
 
 test("a pause that comes while the hub asks the broker for its capabilities holds a held new recovery: nothing is counted, created or sent, and the next resume starts it once", async () => {
 	const { target, first } = targetFixture("pause at new recovery");

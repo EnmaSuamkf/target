@@ -2730,6 +2730,15 @@ export function restartRecoveryRun(id: string): string | null {
 	return token;
 }
 
+/**
+ * A held recovery's relaunch starts its run clock at the relaunch: the watchdog measures the relaunched run from there, not
+ * from the recovery's first run, which a pause of hours made long ago. The started callback keeps this time (it sets the
+ * clock only while it is empty, see markRecoveryRunStarted).
+ */
+export function startRecoveryRunClock(id: string, at: string): void {
+	open().prepare("UPDATE recoveries SET run_started_at = ? WHERE id = ? AND status = 'running'").run(at, id);
+}
+
 /** Replaces a running recovery's token hash (a continuation in a new conversation gets a new recovery token). */
 export function setRecoveryTokenHash(id: string, tokenHash: string): void {
 	open().prepare("UPDATE recoveries SET token_hash = ? WHERE id = ? AND status = 'running'").run(tokenHash, id);

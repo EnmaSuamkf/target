@@ -216,10 +216,10 @@ planner; for `no_planner` only the `/target` hint is shown. A `failed` or
 `unconfirmed` launch shows an alert with its message and its time, and it goes
 away when a start works. A missing permission disables it and its tooltip names
 the missing one. A detail without `start` (an older hub) shows no button and no
-error. Achieved, abandoned and unknown Targets have no button. A paused or resuming
+error. Achieved, abandoned and unknown Targets have no button. A paused
 Target has no Start button either: Start is blocked with `target_paused` (the route
-answers 409) while it is paused, except a launch the pause held, which goes on
-([Resuming a Target](#resuming-a-target)). The page shows the Target as paused, with its
+answers 409) while it is paused. While it resumes, Start goes on, and a launch the pause
+held is released in order ([Resuming a Target](#resuming-a-target)). The page shows the Target as paused, with its
 queued wakes. Pause planner and Resume planner are unchanged.
 
 **Reporting.** `target.snapshot` and the other `target.*` events keep their keys
@@ -325,7 +325,10 @@ stays held.
 Start, Resume, Restart, the approval of a manual review, the ▶ run of a step and a
 scheduled run that comes due are answered as they are without the pause, and their
 effect (the selection, the approval, the status) is stored. Only their launch is
-held. ▶ alone is refused: `409 target_paused`, and nothing changes. Aborting a
+held. ▶ is refused while the Target is paused (`409 target_paused`, and nothing changes).
+While it resumes, a ▶ is held like the other launches and released in order, except for a
+step that already holds work of the Target: its ▶ is refused (`409 target_paused`) until
+that work is released. Aborting a
 running step works as it does today. Aborting, resetting, deleting or forcing the
 status of a step with a held operation drops that operation.
 
@@ -336,7 +339,8 @@ detail's `queuedWakes`. Resuming delivers them after the held work is released
 ([Resuming a Target](#resuming-a-target)).
 
 **Start.** Where Start would otherwise be ready, failed or unconfirmed, its reason
-is `target_paused` and its route answers `409 target_start_blocked`. A Start launch
+is `target_paused` while the Target is paused (not while it resumes), and its route
+answers `409 target_start_blocked`. A Start launch
 that the pause held is not a refusal: it counts as launched, goes on once the
 Target is resumed, and is not sent again by a second Start. After a restart it is
 accepted, not rolled back.
@@ -348,8 +352,9 @@ is not a change), unlinking one of its workflows, deleting its planner or one of
 its milestone's workflows (each would clear the planner or unlink a workflow), and
 moving one to another Target. Editing the texts, adding milestones, notes and
 releases, linking new workflows and moving a workflow between milestones of the
-same Target all work as before. While the Target is `resuming` the same changes
-answer `409 target_resuming` instead ([Resuming a Target](#resuming-a-target)).
+same Target all work as before. While the Target is `resuming` the archiving, the deletion,
+the planner and the link changes answer `409 target_resuming` instead, and its status can change
+([Resuming a Target](#resuming-a-target)).
 
 **Independent of the other pauses.** The planner-only pause (`planner_paused`,
 Pause planner) is a separate flag: it can be turned on and off during the pause and
@@ -474,9 +479,10 @@ While the Target resumes, the boot's repairs for waiting retries and for running
 workflows leave what is held alone. A hub with no paused or resuming Target boots as
 it did before.
 
-**Refused while resuming.** What the pause refuses (a status, the archive, the
-planner, the workflow links) is refused with `409 target_resuming` and a message
-until nothing is left to release. The Target's status can change in the meantime.
+**Refused while resuming.** What the pause refuses for the Target's own existence and
+links (the archive, the deletion, the planner, the workflow links) is refused with
+`409 target_resuming` and a message until nothing is left to release. The Target's
+status can change in the meantime.
 
 **The page.** Pause Target and Resume Target sit next to Start Target, and the page
 shows the Target's `pauseAction` only:

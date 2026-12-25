@@ -65,7 +65,8 @@ export function pauseButtonView(input: PauseButtonInput): PauseButtonView {
 	if (!input.granted.manage) missing.push(PAUSE_PERMISSIONS[0]);
 	if (!input.granted.execute) missing.push(PAUSE_PERMISSIONS[1]);
 	const busy = input.requesting !== null;
-	const label = busy ? (action === "pause" ? PAUSING_LABEL : RESUMING_LABEL) : action === "pause" ? PAUSE_LABEL : RESUME_LABEL;
+	// While a request runs, the label names that request: the detail that answers it already carries the other action.
+	const label = busy ? (input.requesting === "pause" ? PAUSING_LABEL : RESUMING_LABEL) : action === "pause" ? PAUSE_LABEL : RESUME_LABEL;
 	return {
 		visible: true,
 		action,

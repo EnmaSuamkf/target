@@ -20,10 +20,12 @@
 import { atomically, holdStepForQuotaWait } from "./db.ts";
 import {
 	heldOperationExists,
+	heldOperationsOfStep,
 	holdOperation,
 	holdsOperationOf,
 	pauseHoldOf,
 	pausedTargetOfWorkflow,
+	type HeldOperationInput,
 	type HeldOperationKind,
 } from "./targets-store.ts";
 
@@ -76,25 +78,26 @@ export function holdLaunchIfPaused(workflowId: string, launch: HeldLaunch, log: 
 	}
 	const releaseRetry = isRetryHold(launch.kind, launch.replay);
 	const replay = releaseRetry ? { ...(launch.replay as object), retryReleased: true } : launch.replay;
+	const hold: HeldOperationInput = { targetId: target.id, workflowId, stepId: launch.stepId, kind: launch.kind, replay };
+	// The release's row for this step is still held (its launch is under way, and a result or another operation for the
+	// step came before that launch returned): the step's key is the row's, so this operation waits for the row to go, and
+	// the release holds it in the row's place (releaseHeldOperation). The first one that waits stands.
+	const waitsForRelease = !own && release !== undefined && release.stepId === launch.stepId && heldOperationExists(release.rowId);
 	// One transaction: the held operation and the step's move out of flight are stored together, or neither
 	// (a stop between the two would leave a step in flight with nothing held for it).
 	const stored = atomically(() => {
-		const inserted =
-			holdOperation({
-				targetId: target.id,
-				workflowId,
-				stepId: launch.stepId,
-				kind: launch.kind,
-				replay,
-			}) !== null;
+		if (waitsForRelease && release) {
+			if (release.deferred === null) release.deferred = hold;
+			if (launch.stepId !== null) holdStepForQuotaWait(launch.stepId, { releaseRetry });
+			return true;
+		}
+		const inserted = holdOperation(hold) !== null;
 		if (inserted && launch.stepId !== null) holdStepForQuotaWait(launch.stepId, { releaseRetry });
 		return inserted;
 	});
 	const what = launch.stepId === null ? "the engine's next step" : `step ${launch.stepId}`;
-	log(
-		`${what} of workflow ${workflowId} held: its Target ${target.id} is paused (${launch.kind}${stored ? "" : ", already held"})`,
-		"info",
-	);
+	const note = waitsForRelease ? ", waits for the release of its step" : stored ? "" : ", already held";
+	log(`${what} of workflow ${workflowId} held: its Target ${target.id} is paused (${launch.kind}${note})`, "info");
 	// A hold taken while the Target resumes is for the release to take in order: it is started (or kept going) here.
 	if (!own && pauseHoldOf(target) === "resuming") heldWhileResuming?.(target.id);
 	return true;
@@ -122,6 +125,11 @@ export interface ReleaseClaim {
 	 * puts it back to pending once its launch returns. Null for a launch that was not in flight.
 	 */
 	heldStepId: string | null;
+	/**
+	 * A launch of the same step that came while this operation's row was still held (see holdLaunchIfPaused): it takes
+	 * the row's place once the row goes (replaceHeldOperation). Null when none came.
+	 */
+	deferred: HeldOperationInput | null;
 }
 
 const releases = new Map<string, ReleaseClaim>();
@@ -188,15 +196,23 @@ export const TARGET_PAUSED_ANSWER = Object.freeze({ proceed: false as const, rea
 export class TargetPausedError extends Error {
 	readonly targetId: string;
 
-	constructor(targetId: string) {
-		super("The Target of this workflow is paused: nothing new starts until it is resumed. Nothing was run.");
+	constructor(targetId: string, message = "The Target of this workflow is paused: nothing new starts until it is resumed. Nothing was run.") {
+		super(message);
 		this.name = "TargetPausedError";
 		this.targetId = targetId;
 	}
 }
 
-/** Refuses a ▶ run of a workflow whose Target is paused. Changes nothing. */
-export function refuseIfTargetPaused(workflowId: string): void {
+/**
+ * Refuses a ▶ run of a workflow whose Target is paused. Changes nothing. While the Target resumes a ▶ goes on: its launch
+ * is held and the release launches it in order (P3). A step that already holds work of the Target is refused as well:
+ * its held run goes first, so a second run of it would be the same run twice.
+ */
+export function refuseIfTargetPaused(workflowId: string, stepId?: string): void {
 	const target = pausedTargetOfWorkflow(workflowId);
-	if (target) throw new TargetPausedError(target.id);
+	if (!target) return;
+	if (pauseHoldOf(target) === "paused") throw new TargetPausedError(target.id);
+	if (stepId !== undefined && heldOperationsOfStep(stepId).length > 0) {
+		throw new TargetPausedError(target.id, "This step has held work of its Target, which the release runs first. Nothing was run.");
+	}
 }

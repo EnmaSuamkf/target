@@ -101,7 +101,7 @@ export const TARGET_RESUMED_LOG_MESSAGE = "Target resumed: the held work goes on
 
 /** What a change of a resuming Target says (409 `target_resuming`): its held work is still to be released. */
 export const TARGET_RESUMING_CHANGE_MESSAGE =
-	"The Target is resuming: its held work is still to be released. Its status, its archive, its planner and its workflow links cannot change until it is released.";
+	"The Target is resuming: its held work is still to be released. Its archive, its planner and its workflow links cannot change until it is released.";
 
 /** Newest-first log entries a detail read returns. */
 export const TARGET_LOG_LIMIT = 200;
@@ -948,8 +948,10 @@ export function updateTarget(id: string, input: TargetInput): Target {
 	ensureTargetsSchema();
 	const target = requireTarget(id);
 	const changes = validateTargetInput(input, false);
-	// A paused Target stays active and unarchived: its status and its archive wait for the resume.
-	if (target.pausedAt !== null && ((changes.status !== undefined && changes.status !== "active") || changes.archived === true)) {
+	// A paused Target stays active and unarchived: its status and its archive wait for the resume. While it resumes its
+	// status can change (P8); its archive still waits until nothing is left to release.
+	const statusChange = changes.status !== undefined && changes.status !== "active";
+	if (target.pausedAt !== null && ((statusChange && pauseHoldOf(target) === "paused") || changes.archived === true)) {
 		throw pausedRefusal(target);
 	}
 	const sets: string[] = [];
@@ -2337,6 +2339,21 @@ export function holdsOperationOtherThan(workflowId: string, exceptId: string | u
 	if (exceptId === undefined) return holdsOperationOf(workflowId);
 	ensureTargetsSchema();
 	return open().prepare("SELECT 1 FROM target_held WHERE workflow_id = ? AND id != ? LIMIT 1").get(workflowId, exceptId) !== undefined;
+}
+
+/**
+ * Drops one held operation and holds the operation that waited for its step in its place (the release's deferred
+ * launch, target-guard.ts), in one transaction: the step's key cannot be held twice, so the old row goes first, and
+ * the Target settles only once the replacement is stored. Returns the replacement, or null.
+ */
+export function replaceHeldOperation(id: string, next: HoldOperationInput | null): HeldOperation | null {
+	ensureTargetsSchema();
+	return atomically(() => {
+		open().prepare("DELETE FROM target_held WHERE id = ?").run(id);
+		const stored = next ? holdOperation(next) : null;
+		settleResumedTargets();
+		return stored;
+	});
 }
 
 /** Drops one held operation (its run started anyway, or it was taken back). Returns whether it was there. */

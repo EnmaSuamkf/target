@@ -40,6 +40,7 @@ import {
 	getTarget,
 	getTargetDetail,
 	markAttemptLaunched,
+	pauseHoldOf,
 	recordTargetLog,
 	setStartAttemptPhase,
 	startAttemptOf,
@@ -257,9 +258,10 @@ function attemptBlockerOf(target: Target, planner: Workflow | null, attempt: Sta
  */
 export function startStateOf(target: Target): TargetStart | null {
 	const state = startStateBeforePause(target);
-	// A paused Target launches nothing (target-pause.ts): where Start would otherwise be ready, failed or
-	// unconfirmed, it is blocked with `target_paused`. A blocker that already applies still says what it is.
-	if (target.pausedAt !== null && state !== null && (state.state === "ready" || state.state === "failed" || state.state === "unconfirmed")) {
+	// A paused Target launches nothing (target-pause.ts): where Start would otherwise be ready, failed or unconfirmed, it is
+	// blocked with `target_paused`. A blocker that already applies still says what it is. While the Target resumes, Start goes
+	// on as any launch does: a launch the release holds is released in order (P4).
+	if (pauseHoldOf(target) === "paused" && state !== null && (state.state === "ready" || state.state === "failed" || state.state === "unconfirmed")) {
 		return blocked("target_paused");
 	}
 	return state;

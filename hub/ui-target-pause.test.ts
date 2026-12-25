@@ -80,6 +80,19 @@ test("a request shows Pausing… or Resuming… until its answer", () => {
 	assert.equal(resuming.busy, true);
 });
 
+test("the busy label names the request being made, also once the detail that answers it shows the other action", () => {
+	// The answer to Pause Target already says `resume` (the Target is paused): the label still says Pausing… while the request runs
+	// until the list is read again, and not Resuming….
+	const pausing = pauseButtonView({ pauseAction: "resume", granted: ALL, requesting: "pause", busy: true });
+	assert.equal(pausing.label, "Pausing…");
+	assert.equal(pausing.action, "resume", "the control offers the action the Target now needs");
+	assert.equal(pausing.primary, true);
+	// And Resume Target, answered by a detail that says `pause`, keeps saying Resuming….
+	const resuming = pauseButtonView({ pauseAction: "pause", granted: ALL, requesting: "resume", busy: true });
+	assert.equal(resuming.label, "Resuming…");
+	assert.equal(resuming.action, "pause");
+});
+
 test("another write of the page makes the button wait, without saying Pausing…", () => {
 	const view = pauseButtonView({ pauseAction: "pause", granted: ALL, requesting: null, busy: true });
 	assert.equal(view.label, "Pause Target");

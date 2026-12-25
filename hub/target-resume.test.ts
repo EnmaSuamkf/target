@@ -196,18 +196,23 @@ test("a resume with held work leaves the Target resuming: the work stays held in
 	assert.equal(pausedTargetOfWorkflow(held.planner)?.id, held.targetId, "the planner is still guarded until the release");
 });
 
-test("while resuming the refusals of P8 answer target_resuming, and what they refuse changes nothing", () => {
+test("while resuming the refusals of P8 answer target_resuming, its status can change, and what they refuse changes nothing", () => {
 	const held = resumedWithHeldWork("resume refusals");
 	const before = getTarget(held.targetId);
 	const other = workflowWith("resume other planner", ["x"]).workflowId;
-	assert.equal(codeOf(() => updateTarget(held.targetId, { status: "draft" })), "target_resuming");
-	assert.equal(codeOf(() => updateTarget(held.targetId, { status: "abandoned" })), "target_resuming");
 	assert.equal(codeOf(() => updateTarget(held.targetId, { archived: true })), "target_resuming");
 	assert.equal(codeOf(() => setTargetPlanner(held.targetId, other)), "target_resuming");
 	assert.equal(codeOf(() => setTargetPlanner(held.targetId, null)), "target_resuming");
 	assert.equal(codeOf(() => deleteTarget(held.targetId)), "target_resuming");
 	assert.equal(codeOf(() => refuseRemovalWhilePaused(held.planner)), "target_resuming");
 	assert.deepEqual(getTarget(held.targetId), before, "every refusal changed nothing");
+
+	// P8: the status is not among the refusals while the Target resumes. The change is stored, and the resume stands
+	// (the held work is still to be released).
+	assert.equal(updateTarget(held.targetId, { status: "abandoned" }).status, "abandoned");
+	assert.equal(getTarget(held.targetId)?.status, "abandoned");
+	assert.notEqual(getTarget(held.targetId)?.resumedAt, null, "still resuming: the status change did not end the resume");
+	assert.equal(updateTarget(held.targetId, { status: "active" }).status, "active", "and it can change back");
 
 	// The rest of a Target's edits works while it resumes, as it does while paused.
 	assert.equal(updateTarget(held.targetId, { goal: "still editable" }).goal, "still editable");
