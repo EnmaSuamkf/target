@@ -460,6 +460,16 @@ The current version is reported by every instance to the central server (see
   reopened starts from a small `qa-state.json`, and a short final answer for the next
   agent step. Existing workflows do not change. No change to the hub, the API or
   the MCP tools.
+- **After a fix, QA runs again only the cases the fix can affect.** The bundled
+  skills are now **version 21** (installed copies of version 20 are rewritten).
+  build-workflow has a re-run rule: read all the failures of a run and correct
+  them together, run again only the failed and affected cases, and run the whole
+  case list once, in the QA step, when the code and the scripts are final. A
+  case that fails in a run and passes alone needs its cause found, not another
+  run or a longer wait. The rule goes word for word into the context of every
+  workflow with QA, so it also reaches the steps that Failure recovery adds.
+  Existing workflows do not change. No change to the hub, the API or the MCP
+  tools.
 - **No Start button on a paused Target.** While a Target is paused its Start is blocked with
   `target_paused`, and the page shows no Start Target button; the Target shows as paused and its Queued wakes
   say that it is paused. The route's answer (`409 target_start_blocked`) is unchanged.
