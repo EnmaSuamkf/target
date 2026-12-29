@@ -449,6 +449,17 @@ The current version is reported by every instance to the central server (see
 
 ### Changed
 
+- **QA runs in a conversation of its own.** The bundled skills are now
+  **version 20** (installed copies of version 19 are rewritten): build-workflow
+  and create-workflow create the QA step as a standalone step with the
+  workflow's agent, model, effort, permissions and sandbox, instead of an agent
+  step of the shared conversation. Every action of an agent reads its whole
+  conversation again, and at QA time that conversation held all the
+  development, so QA was the costliest part of a workflow. The QA step's text is
+  now self-contained: what to read first, how a run that Failure recovery
+  reopened starts from a small `qa-state.json`, and a short final answer for the next
+  agent step. Existing workflows do not change. No change to the hub, the API or
+  the MCP tools.
 - **No Start button on a paused Target.** While a Target is paused its Start is blocked with
   `target_paused`, and the page shows no Start Target button; the Target shows as paused and its Queued wakes
   say that it is paused. The route's answer (`409 target_start_blocked`) is unchanged.

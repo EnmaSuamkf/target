@@ -20,6 +20,7 @@ one at a time, in order, in the workflow's working directory.
 | Work that would fill the main conversation, done by the same agent | an agent step with **Use subagent** on |
 | A different agent, model, permissions or sandbox for one step | a **standalone step** |
 | An opinion from someone who has not seen how the work was made | a **standalone step** |
+| A long QA run at the end of a workflow | a **standalone step** (what the bundled skills do) |
 | Something that needs no model (install, test, wait for a deploy) | a [command step](pipelines.md) |
 
 Good uses:
@@ -29,6 +30,11 @@ Good uses:
   what it found. See the [example](#example-an-independent-review).
 - **One part on another model.** A cheap model for a long, mechanical read, or a
   strong one for a single hard decision, in a workflow that runs on neither.
+- **The QA run.** Every action of an agent reads its whole conversation again. By
+  the time QA runs, the workflow's conversation holds all the development, and
+  the cases to test are in the conversation context. In a session of its own the
+  QA starts clean, so each of its actions costs less. The build-workflow and
+  create-workflow skills create it this way.
 - **Less freedom for one step.** A step that reads untrusted material runs
   Read-only or in docker, while the rest of the workflow keeps working on the
   host.
