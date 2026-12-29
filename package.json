@@ -2,6 +2,7 @@
   "name": "target",
   "version": "0.2.0",
   "description": "The Target Project: define workflows made of sequential steps, each running as a job against one dedicated agent+hook (agent-webhook-bridge) on a shared Claude session.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {

@@ -35,8 +35,8 @@ const PILLARS = [
 		body: "Live progress, per-step timings, pass/fail history, token and context usage, and the reason a step stalled — kept per step, so \"is this actually making us faster?\" is a question with an answer.",
 	},
 	{
-		title: "Local-first, no cloud",
-		body: "No account, no telemetry, no remote server. Workflows, steps, results and attachments live in one folder on this machine — yours to back up, inspect or delete.",
+		title: "Local-first by default",
+		body: "Workflows, steps, results and attachments live in one folder on this machine — yours to back up, inspect or delete. The hub works in full without a server and has one local account. If you link a server, workflow activity, token usage and the full text of conversations go to it, and that server can be your own.",
 	},
 ] as const;
 
@@ -176,7 +176,7 @@ export function LandingView({
 						<p className={styles.heroNote}>
 							{setupCompleted
 								? "This machine already has its account — sign in to reach your workflows."
-								: "First time here? Setup takes a minute: one password, one recovery token. Nothing leaves the machine."}
+								: "First time here? Setup takes a minute: one local account, one password, one recovery token. The hub's data stays on this machine unless you link a server, turn on activity reporting or use Slack notifications."}
 						</p>
 					</div>
 
@@ -312,8 +312,8 @@ export function LandingView({
 			<section className={styles.cta} aria-labelledby="cta-title">
 				<h2 id="cta-title">Run your first workflow today</h2>
 				<p>
-					Bring the harness you already use — Claude Code, free-code, Cursor Agent or GitHub Copilot — point it at a repo, and give it three
-					steps. Everything stays on this machine.
+					Bring the harness you already use — Claude Code, free-code, Cursor Agent, GitHub Copilot or OpenAI Codex — point it at a repo, and give it three
+					steps. The hub's data stays on this machine unless you link a server, turn on activity reporting or use Slack notifications.
 				</p>
 				<div className={styles.heroActions}>
 					{!setupCompleted && (
@@ -333,7 +333,17 @@ export function LandingView({
 
 			<footer className={styles.footer}>
 				<p>
-					The Target Project — Workflow Driven Development, running on your machine and staying on your machine.
+					The Target Project — Workflow Driven Development, running on your machine. Its data stays here unless you link a server, turn on activity reporting or use Slack notifications.
+				</p>
+				<p>
+					Target is open source under the MIT License. Everyone may try it and contribute:{" "}
+					<a href="https://github.com/EnmaSuamkf/target" target="_blank" rel="noopener">
+						the repository
+					</a>{" "}
+					·{" "}
+					<a href="https://github.com/EnmaSuamkf/target/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">
+						CONTRIBUTING.md
+					</a>
 				</p>
 			</footer>
 		</div>

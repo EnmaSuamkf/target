@@ -583,6 +583,10 @@
 	margin-top: auto;
 }
 
+.footer p + p {
+	margin-top: var(--space-2);
+}
+
 /* --- narrow screens ---
    The hero drops to one column before the mock gets too cramped to read, and
    the nav's section links go first: they're a convenience on desktop and pure
