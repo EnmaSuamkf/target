@@ -66,7 +66,7 @@ node --test --import ./test-setup.ts <file>.test.ts
 Issues, pull requests, commits, screenshots and attached files are all public.
 Never include:
 
-- tokens or passwords of any kind: the admin token in `~/.target/config.json`,
+- tokens or passwords of any kind: the admin token (in `~/.target/config.json`, and in the MCP settings the installer writes for your agent CLIs, such as `~/.claude.json` or `~/.cursor/mcp.json`),
   recovery tokens, GitHub or Slack tokens, account passwords;
 - the contents of `~/.target` (databases, step results, configuration), or
   anything copied from them;
@@ -75,7 +75,7 @@ Never include:
   and test data.
 
 If one of these has already been published, change or revoke it first: deleting
-a line does not remove it from the git history. Then report it in an issue.
+a line does not remove it from the git history. Do not repeat it in an issue or a pull request, not even to report it. Open an issue that says only that something was exposed and when; the maintainers will ask for the details privately.
 
 ## License
 

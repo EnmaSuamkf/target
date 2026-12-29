@@ -50,7 +50,9 @@ npm run target:install
 npm start
 ```
 
-The hub opens at http://127.0.0.1:8893. [Install](#install) explains what the installer does, and [Usage](#usage) the first-run setup.
+The hub opens at http://127.0.0.1:8893. [Install](#install) describes what the installer builds and clones, and [Usage](#usage) the first-run setup.
+
+The installer also runs `sync-skills` and `sync-mcp`: it installs Target's skills and adds a `target` MCP server to the configuration of each agent CLI it finds, such as `~/.claude.json` and `~/.cursor/mcp.json`. To undo that, run `node hub/cli.ts sync-skills --remove` and `node hub/cli.ts sync-mcp --remove` from the repository root.
 
 To run your own target-server as well, open a second terminal and run it there:
 

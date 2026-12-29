@@ -6,7 +6,9 @@
  *
  *  1. **The false sentences stay gone.** No "no account, telemetry or remote
  *     server", no "no cloud", and every claim that data stays on the machine
- *     carries its condition ("unless you link a server") in the same sentence.
+ *     carries its full condition ("unless you link a server, turn on activity
+ *     reporting or use Slack notifications") in the same sentence: those are
+ *     the three ways data leaves an unlinked hub.
  *  2. **The linked case is said**: what a linked server receives.
  *  3. **The five agents** are named.
  *  4. **The open source line** sits with links to the repository and to
@@ -40,7 +42,11 @@ test("every claim that data stays on the machine says its condition in the same 
 		const rest = source.slice(match.index ?? 0);
 		// JSX wraps long text across lines; the page renders those breaks as single spaces.
 		const sentence = rest.slice(0, rest.indexOf(".")).replace(/\s+/g, " ");
-		assert.match(sentence, /unless you link a server/, `unconditional claim: "${sentence.slice(0, 80)}"`);
+		assert.match(
+			sentence,
+			/unless you link a server, turn on activity reporting or use Slack notifications/,
+			`claim without its full condition: "${sentence.slice(0, 80)}"`,
+		);
 	}
 	assert.ok(found >= 1, "the landing should still say where the hub's data stays, with its condition");
 });

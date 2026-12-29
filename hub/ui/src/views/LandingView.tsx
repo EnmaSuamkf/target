@@ -176,7 +176,7 @@ export function LandingView({
 						<p className={styles.heroNote}>
 							{setupCompleted
 								? "This machine already has its account — sign in to reach your workflows."
-								: "First time here? Setup takes a minute: one local account, one password, one recovery token. The hub's data stays on this machine unless you link a server."}
+								: "First time here? Setup takes a minute: one local account, one password, one recovery token. The hub's data stays on this machine unless you link a server, turn on activity reporting or use Slack notifications."}
 						</p>
 					</div>
 
@@ -313,7 +313,7 @@ export function LandingView({
 				<h2 id="cta-title">Run your first workflow today</h2>
 				<p>
 					Bring the harness you already use — Claude Code, free-code, Cursor Agent, GitHub Copilot or OpenAI Codex — point it at a repo, and give it three
-					steps. The hub's data stays on this machine unless you link a server.
+					steps. The hub's data stays on this machine unless you link a server, turn on activity reporting or use Slack notifications.
 				</p>
 				<div className={styles.heroActions}>
 					{!setupCompleted && (
@@ -333,8 +333,7 @@ export function LandingView({
 
 			<footer className={styles.footer}>
 				<p>
-					The Target Project — Workflow Driven Development, running on your machine. Its data stays here unless you link a
-					server.
+					The Target Project — Workflow Driven Development, running on your machine. Its data stays here unless you link a server, turn on activity reporting or use Slack notifications.
 				</p>
 				<p>
 					Target is open source under the MIT License. Everyone may try it and contribute:{" "}
