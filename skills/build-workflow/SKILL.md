@@ -18,7 +18,7 @@ description: >-
   builds one milestone of a Target: every workflow linked with milestoneId,
   ClickUp optional, a release step that records the milestone's release, and an
   autonomous mode (no questions) when the Target's planner calls it.
-TARGET_SKILL_VERSION: "20"
+TARGET_SKILL_VERSION: "21"
 managedBy: target
 ---
 
@@ -322,7 +322,7 @@ It must let a stranger agent run the whole workflow. Include:
 - Rules from §0 (no hand-run commands, data safety, languages, ClickUp MCP only for ClickUp)
 - Merge policy: PRs stay open, each on its own branch, until every workflow has passed QA. Then the last workflow's release step (§5.1) merges the earlier ones in order and its own goes last, without the operator's approval; or, with `Cada PR a mano`, the operator approves the merges in execution order. Name the confirmation step (11a) when there is one. Say which one applies, whether the PR review (§5.4) runs before the merge gate, and whether a Slack message is sent at the end (where, and after the last merge or after the deploy).
 - **Creation summary** block, the same fields as the final delivery (§10) in English. The QA agent copies it into the report.
-- **The recovery rule and the ports rule, always, copied word for word into every workflow of the program** (even when steps use subagents). The recovery agent never reads this skill; the context is what reaches it:
+- **The recovery rule, the ports rule and (modules with QA) the re-run rule, always, copied word for word into every workflow of the program** (even when steps use subagents). The recovery agent never reads this skill; the context is what reaches it:
 
   ```markdown
   ## Failure recovery rule: added steps run without a subagent
@@ -330,6 +330,15 @@ It must let a stranger agent run the whole workflow. Include:
 
   ## Ports rule: this workflow frees every port it used
   Every port a step of this workflow opens (the module, servers of other repos, mocks, extra stores) has a stop step after QA and before the PR update or PR step that holds the merge. This is also for the Failure recovery agent: when you add a step that serves on a port with no stop step, add its stop step too. Never stop a process this workflow did not start.
+
+  ## Re-run rule: after a change, run again only the cases it can affect
+  This is for every step that runs QA cases, and for the Failure recovery agent when it writes one.
+  1. Let a run finish and read all its failures. Correct them together, and look for the same defect in the code next to them, before you run anything again.
+  2. Then run only the failed cases and the ones the change can affect, at the sizes and languages it can affect. A change in one case's script affects that case; a change in a shared helper affects the cases that use it.
+  3. The whole case list runs once, in the QA step, when the code and the scripts are final and the partial runs pass. If a case fails there, correct it and run that case and the affected ones: the others keep their result, unless the change can affect them all. A step that only corrects findings before a QA step never runs the whole list: QA does it next.
+  4. A case that fails in a run and passes alone is not solved by running it again or by a longer wait. Find the cause, repeating the cases that ran before it, and wait for a state (an element, a path, the end of a scroll), never for a fixed time. If it fails again after that, treat it as a defect of the app until you can show it is not. It is solved when it passes three times in a row under the conditions in which it failed.
+  5. A case list that takes less than two minutes can run whole every time.
+  When you write a step or its acceptance criteria, ask for the cases that the change affects, never for the whole list after each change.
   ```
 
 ## 7. QA step (step 9, a standalone step), what it must say
@@ -350,8 +359,9 @@ QA runs in a conversation of its own. It gets the conversation context (§6: the
 
 1. **Read first, and only what QA needs**: the result files of the serve step(s) (what is served, branch, SHA, port) and of the dev steps (what was delivered); with the PR review, also R2's (what was fixed). Then see the change with `git diff --stat origin/<base>` and `git status --short` (without the PR review the work is not committed yet) and open only the files a case needs. Never read the whole module or the whole results folder.
 2. **A run that starts over** (Failure recovery reopened the step, so this conversation is new): when `<module>/QA/<workflow-slug>/qa-state.json` already exists, read it before testing. QA writes that small file as it goes: one entry per case and viewport (or endpoint) with its result and, when it failed, what blocked it, plus the list of fixes made. Never open `report.html` itself (its embedded screenshots make it several MB) and don't call `get_workflow` for the notes (it returns every step). Run the failed and missing cases first. A case that already passed keeps its result only when nothing it covers changed since that run; run it again when a fix or any later change in the code could affect it. The final report covers every planned case.
-3. **Keep the conversation small**: send long output (server logs, page trees, test runs) to a file outside the repository and read only the lines needed; look at a screenshot only when a case needs it.
-4. **The final answer**, at most 40 lines, because the next agent of the workflow gets it in its prompt: overall status, planned / executed / passed, report path, each fix (file and one line), each difference from the contract rows this module provides (or "none"), and what blocked it when it failed.
+3. **After a fix, run again only what it can affect**: the re-run rule of the context (§6). Correct all the failures of a run together, run the failed and affected cases, and run the whole list once, when the code and the scripts are final. (Why: a step had its corrections ready in 7 minutes and then spent 100 more running the same 36 browser cases seven times, 15 minutes each, half of them after changing the script of a single case.)
+4. **Keep the conversation small**: send long output (server logs, page trees, test runs) to a file outside the repository and read only the lines needed; look at a screenshot only when a case needs it.
+5. **The final answer**, at most 40 lines, because the next agent of the workflow gets it in its prompt: overall status, planned / executed / passed, report path, each fix (file and one line), each difference from the contract rows this module provides (or "none"), and what blocked it when it failed.
 
 ### 7.1 Coverage
 
@@ -361,7 +371,7 @@ QA runs in a conversation of its own. It gets the conversation context (§6: the
 - a consumed contract row is missing → that's a contract gap the preflight (§7.0) should have caught: note "contract gap: <module> does not provide <item>", write the report as failed and end the turn (§7.2)
 - the case needs something from another module that **is not in the contract** → it's a **plan gap**, not a bug to fix here. Don't implement it in another module's repo, and don't fake it in this one. Add a note "contract gap: <module> does not provide <item>", write the report as failed and end the turn (§7.2), so Failure recovery (or the operator) fixes the plan.
 - a setting has to change → change it, run the case, restore it, log it
-- a bug in the change → fix it and re-run that case and any case the fix could affect
+- a bug in the change → fix it and re-run that case and any case the fix could affect, not the whole list (re-run rule, §6)
 
 You may add cases you find along the way. You may never drop or merge planned cases.
 
@@ -376,7 +386,7 @@ You may add cases you find along the way. You may never drop or merge planned ca
 1. Test everything the change touches:
    - `api`: run this module's QA case script (`QA_BASE_URL=<base> node QA/<slug>/api-cases.mjs`, written in a dev step) against the running API, read its PASS/FAIL lines and results file, fix, and run it again until every case passes. Check status, body and side effects. The server runs with the safe-run flags (e.g. mail transport `file`).
    - `browser`: free-browser (`~/.free-browser/bin/free-browser`). Every case at **390 px (mobile) and 1440 px (desktop)**. Check spacing between components horizontally and vertically, overflow, overlaps and alignment. Make sure DevTools network throttling is off, because it makes uploads time out. **At most 5 windows open at the same time** (tabs and isolated contexts count): reuse them between cases and viewports, close each tab or window as soon as it is no longer needed, also when a script fails, and stop the QA browser at the end of the step, never the operator's Chrome. Write this limit in the step's text.
-2. If something fails: fix it, then re-test. Log every fix (files, what changed, result of the re-test). When the re-test needs a rebuild or a server restart that the running servers don't do by themselves, write the report with status failed for this attempt, note the fix and "restart needed: <what> (step <n>)", and end the turn (§7.2): Failure recovery adds the stop/serve steps and reopens QA with the fix in place.
+2. If something fails: finish the run, fix everything that failed, then re-test the failed and affected cases (re-run rule, §6). Log every fix (files, what changed, result of the re-test). When the re-test needs a rebuild or a server restart that the running servers don't do by themselves, write the report with status failed for this attempt, note the fix and "restart needed: <what> (step <n>)", and end the turn (§7.2): Failure recovery adds the stop/serve steps and reopens QA with the fix in place.
 3. Don't use real data or change real settings. If a setting must change, record before → during → restored.
 4. Write **`<module>/QA/<workflow-slug>/report.html`** in English. It is a single self-contained file, and **screenshots are embedded only inside the HTML** (base64, JPEG compressed, one mobile + one desktop per browser case; no separate image files). It must contain:
    - **Header**: workflow ID, workflow name, agent, model, effort, sandbox, permissions, subagents, templates used, ClickUp task ID + epic ID, date, overall status (**passed** or **failed** only; "partial" doesn't exist)
@@ -423,7 +433,7 @@ It goes on the merge-gate step: the PR update with the PR review (§5.4), otherw
 
 - `get_workflow` on each one. Confirm the step count and order, retries, that only the merge-gate step of the earlier workflows has `manualReview`, never the PR or Merge step of the last one (plus the confirmation step 11a when there is one, every merge-gate step with `Cada PR a mano`, and the last Merge with "after the deploy"), every onSuccess/onFailure task, and the context.
 - PR review, when chosen (§5.4): the order is checkout → install → dev → lint/install/test → PR → R1 → R2 → lint/install/test/build → serve → QA (+gate) → stop → PR update → Merge (before 11b in the last workflow); the PR step has no `manualReview` and no chain task; the PR update has the chain task, and `manualReview: true` only in the earlier workflows; R1 is standalone with the chosen agent, model and effort (`standaloneEffort`) and no subagent, and returns the comment id of each finding; R2 comes right after it and commits, pushes and replies to every comment; the release step names the PR update step IDs.
-- QA is a standalone step (kind `standalone`, or task when the operator asked for it) with acceptance criteria right after the serve step, its five `standalone…` settings are inherited (`null`), and its text has the four points of §7.0b; no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
+- QA is a standalone step (kind `standalone`, or task when the operator asked for it) with acceptance criteria right after the serve step, its five `standalone…` settings are inherited (`null`), and its text has the five points of §7.0b, and the context has the re-run rule (§6); no command step's onSuccessTask/onFailureTask runs QA; no task text tells an agent to call `abort_step` or `set_step_status`.
 - **Ports** (§5, ports rule): write the list of ports that the serve steps open (read their `pipelineInputs`, also the ones that serve another repo or a mock) and the list of ports that the stop steps free. The two lists are equal, and every stop step comes after QA and before the merge-gate step. A port without its stop step: add it before you finish.
 - **Contract congruence**: every row has a provider dev step in an earlier (or the same) workflow whose acceptance criteria name the item exactly; every consumer dev step and QA case that needs another module points to a row; no gaps are left.
 - For every module with QA: the context has the numbered case list, every dev-step acceptance criterion is covered by at least one case, every case says what data it needs, and the ClickUp task's plan de pruebas lists the same cases.
