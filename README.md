@@ -1,5 +1,7 @@
 # The Target Project
 
+The Target Project is open source under the [MIT License](LICENSE). Everyone may try it and contribute: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Define **workflows** made of N sequential **steps**. It reuses agentmesh's
 mechanism (agent = `agent-webhook-bridge` hook, step = async job with a
 callback) but with a different goal: instead of a registry of shared agents +
@@ -36,6 +38,34 @@ the session-id shape differ (a claude, cursor, codex or copilot uuid vs. a free-
 | — | Progress in % (done/total), pause/resume, edit a step + restart the workflow |
 | — | Every job carries an appended instruction about *where* it runs: by default resolve itself with a subagent (Task tool), because the main thread is reused for the whole workflow — or, with the step's **Use subagent** toggle off, solve it inline in the conversation |
 | — | Status `.md` in `~/.target/<name-slug>-<id>.md`, rewritten on every change |
+
+## Run it on your machine
+
+Nobody has to ask for access to run Target on your own machine. Clone it, install it and start it:
+
+```bash
+git clone https://github.com/EnmaSuamkf/target.git
+cd target
+npm run target:install
+npm start
+```
+
+The hub opens at http://127.0.0.1:8893. [Install](#install) explains what the installer does, and [Usage](#usage) the first-run setup.
+
+To run your own target-server as well, open a second terminal and run it there:
+
+```bash
+git clone https://github.com/EnmaSuamkf/target-server.git
+cd target-server
+npm ci
+npm run ui:install
+export TARGET_DEVICE_LINKING_MODE=optional
+npm start
+```
+
+The server answers at http://127.0.0.1:8900. Then, in the hub, open **Settings → Optional server connection → Connect with my server** and give it the server's address, http://127.0.0.1:8900. [Optional device link to target-server](#optional-device-link-to-target-server) explains the rest.
+
+None of this needs access from anyone. [https://targetworkflows.com](https://targetworkflows.com) is a server that is already deployed: whoever prefers to use it instead of running one can ask for access there. Access is asked for only to use that server.
 
 ## Install
 
@@ -1344,3 +1374,14 @@ it yourself.
 
 This repo is in its early stages. GitHub issues are used to track bugs and
 pending features; PRs should target `main`.
+
+## Contributing
+
+Everyone may contribute, and not only with code. [CONTRIBUTING.md](CONTRIBUTING.md)
+explains how to help, which checks to run before a pull request, and how to name one.
+
+## License
+
+The Target Project is released under the [MIT License](LICENSE). The installer
+clones [agent-webhook-bridge](https://github.com/EnmaSuamkf/agent-webhook-bridge)
+into `vendor/`. That project is MIT-licensed too, and it keeps its own `LICENSE` file.
