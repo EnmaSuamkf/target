@@ -95,6 +95,7 @@ function workflow(over: Partial<AgentCardWorkflow> = {}): AgentCardWorkflow {
 		recoveryRunner: null,
 		recoveryModel: "claude-opus-5-6",
 		recoveryEffort: "high",
+		lastSessionId: null,
 		...over,
 	};
 }
@@ -465,7 +466,7 @@ test("a Model and effort Save sends only what changed, and an empty value for th
 });
 
 test("an older hub's answer draws no card, so no request is built for it", () => {
-	const older = { harness: "claude", model: null, effort: null };
+	const older = { harness: "claude", model: null, effort: null, lastSessionId: null };
 	assert.equal(agentCard({ workflow: older, activity: IDLE, permissions: {}, busy: false }), null);
 	assert.equal(agentCardShown({ agentChange: null }), false);
 	assert.equal(agentCardShown({ recoveryRunner: null }), false);
