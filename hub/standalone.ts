@@ -23,6 +23,7 @@
  */
 import * as fs from "node:fs";
 import {
+	sandboxForAgent,
 	defaultSandboxImage,
 	dockerAvailableNow,
 	hookRuntime,
@@ -302,7 +303,14 @@ export function stepTarget(step: Step, workflow: Workflow): StepTarget {
  */
 export function readRuntimeOf(runtime: HookRuntime, ranWith: RanWith | null): HookRuntime {
 	if (!ranWith) return runtime;
-	return { ...runtime, harness: ranWith.runner, model: ranWith.model, effort: ranWith.effort };
+	// A docker session is read in the image and with the token variables of the agent that ran it: the hook may name another's.
+	return {
+		...runtime,
+		harness: ranWith.runner,
+		model: ranWith.model,
+		effort: ranWith.effort,
+		sandbox: sandboxForAgent(runtime.sandbox, runtime.harness, ranWith.runner),
+	};
 }
 
 /** The runtime a step's conversation is read with: its hook (its own, for a standalone step), on the agent it last ran with. */

@@ -23,7 +23,8 @@
  * through `onStepResult`, `onRecoveryResult` and the command steps' own results.
  */
 import * as assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
@@ -63,6 +64,8 @@ interface BrokerRequest {
 	input: string;
 }
 const brokerRequests: BrokerRequest[] = [];
+/** While `on`, the broker takes each dispatch and answers it only when released: a launch under way, as a running broker is. */
+const brokerHold = { on: false, pending: [] as http.ServerResponse[] };
 const broker = http.createServer((req, res) => {
 	const chunks: Buffer[] = [];
 	req.on("data", (c: Buffer) => chunks.push(c));
@@ -85,6 +88,10 @@ const broker = http.createServer((req, res) => {
 			session: typeof session === "string" ? session : null,
 			input: body.input ?? "",
 		});
+		if (brokerHold.on) {
+			brokerHold.pending.push(res);
+			return;
+		}
 		res.writeHead(200, { "content-type": "application/json" });
 		res.end(JSON.stringify({ ok: true }));
 	});
@@ -93,8 +100,11 @@ await new Promise<void>((resolve) => broker.listen(0, "127.0.0.1", resolve));
 const brokerPort = (broker.address() as { port: number }).port;
 fs.writeFileSync(hooksFile, JSON.stringify({ host: "127.0.0.1", port: brokerPort, hooks: {} }));
 
-const { getRecovery, getStep, getWorkflow, listRecoveries, listSteps, open } = await import("./db.ts");
-const { _impl: awbImpl, hookRuntime, refreshAvailableRunners, refreshDockerAvailable } = await import("./awb.ts");
+const { getContextStep, getRecovery, getStep, getWorkflow, listRecoveries, listSteps, open } = await import("./db.ts");
+const { DEFAULT_SANDBOX_IMAGES, _impl: awbImpl, hookRuntime, refreshAvailableRunners, refreshDockerAvailable } = await import("./awb.ts");
+const { readRuntimeOf } = await import("./standalone.ts");
+const { failedAttemptOf } = await import("./failed-attempt.ts");
+const { getActiveQuotaWait, insertQuotaWait } = await import("./quota-wait.ts");
 const { exitingWith, missingBinary } = await import("./awb-probe-fakes.ts");
 const { loadConfig } = await import("./config.ts");
 const { createServer } = await import("./server.ts");
@@ -118,7 +128,7 @@ const {
 } = await import("./workflow.ts");
 const { activateDeviceCredential, beginDeviceLink, deleteDeviceLink } = await import("./device-link.ts");
 const { recordOwnerSnapshot } = await import("./owner-permissions.ts");
-const { createTarget, setTargetPlanner } = await import("./targets-store.ts");
+const { createTarget, heldOperationsOfStep, holdOperation, setTargetPlanner } = await import("./targets-store.ts");
 const { pauseTarget } = await import("./target-pause.ts");
 const { resumeTarget } = await import("./target-resume.ts");
 
@@ -954,4 +964,321 @@ test("the permission, the folder and the docker mounts stay when the agent chang
 	assert.equal(hookAfter.permissionMode, hookBefore.permissionMode, "the permission mode stays");
 	assert.deepEqual((hookAfter.sandbox as { mounts?: unknown }).mounts, (hookBefore.sandbox as { mounts?: unknown }).mounts, "the docker mounts stay");
 	assert.equal(getWorkflow(id)!.name, before.name);
+});
+
+// --- the review of the pull request (R1): each finding has its test here ------------------------
+
+/** A child that exits with the code and closes its output with it, as a finished `docker build` does. */
+function closedWith(code: number): ChildProcess {
+	const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() }) as unknown as ChildProcess;
+	setImmediate(() => {
+		child.emit("exit", code, null);
+		child.emit("close", code, null);
+	});
+	return child;
+}
+
+/** Answers the broker's held dispatches, and takes no more dispatches as held. */
+function releaseBroker(): void {
+	brokerHold.on = false;
+	for (const res of brokerHold.pending.splice(0)) {
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify({ ok: true }));
+	}
+}
+
+/** Runs a step of a workflow up to its judge's rejection, so the step has failed for good (no retries, no recovery). */
+async function rejectedStep(id: string, description: string, sessionId: string): Promise<Json> {
+	const step = addStep(id, description, { acceptanceCriteria: "the answer says four", maxRetries: 0 });
+	await startWorkflow(id, cfg, log, [step.id]);
+	await until(() => requestsOf(id).length === 1, `${description}: the run`);
+	await onStepResult(step.id, { ok: true, result: "three", sessionId }, cfg, log);
+	await until(() => requestsOf(id).length === 2, `${description}: the judge`);
+	await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "not four" }), sessionId }, cfg, log);
+	await until(() => getStep(step.id)!.status === "failed", `${description}: rejected for good`);
+	return step as unknown as Json;
+}
+
+test("a judge that ran in a session of its own is not the workflow's conversation: the next step gets the handoff, and the step keeps the agent that did the work", async () => {
+	const usage = { claude: 10, codex: 10 };
+	quotaUsage(usage);
+	const id = String((await created()).id);
+	const first = addStep(id, "QA- judged by the new agent", { acceptanceCriteria: "the answer says three", maxRetries: 0 });
+	const next = addStep(id, "QA- the step after the judge");
+	await startWorkflow(id, cfg, log, [first.id]);
+	await until(() => requestsOf(id).length === 1, "the work on claude");
+	// Claude is over its limit when the judge is due: the judge waits, and the agent changes.
+	usage.claude = 95;
+	await onStepResult(first.id, { ok: true, result: "three", sessionId: "sess-claude-work" }, cfg, log);
+	await until(() => getWorkflow(id)!.status === "quota_wait", "the judge's quota wait");
+	assert.equal((await patchAgent(id, { runner: "codex" })).json.applied, true, "the change ends the wait");
+	await until(() => requestsOf(id).length === 2, "the judge on codex");
+	assert.equal(requestsOf(id)[1]!.runner, "codex");
+	await onStepResult(first.id, { ok: true, result: JSON.stringify({ ok: true, reason: "" }), sessionId: "sess-codex-judge" }, cfg, log);
+	await until(() => getStep(first.id)!.status === "done", "the step is done");
+	assert.equal(getWorkflow(id)!.lastSessionId, null, "the judge's own session is not chained into the workflow");
+	assert.equal(getStep(first.id)!.ranWith?.runner, "claude", "the step's record names the agent that did the work, not its judge");
+
+	// The next step starts a new conversation with the handoff (the work of claude is in it), not the judge's session.
+	const before = brokerRequests.length;
+	await startWorkflow(id, cfg, log, [next.id]);
+	await until(() => brokerRequests.length === before + 1, "the step after the judge");
+	const run = brokerRequests[before]!;
+	assert.equal(run.runner, "codex");
+	assert.equal(run.session, null, "a new conversation");
+	assert.match(run.input, /worked on this workflow before this conversation/, "with the handoff");
+});
+
+test("a change after the context step has run brings the background to the new agent's first step: the handoff carries the context", async () => {
+	const id = createWorkflow(`QA- context and handoff ${++seq}`, { workdir: freshWorkdir(), runner: "claude", conversationContext: "QA- the background of this workflow" }).id;
+	const context = getContextStep(id)!;
+	const step = addStep(id, "QA- the first step under codex");
+	await startWorkflow(id, cfg, log, [context.id]);
+	await until(() => requestsOf(id).length === 1, "the context turn on claude");
+	await onStepResult(context.id, { ok: true, result: "Acknowledged.", sessionId: "sess-context" }, cfg, log);
+	await until(() => getStep(context.id)!.status === "done", "the context step is done");
+	const model = await enabledModel("codex");
+	assert.equal((await patchAgent(id, { runner: "codex", model, effort: "low" })).json.applied, true, "the change applies at rest");
+
+	const before = brokerRequests.length;
+	await startWorkflow(id, cfg, log, [step.id]);
+	await until(() => brokerRequests.length === before + 1, "the first step on codex");
+	const run = brokerRequests[before]!;
+	assert.equal(run.runner, "codex");
+	assert.equal(run.session, null, "a new conversation");
+	assert.match(run.input, /QA- the background of this workflow/, "the handoff brings the background");
+	assert.match(run.input, /worked on this workflow before this conversation/, "with the handoff's note");
+});
+
+test("a pending standalone step that inherits the agent loses the model it was given for the old agent when the agent changes", async () => {
+	const id = String((await created()).id);
+	const claudeModel = await enabledModel("claude");
+	const sa = addStep(id, "QA- a standalone step with a model of claude", { kind: "standalone", useSubagent: false, standaloneModel: claudeModel, maxRetries: 0 });
+	const model = await enabledModel("codex");
+	assert.equal((await patchAgent(id, { runner: "codex", model, effort: "low" })).json.applied, true);
+	const before = brokerRequests.length;
+	await runStep(id, sa.id, cfg, log);
+	await until(() => brokerRequests.length === before + 1, "the standalone run");
+	const run = brokerRequests[before]!;
+	assert.equal(run.runner, "codex", "the step runs on the new agent");
+	assert.equal(run.model, model, "with the new agent's own model, the one the workflow now has");
+	assert.notEqual(run.model, claudeModel, "not with the model it was given for the old agent");
+});
+
+test("a launch the broker has not answered yet holds the change; the change applies once that step has ended", async () => {
+	const id = String((await created()).id);
+	const model = await enabledModel("codex");
+	const step = addStep(id, "QA- a step run by hand while the broker answers");
+	brokerHold.on = true;
+	const running = runStep(id, step.id, cfg, log);
+	let answer: { status: number; json: Json } | null = null;
+	try {
+		await until(() => brokerHold.pending.length === 1, "the broker holds the dispatch");
+		answer = await patchAgent(id, { runner: "codex", model, effort: "low" });
+	} finally {
+		releaseBroker();
+	}
+	await running;
+	assert.equal(answer!.json.applied, false, "a dispatch under way holds the change");
+	assert.equal(getWorkflow(id)!.agentChange?.runner, "codex", "the change is stored");
+	await onStepResult(step.id, { ok: true, result: "done", sessionId: "sess-hand" }, cfg, log);
+	await until(() => getWorkflow(id)!.agentChange === null, "the change applies once the step has ended");
+	assert.equal(hookRuntime(getWorkflow(id)!.hookUrl).harness, "codex");
+});
+
+test("a restart starts the steps from zero: the failed attempt kept for an earlier retry is not carried into the new run", async () => {
+	const id = String((await created()).id);
+	const step = await rejectedStep(id, "QA- a step rejected once", "sess-first");
+	const model = await enabledModel("codex");
+	const before = brokerRequests.length;
+	const retried = await api("POST", `/api/workflows/${id}/steps/${String(step.id)}/retry-agent`, { scope: "step", runner: "codex", model, effort: "low" });
+	assert.equal(retried.status, 200, JSON.stringify(retried.json));
+	await until(() => brokerRequests.length === before + 1, "the retried run");
+	await onStepResult(String(step.id), { ok: true, result: "four" }, cfg, log);
+	await until(() => brokerRequests.length === before + 2, "the judge of the retried run");
+	await onStepResult(String(step.id), { ok: true, result: JSON.stringify({ ok: true, reason: "" }) }, cfg, log);
+	await until(() => getStep(String(step.id))!.status === "done", "the retried step is done");
+	assert.ok(getStep(String(step.id))!.failedAttempt, "the attempt is kept on the step");
+
+	const restarted = await api("POST", `/api/workflows/${id}/restart`, { stepIds: [String(step.id)] });
+	assert.equal(restarted.status, 200, JSON.stringify(restarted.json));
+	assert.equal(getStep(String(step.id))!.failedAttempt, null, "a restart clears the failed attempt");
+});
+
+test("a retry from here on clears the step's session: the step records no session of the agent it replaces", async () => {
+	const id = String((await created()).id);
+	const step = await rejectedStep(id, "QA- a step rejected on claude", "sess-claude-old");
+	assert.equal(getStep(String(step.id))!.sessionId, "sess-claude-old", "the step holds claude's session");
+	const model = await enabledModel("codex");
+	const before = brokerRequests.length;
+	const retried = await api("POST", `/api/workflows/${id}/steps/${String(step.id)}/retry-agent`, { scope: "workflow", runner: "codex", model, effort: "low" });
+	assert.equal(retried.status, 200, JSON.stringify(retried.json));
+	assert.equal(retried.json.applied, true);
+	await until(() => brokerRequests.length === before + 1, "the step on codex");
+	assert.equal(brokerRequests[before]!.runner, "codex");
+	assert.equal(brokerRequests[before]!.session, null, "a new conversation");
+	assert.equal(getStep(String(step.id))!.sessionId, null, "the step no longer holds the session of the agent it replaces");
+});
+
+test("a retry from here on runs a standalone step on the chosen agent: it is pinned to that agent, not to the one it had", async () => {
+	const id = String((await created()).id);
+	const sa = addStep(id, "QA- a standalone step pinned to claude", { kind: "standalone", useSubagent: false, standaloneRunner: "claude", acceptanceCriteria: "the answer says four", maxRetries: 0 });
+	await runStep(id, sa.id, cfg, log);
+	await until(() => brokerRequests.length >= 1 && brokerRequests[brokerRequests.length - 1]!.name !== getWorkflow(id)!.agentName, "the standalone run");
+	const first = brokerRequests.length;
+	await onStepResult(sa.id, { ok: true, result: "three", sessionId: "sess-sa" }, cfg, log);
+	await until(() => brokerRequests.length === first + 1, "its judge");
+	await onStepResult(sa.id, { ok: true, result: JSON.stringify({ ok: false, reason: "not four" }), sessionId: "sess-sa" }, cfg, log);
+	await until(() => getStep(sa.id)!.status === "failed", "the standalone step failed");
+
+	const model = await enabledModel("codex");
+	const before = brokerRequests.length;
+	const retried = await api("POST", `/api/workflows/${id}/steps/${sa.id}/retry-agent`, { scope: "workflow", runner: "codex", model, effort: "low" });
+	assert.equal(retried.status, 200, JSON.stringify(retried.json));
+	await until(() => brokerRequests.length === before + 1, "the retried standalone run");
+	assert.equal(brokerRequests[before]!.runner, "codex", "the retried step runs on the chosen agent");
+	assert.equal(getStep(sa.id)!.standaloneRunner, "codex", "and its record names it");
+});
+
+test("a held operation the usage limit cut drops its session when the agent changes: it goes on in a new conversation", async () => {
+	const id = String((await created()).id);
+	const step = addStep(id, "QA- a cut step held by its Target's pause");
+	const target = createTarget({ name: "QA- cut held target", status: "active" });
+	setTargetPlanner(target.id, id);
+	holdOperation({
+		targetId: target.id,
+		workflowId: id,
+		stepId: step.id,
+		kind: "exec",
+		replay: { mode: "exec", cut: { count: 1, sessionId: "sess-held-cut", resetsAt: null } },
+	});
+	assert.equal((await patchAgent(id, { runner: "codex" })).json.applied, true, "a held launch is not in flight");
+	const held = heldOperationsOfStep(step.id)[0]!;
+	assert.equal((held.replay as { cut: { sessionId: unknown } }).cut.sessionId, null, "the held run's session belonged to the old agent");
+});
+
+test("a Failure recovery's agent changed while its cut run waits for quota drops that run's session: the recovery goes on in a new conversation", async () => {
+	const id = String((await created()).id);
+	const step = addStep(id, "QA- a step whose recovery waits for quota");
+	insertQuotaWait({
+		workflowId: id,
+		stepId: step.id,
+		runner: "claude",
+		model: null,
+		accountKey: null,
+		operation: { kind: "recovery", phase: "exec", manual: false, branch: null },
+		reason: "QA recovery waits",
+		thresholdPercent: 90,
+		blockingWindows: [],
+		nextCheckAt: new Date(Date.now() + 3_600_000).toISOString(),
+		pausedByOperator: false,
+		replay: {
+			mode: "exec",
+			resumeSession: null,
+			retryReason: null,
+			timedOut: false,
+			manual: false,
+			branchTask: null,
+			recovery: { failureKind: "judge_rejected", reason: "QA" },
+			recoveryId: "recovery-qa-cut",
+			stepStatus: "failed",
+			workflowStatus: "recovering",
+			retryReleased: false,
+			cut: { count: 1, sessionId: "sess-recovery-cut", resetsAt: null },
+		},
+	});
+	const answer = await api("PATCH", `/api/workflows/${id}/recovery-agent`, { recoveryRunner: "codex", recoveryModel: null, recoveryEffort: null });
+	assert.equal(answer.status, 200, JSON.stringify(answer.json));
+	assert.equal(getActiveQuotaWait(id)!.replay.cut?.sessionId, null, "the waiting recovery's old session is dropped");
+});
+
+test("a clone that names a Failure recovery agent which is not installed here is refused with the create route's message, and creates nothing", async (t) => {
+	const id = String((await created()).id);
+	const original = awbImpl.spawn;
+	t.after(async () => {
+		awbImpl.spawn = original;
+		await refreshAvailableRunners();
+	});
+	awbImpl.spawn = ((command: string) => (command === "codex" ? missingBinary() : exitingWith(0))) as unknown as typeof awbImpl.spawn;
+	await refreshAvailableRunners();
+
+	const fromCreate = await createRefusal({ recoveryRunner: "codex" });
+	assert.match(String(fromCreate.error), /runner 'codex' is not installed on this host/);
+	const before = listSteps(id).length;
+	const cloned = await api("POST", `/api/workflows/${id}/clone`, { name: "QA- clone with a missing recovery agent", recoveryRunner: "codex" });
+	assert.equal(cloned.status, 400, JSON.stringify(cloned.json));
+	assert.equal(cloned.json.error, fromCreate.error, "the create route's own message");
+	assert.equal(listSteps(id).length, before, "nothing was cloned");
+});
+
+test("a Failure recovery whose agent's docker image is not on this machine is given up before it is sent: the image is built first, as a step's is", { timeout: 60_000 }, async (t) => {
+	const originalSpawn = awbImpl.spawn;
+	const originalSpawnSync = awbImpl.spawnSync;
+	t.after(async () => {
+		awbImpl.spawn = originalSpawn;
+		awbImpl.spawnSync = originalSpawnSync;
+		await refreshDockerAvailable(true);
+	});
+	const workflowImage = DEFAULT_SANDBOX_IMAGES.claude;
+	// Docker answers; the workflow's image is on the machine, the recovery agent's is not and cannot be built.
+	awbImpl.spawn = ((command: string, args: string[] = []) =>
+		command === "docker" && args[0] === "build" ? closedWith(1) : exitingWith(0)) as unknown as typeof awbImpl.spawn;
+	awbImpl.spawnSync = ((command: string, args: string[] = []) => ({
+		status: command === "docker" && args[0] === "image" && args[2] === workflowImage ? 0 : 1,
+		stdout: "",
+		stderr: "",
+		pid: 0,
+		output: [],
+		signal: null,
+	})) as unknown as typeof awbImpl.spawnSync;
+	await refreshDockerAvailable(true);
+
+	const id = String((await created({ sandbox: "docker", recoveryRunner: "cursor" })).id);
+	const step = addStep(id, "QA- a step whose recovery image is missing", { acceptanceCriteria: "the answer says six", maxRetries: 0, recoverOnFailure: true });
+	await startWorkflow(id, cfg, log, [step.id]);
+	await until(() => requestsOf(id).length === 1, "the step's run");
+	await onStepResult(step.id, { ok: true, result: "five", sessionId: "sess-img" }, cfg, log);
+	await until(() => requestsOf(id).length === 2, "the judge");
+	await onStepResult(step.id, { ok: true, result: JSON.stringify({ ok: false, reason: "not six" }), sessionId: "sess-img" }, cfg, log);
+
+	const recoveryHook = `${getWorkflow(id)!.agentName}-recovery`;
+	await until(() => listRecoveries(id).some((r) => r.status === "gave_up"), "the recovery gives up");
+	assert.equal(brokerRequests.filter((r) => r.name === recoveryHook).length, 0, "nothing of the recovery was sent");
+});
+
+test("a docker session is read in the image and with the token variables of the agent that ran it, not the hook's agent's", () => {
+	const hook = {
+		harness: "copilot",
+		model: null,
+		effort: null,
+		sandbox: { kind: "docker", image: DEFAULT_SANDBOX_IMAGES.copilot, env: ["COPILOT_GITHUB_TOKEN"] },
+	} as unknown as Parameters<typeof readRuntimeOf>[0];
+	const read = readRuntimeOf(hook, { runner: "claude", model: null, effort: null });
+	assert.equal(read.harness, "claude");
+	assert.equal((read.sandbox as { image: string }).image, DEFAULT_SANDBOX_IMAGES.claude, "the image of the claude session");
+	assert.deepEqual((read.sandbox as { env?: string[] }).env, ["GH_TOKEN"], "claude's token variable, and no copilot one");
+
+	const custom = { ...hook, sandbox: { kind: "docker", image: "qa/custom-image:1", env: [] } } as unknown as Parameters<typeof readRuntimeOf>[0];
+	assert.equal((readRuntimeOf(custom, { runner: "claude", model: null, effort: null }).sandbox as { image: string }).image, "qa/custom-image:1", "a custom image stays");
+	assert.equal(readRuntimeOf(hook, null), hook, "a run with no record reads with the hook as it is");
+	assert.equal(readRuntimeOf(hook, { runner: "copilot", model: null, effort: null }).sandbox, hook.sandbox, "the same agent keeps its block");
+});
+
+test("a previous attempt's answer is kept only with the agent that gave it: another agent's answer is never shown as this one's", async () => {
+	const id = String((await created()).id);
+	const workflow = getWorkflow(id)!;
+	const step = addStep(id, "QA- an attempt whose last run left no answer");
+	const previous = { runner: "claude", model: null, effort: null, answer: "the answer of claude", answerPath: "/qa/claude.md", reason: "not four", forceCarry: false, carried: false };
+	const attempt = (run: { runner: string; result: string | null }) =>
+		({ ...step, result: run.result, ranWith: { runner: run.runner, model: null, effort: null } }) as unknown as Parameters<typeof failedAttemptOf>[0];
+
+	// The last run is codex's, and it left no answer: claude's answer is not codex's.
+	const codex = failedAttemptOf(attempt({ runner: "codex", result: null }), workflow, { forceCarry: true, previous });
+	assert.equal(codex.answer, "", "no answer is shown for codex");
+	assert.equal(codex.runner, "codex");
+
+	// The last run is still claude's (the step lost its result, not its run): the answer is kept, with claude.
+	const kept = failedAttemptOf(attempt({ runner: "claude", result: null }), workflow, { forceCarry: false, previous });
+	assert.equal(kept.answer, "the answer of claude");
+	assert.equal(kept.runner, "claude");
 });

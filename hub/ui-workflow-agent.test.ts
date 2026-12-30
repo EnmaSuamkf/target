@@ -37,6 +37,7 @@ const {
 	appliedAgentLine,
 	cloneRecoveryFields,
 	createRecoveryFields,
+	recoveryAgentOf,
 	currentAgentLine,
 	draftAfterStoredChange,
 	draftForAgent,
@@ -289,6 +290,45 @@ test("the create body sends a recovery field only on a hub with the controls, an
 	assert.deepEqual(createRecoveryFields(false, { runner: "codex", model: "x", effort: "low" }), {}, "an older hub: nothing sent");
 	assert.deepEqual(createRecoveryFields(true, { runner: "", model: "", effort: "" }), {}, "the workflow's own agent: nothing sent");
 	assert.deepEqual(createRecoveryFields(true, { runner: "codex", model: "x", effort: "" }), { recoveryRunner: "codex", recoveryModel: "x" });
+});
+
+test("the clone body leaves out the recovery model and level the source has for the same recovery agent, so a model Settings has since disabled is inherited", () => {
+	const source = { runner: "claude", recovery: { runner: "codex", model: "gpt-x", effort: "low" } };
+	const same = { runner: "claude" };
+	// Unchanged: only the agent is sent; the model and the level are the source's, inherited.
+	assert.deepEqual(cloneRecoveryFields(true, { runner: "codex", model: "gpt-x", effort: "low" }, same, source), { recoveryRunner: "codex" });
+	// A changed model is sent, so the hub checks it.
+	assert.deepEqual(cloneRecoveryFields(true, { runner: "codex", model: "gpt-y", effort: "low" }, same, source), {
+		recoveryRunner: "codex",
+		recoveryModel: "gpt-y",
+	});
+	// Another recovery agent: its model and level are not the source's, so both are sent.
+	assert.deepEqual(cloneRecoveryFields(true, { runner: "cursor", model: "gpt-x", effort: "low" }, same, source), {
+		recoveryRunner: "cursor",
+		recoveryModel: "gpt-x",
+		recoveryEffort: "low",
+	});
+	// The workflow's own recovery agent (empty) is the agent the source's own agent was: unchanged, inherited.
+	const plain = { runner: "claude", recovery: { runner: "", model: "claude-x", effort: "" } };
+	assert.deepEqual(cloneRecoveryFields(true, { runner: "", model: "claude-x", effort: "" }, same, plain), { recoveryRunner: "" });
+	// The clone changes its own agent to codex: the empty recovery agent is now codex, not the source's claude: sent.
+	assert.deepEqual(cloneRecoveryFields(true, { runner: "", model: "claude-x", effort: "" }, { runner: "codex" }, plain), {
+		recoveryRunner: "",
+		recoveryModel: "claude-x",
+		recoveryEffort: "",
+	});
+	// Without a source every field is sent, as before.
+	assert.deepEqual(cloneRecoveryFields(true, { runner: "codex", model: "gpt-x", effort: "low" }), {
+		recoveryRunner: "codex",
+		recoveryModel: "gpt-x",
+		recoveryEffort: "low",
+	});
+});
+
+test("the recovery's model and level follow the recovery's agent, which is the workflow's own when it has none", () => {
+	assert.equal(recoveryAgentOf({ recoveryRunner: "codex", harness: "claude" }), "codex", "its own agent");
+	assert.equal(recoveryAgentOf({ recoveryRunner: null, harness: "claude" }), "claude", "the workflow's agent");
+	assert.equal(recoveryAgentOf({ harness: "claude" }), "claude", "an older hub answers no recovery agent: the workflow's");
 });
 
 test("the clone body sends all three recovery fields on a hub with the controls, empty meaning the clone's own choice", () => {
@@ -685,7 +725,7 @@ test("the create and clone dialogs show the recovery agent with Workflow's agent
 	assert.match(dialog, /label="Recovery agent"/);
 	assert.match(dialog, /label="Recovery model"/);
 	assert.match(dialog, /createRecoveryFields\(workflowAgents, recovery\)/);
-	assert.match(dialog, /cloneRecoveryFields\(workflowAgents, recovery\)/);
+	assert.match(dialog, /cloneRecoveryFields\(workflowAgents, recovery, \{ runner \}, source \? \{ runner: source\.harness, recovery: recoveryDraftOf\(source\) \} : null\)/);
 	assert.match(dialog, /setWorkflowAgents\(supportsAgents\)/, "the marker comes from GET /api/runners");
 	assert.match(dialog, /hubHasWorkflowAgents\(caps\)/);
 });
@@ -725,4 +765,13 @@ test("the answer of the planner's and the workflow's agent is read from the answ
 	const panel = read("components/AgentFact.tsx");
 	assert.match(panel, /agentChoices\(runners \?\? \[\]\)/, "the agent choices come from GET /api/runners");
 	assert.match(panel, /useHostRunners\(\)/);
+});
+
+test("the old Recovery model and level are drawn only where the Failure recovery agent block is not, and that block lists its own agent's choices", () => {
+	const detail = read("views/WorkflowDetail.tsx");
+	assert.match(detail, /\{!workflowHasRecoveryAgent\(workflow\) && \(\s*<WorkflowModelFact[\s\S]*?kind="recovery"/, "the old block is hidden when the new one is drawn");
+	const model = read("components/WorkflowModelFact.tsx");
+	assert.match(model, /const listAgent = isRecovery \? recoveryAgentOf\(workflow\) : workflow\.harness;/, "the recovery's list follows its agent");
+	assert.match(model, /effortControl\(effortLevels\(runners, listAgent\), listAgent\)/);
+	assert.match(model, /caps\.runners\.find\(\(r\) => r\.id === listAgent\)/);
 });

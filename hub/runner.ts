@@ -799,7 +799,36 @@ function closeLaunchWindow(workflowId: string): void {
  * (`launchPastGuard`) until it returns, so the pause detail lists it while it prepares (an image build,
  * a capability check) and before its request is recorded.
  */
+/** The workflows whose dispatch is under way: from the first step of a launch to the broker's answer (or the refusal). */
+const dispatchesInFlight = new Map<string, number>();
+
+/**
+ * Whether a dispatch of this workflow's steps is under way. An agent change waits for it: the run it sends is one the
+ * change would split from its handoff and its session (workflow.ts, agentChangeBlocker). A launch that starts, from any
+ * path (the engine, a ▶ run, a retry, a judge, a branch), is counted while its dispatch runs.
+ */
+export function dispatchInFlight(workflowId: string): boolean {
+	return (dispatchesInFlight.get(workflowId) ?? 0) > 0;
+}
+
 export async function dispatchStep(
+	step: Step,
+	workflow: Workflow,
+	cfg: HubConfig,
+	log: Logger,
+	options: Parameters<typeof dispatchStepPastGuard>[4] = {},
+): Promise<DispatchOutcome> {
+	dispatchesInFlight.set(workflow.id, (dispatchesInFlight.get(workflow.id) ?? 0) + 1);
+	try {
+		return await dispatchStepBody(step, workflow, cfg, log, options);
+	} finally {
+		const left = (dispatchesInFlight.get(workflow.id) ?? 1) - 1;
+		if (left > 0) dispatchesInFlight.set(workflow.id, left);
+		else dispatchesInFlight.delete(workflow.id);
+	}
+}
+
+async function dispatchStepBody(
 	step: Step,
 	workflow: Workflow,
 	cfg: HubConfig,
@@ -1237,11 +1266,16 @@ async function dispatchStepPastGuard(
 			if (handoffText !== null) setHandoffRun(workflow.id, step.id);
 			// The failed attempt is carried once the broker has taken the run that carries it (B4).
 			if (failedText !== null) setFailedAttemptCarried(step.id, true);
-			setStepRanWith(step.id, {
-				runner: target.runtime.harness,
-				model: target.runtime.model,
-				effort: target.runtime.effort,
-			});
+			// The agent that did the work is the step's record: a judge (which may be a different agent, after a change) does
+			// not overwrite it. A judge's own session is on the step row (completeStep); the work's agent is what the
+			// handoff index and the failed attempt name.
+			if (mode !== "judge") {
+				setStepRanWith(step.id, {
+					runner: target.runtime.harness,
+					model: target.runtime.model,
+					effort: target.runtime.effort,
+				});
+			}
 			// The re-injected context is only "delivered" once the broker has taken
 			// the input. A rejected or unreachable dispatch leaves the marker armed,
 			// so the retry carries the preamble instead of silently dropping it.

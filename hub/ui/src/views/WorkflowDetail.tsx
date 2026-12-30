@@ -726,19 +726,22 @@ export function WorkflowDetail({
 					onSaveEffort={onSaveEffort}
 				/>
 
-				<WorkflowModelFact
-					className={styles.modelBlock}
-					kind="recovery"
-					workflow={workflow}
-					locked={
-						workflow.status === "recovering" ||
-						steps.some((step) => step.status === "running" || step.status === "queued")
-					}
-					disabled={busy || !canManage}
-					disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
-					onSave={onSaveRecoveryModel}
-					onSaveEffort={onSaveRecoveryEffort}
-				/>
+				{/* The recovery's model and level are the Failure recovery agent block's, below, on a hub that has it (`recoveryRunner`). */}
+				{!workflowHasRecoveryAgent(workflow) && (
+					<WorkflowModelFact
+						className={styles.modelBlock}
+						kind="recovery"
+						workflow={workflow}
+						locked={
+							workflow.status === "recovering" ||
+							steps.some((step) => step.status === "running" || step.status === "queued")
+						}
+						disabled={busy || !canManage}
+						disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
+						onSave={onSaveRecoveryModel}
+						onSaveEffort={onSaveRecoveryEffort}
+					/>
+				)}
 
 				{/* The Agent: its agent, model and effort, saved together. Drawn only on a hub that says so (`agentChange`). */}
 				{workflowHasAgentChange(workflow) && (

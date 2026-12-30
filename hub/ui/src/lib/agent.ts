@@ -434,9 +434,32 @@ export function createRecoveryFields(supported: boolean, draft: AgentDraft): { r
  * inherits the source's, and "" is the clone's own choice (the clone's agent, the CLI default). So the form sends all
  * three whenever the hub supports them.
  */
-export function cloneRecoveryFields(supported: boolean, draft: AgentDraft): { recoveryRunner?: string; recoveryModel?: string; recoveryEffort?: string } {
+export function cloneRecoveryFields(
+	supported: boolean,
+	draft: AgentDraft,
+	clone?: { runner: string | null } | null,
+	source?: { runner: string | null; recovery: AgentDraft } | null,
+): { recoveryRunner?: string; recoveryModel?: string; recoveryEffort?: string } {
 	if (!supported) return {};
-	return { recoveryRunner: draft.runner, recoveryModel: draft.model, recoveryEffort: draft.effort };
+	// The same Failure recovery agent as the source's (an empty runner is the workflow's own agent, which is the clone's here):
+	// its model and level are then the source's, and left out when they are unchanged, so the clone inherits them the way it
+	// inherits its own model. A model Settings has since disabled is not re-validated; a changed one is sent and checked.
+	const sameAgent =
+		clone !== undefined && clone !== null && source !== undefined && source !== null
+			? (draft.runner || (clone.runner ?? "")) === (source.recovery.runner || (source.runner ?? ""))
+			: false;
+	const fields: { recoveryRunner?: string; recoveryModel?: string; recoveryEffort?: string } = { recoveryRunner: draft.runner };
+	if (!(sameAgent && source && draft.model === source.recovery.model)) fields.recoveryModel = draft.model;
+	if (!(sameAgent && source && draft.effort === source.recovery.effort)) fields.recoveryEffort = draft.effort;
+	return fields;
+}
+
+/**
+ * The agent a Failure recovery's model and level are chosen from: its own agent, or the workflow's when it has none (null
+ * recoveryRunner). A hub without the recovery's agent answers no recoveryRunner, so the workflow's agent is that one.
+ */
+export function recoveryAgentOf(workflow: { recoveryRunner?: string | null; harness?: string | null }): string | null {
+	return workflow.recoveryRunner ?? workflow.harness ?? null;
 }
 
 // --- errors ----------------------------------------------------------------------------------------------

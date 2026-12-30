@@ -5697,6 +5697,22 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					return;
 				}
 			}
+			// The clone's Failure recovery agent, when the clone names one, is checked the way the create route checks it (B5): on
+			// the host it must be installed, and a copilot one in docker needs its token. An inherited one was already here.
+			if (overrides.recoveryRunner && overrides.recoveryRunner !== cloneRunnerOf) {
+				const cloneSandbox = overrides.sandbox === undefined ? (hookRuntime(cloneSource.hookUrl).sandbox ? "docker" : "host") : (overrides.sandbox ?? "host");
+				if (cloneSandbox !== "docker" && !(await runnerInstalledNow(overrides.recoveryRunner))) {
+					sendJson(res, 400, {
+						error: `runner '${overrides.recoveryRunner}' is not installed on this host (install it or use sandbox: docker with an image that ships it)`,
+					});
+					return;
+				}
+				const recoveryTokenProblem = sandboxTokenProblem(overrides.recoveryRunner, cloneSandbox);
+				if (recoveryTokenProblem) {
+					sendTokenRequired(res, recoveryTokenProblem);
+					return;
+				}
+			}
 			try {
 				const clone = cloneWorkflow(workflowId, overrides, { acceptBypassRisk: body.acceptBypassRisk === true });
 				log(`workflow ${workflowId} cloned as '${clone.name}' (${clone.id}) — agent '${clone.agentName}'`);

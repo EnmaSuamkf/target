@@ -47,7 +47,10 @@ export function failedAttemptOf(
 	const runner = step.ranWith?.runner ?? previous?.runner ?? hookRuntime(workflow.hookUrl).harness ?? "an agent";
 	const model = step.ranWith?.model ?? previous?.model ?? null;
 	const effort = step.ranWith?.effort ?? previous?.effort ?? null;
-	const answer = redactSecrets(step.result ?? previous?.answer ?? "");
+	// An answer belongs to the run that gave it. The step's own is the last run's; the previous attempt's is kept only while the
+	// same agent is still its last run (the step lost its result, not its run). Another agent's answer is never shown as this one's.
+	const keepPrevious = previous !== null && (step.ranWith?.runner ?? previous.runner) === previous.runner;
+	const answer = redactSecrets(step.result ?? (keepPrevious ? previous.answer : "") ?? "");
 	const rawReason = options.reason ?? step.error ?? previous?.reason ?? null;
 	const reason = rawReason ? redactSecrets(rawReason) : null;
 	const file = failedAttemptPath(workflow.agentName, step);

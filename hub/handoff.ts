@@ -42,9 +42,13 @@ export function isFinishedStep(step: Step): boolean {
 	return step.kind !== "context" && (step.status === "done" || step.status === "failed");
 }
 
-/** Whether the workflow has finished work at all: the condition under which a change owes a handoff (contract B3). */
+/**
+ * Whether the workflow has finished work at all: the condition under which a change owes a handoff (contract B3). The
+ * context step counts once it is done: the conversation the agent left has the background in it, and the new agent's
+ * first step has none unless the handoff brings it (the index lists the steps the operator wrote, so it stays empty).
+ */
 export function hasFinishedWork(steps: readonly Step[]): boolean {
-	return steps.some(isFinishedStep);
+	return steps.some((step) => isFinishedStep(step) || (step.kind === "context" && step.status === "done"));
 }
 
 /** The title of a step in the index: the first line of its description, cut to a fixed length. */

@@ -692,7 +692,7 @@ export function CreateWorkflowModal({
 					// Same rule for the effort; never sent to a hub that knows none.
 					...cloneEffortField(effort, effortCtl, source, runner),
 					// The clone's Failure recovery agent, model and effort; never sent to a hub without the agent controls.
-					...cloneRecoveryFields(workflowAgents, recovery),
+					...cloneRecoveryFields(workflowAgents, recovery, { runner }, source ? { runner: source.harness, recovery: recoveryDraftOf(source) } : null),
 					sandbox,
 					image: sandbox === "docker" ? image.trim() : "",
 					...(sandbox === "docker" ? { dockerMounts } : {}),

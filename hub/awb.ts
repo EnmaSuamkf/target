@@ -1356,6 +1356,21 @@ function defaultImageOf(runner: string | null): string | null {
 }
 
 /**
+ * The docker block of a hook, as it is for the agent `to` when it was for `from`: its image is `to`'s default only while it
+ * is `from`'s default (a custom image stays), and its token variable NAMES are `to`'s (the names only: a runtime read
+ * from a hook never carries a token value). Null and the host sandbox pass through; the same agent returns the block as it is.
+ */
+export function sandboxForAgent(sandbox: HookSandbox | null, from: string | null, to: string | null): HookSandbox | null {
+	if (!sandbox || !to || from === to) return sandbox;
+	const oldDefault = defaultImageOf(from);
+	const newDefault = defaultImageOf(to);
+	const image = newDefault && sandbox.image === oldDefault ? newDefault : sandbox.image;
+	const tokenNames = new Set(Object.values(SANDBOX_TOKEN_ENV).flat());
+	const kept = (sandbox.env ?? []).filter((entry) => !tokenNames.has(entry.split("=")[0]!));
+	return { ...sandbox, image, env: [...kept, ...sandboxTokenEnv(to)] };
+}
+
+/**
  * Moves a hook (or a copy of one) onto the CLI `to` (contracts B1 and B5), in place: its `consumers` spawn `to`; a docker
  * sandbox keeps its resource limits, mounts and the rest, its image follows `to` only while it is the default image of
  * `from` (a custom image stays), and its token variables become those of `to`. `from` is the CLI the hook spawned before.

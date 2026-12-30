@@ -2847,6 +2847,19 @@ export function clearHandoff(workflowId: string): void {
  * the previous agent, so it must not resume that session with the new agent. Its saved result is what it reads
  * instead, in a session of its own (`own_session_judge`, runner.ts).
  */
+/**
+ * A standalone step that inherits the workflow's agent (it has no runner of its own) keeps the model and the level it was
+ * given for the agent it was written for. A change of agent takes them away, so the step runs on the new agent's own
+ * default. A step with a runner of its own keeps its agent and its settings, and a done step keeps its record.
+ */
+export function clearInheritedStandaloneSettings(workflowId: string): void {
+	open()
+		.prepare(
+			"UPDATE steps SET standalone_model = NULL, standalone_effort = NULL WHERE workflow_id = ? AND kind = 'standalone' AND standalone_runner IS NULL AND status <> 'done'",
+		)
+		.run(workflowId);
+}
+
 export function clearHeldJudgeSessions(workflowId: string): void {
 	open()
 		.prepare(
@@ -3974,7 +3987,8 @@ export function resetSteps(workflowId: string): void {
 			`UPDATE steps SET status = 'pending', result = NULL, error = NULL, session_id = NULL,
 			 started_at = NULL, finished_at = NULL, is_manual_run = 0, phase = 'exec', retry_count = 0,
 			 last_progress_at = NULL, last_progress_kind = NULL, last_progress_token = NULL,
-			 status_manual = 0, status_manual_at = NULL, retry_at = NULL, recovery_count = 0, run_record = NULL
+			 status_manual = 0, status_manual_at = NULL, retry_at = NULL, recovery_count = 0, run_record = NULL,
+			 failed_attempt = NULL
 			 WHERE workflow_id = ? AND selected = 1`,
 		)
 		.run(workflowId);

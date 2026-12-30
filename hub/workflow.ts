@@ -20,6 +20,7 @@ import {
 import {
 	createAwbHook,
 	deleteAwbHook,
+	ensureSandboxImage,
 	deleteStandaloneHooks,
 	abortAwbRun,
 	type AbortOutcome,
@@ -113,6 +114,7 @@ import {
 	dropHeldOperationsOfWorkflow,
 	dropHeldTurn,
 	heldOperationExists,
+	clearHeldCutSessions,
 	heldOperationsOfStep,
 	heldStepIdsOf,
 	heldTurnOfWorkflow,
@@ -226,6 +228,7 @@ import {
 	setWorkflowAgentChange,
 	endWorkflowConversation,
 	clearHeldJudgeSessions,
+	clearInheritedStandaloneSettings,
 	clearHandoff,
 	rearmHandoffRun,
 	setHandoffRun,
@@ -305,7 +308,7 @@ import { buildRecoveryPrompt } from "./recovery-prompt.ts";
 import { registerSecret } from "./redact.ts";
 import { hubHostForStep } from "./sandbox-net.ts";
 import { forgetProbe, humanizeSeconds, probeStepProgress, pruneProbes, stepActivity } from "./progress.ts";
-import { dispatchStep, setLaunchWindowClosedListener, USAGE_LIMIT_NOTE, type Logger } from "./runner.ts";
+import { dispatchInFlight, dispatchStep, setLaunchWindowClosedListener, USAGE_LIMIT_NOTE, type Logger } from "./runner.ts";
 import { QUOTA_RECHECK_AFTER_RESET_MS, QUOTA_RECHECK_WITHOUT_RESET_MS } from "./quota-gate.ts";
 import { resolveLaunchQuotaSettings } from "./quota-settings.ts";
 import { isQuotaRunner } from "./quota.ts";
@@ -3983,7 +3986,7 @@ export class WorkflowNoAgentChangeError extends WorkflowError {
  * at once (B2).
  */
 export function agentChangeBlocker(workflow: Workflow): string | null {
-	if (launchesInFlight.has(workflow.id)) return "a launch is under way";
+	if (launchesInFlight.has(workflow.id) || dispatchInFlight(workflow.id)) return "a launch is under way";
 	if (workflow.status === "recovering" || getRunningRecovery(workflow.id)) return "a Failure recovery is running";
 	const steps = listSteps(workflow.id);
 	if (steps.some((step) => step.status === "running" || step.status === "queued")) return "a step is running";
@@ -4029,15 +4032,18 @@ function applyAgentChange(workflow: Workflow, change: AgentChange, log: Logger):
 				: { runner: from, model: before.model, effort: before.effort },
 		);
 	}
-	// A handoff is due from the old agent when it did finished work (contract B3): the agent that ran before is the one
-	// a handoff names. An agent that never finished a step owes nothing, so the handoff already due stays due.
-	const workedFrom = listSteps(workflow.id).some((step) => isFinishedStep(step) && step.ranWith?.runner === from);
+	// A handoff is due from the old agent when it did work (contract B3): the agent that ran before is the one a handoff
+	// names. A step it ran counts whether it has finished or not: a judge still to run ends before the next step launches,
+	// and the handoff is read then. An agent that never ran a step owes nothing, so the handoff already due stays due.
+	const workedFrom = listSteps(workflow.id).some((step) => step.ranWith?.runner === from);
 	endWorkflowConversation(workflow.id, {
 		handoffFrom: workedFrom && from ? from : null,
 		recoveryModel: recovery.model,
 		recoveryEffort: recovery.effort,
 	});
 	clearHeldJudgeSessions(workflow.id);
+	clearInheritedStandaloneSettings(workflow.id);
+	clearHeldCutSessions(workflow.id);
 	const wait = getActiveQuotaWait(workflow.id);
 	if (wait?.replay.cut?.sessionId) {
 		setQuotaWaitReplay(wait.id, { ...wait.replay, cut: { ...wait.replay.cut, sessionId: null } });
@@ -4750,6 +4756,9 @@ function recordSession(step: Step, sessionId: string | undefined | null): void {
 	// A run that gives back no session owes the handoff it carried again (contract B3; db.ts `rearmHandoffRun`).
 	if (!sessionId) rearmHandoffRun(step.workflowId, step.id);
 	if (step.kind !== "standalone") {
+		// A judge in a session of its own (its step's session was ended by an agent change) is not the workflow's
+		// conversation: the next step would resume it with no handoff in it. The step keeps the session on its own row.
+		if (step.phase === "judge" && step.ownSessionJudge) return;
 		chainSession(step.workflowId, sessionId);
 		return;
 	}
@@ -8909,6 +8918,16 @@ async function beginRecovery(
 	const preflightUrl = capabilities.has(CAPABILITY_PREFLIGHT)
 		? `${brokerOrigin}/api/recoveries/${recovery.id}/preflight?token=${recovery.callbackToken}`
 		: null;
+	// The recovery runs in its own agent's image: an image that is not on this machine is built here first, as a step's is
+	// (dispatchStep). A failed build gives the recovery up before anything is sent.
+	const recoveryImage = hookRuntime(hook.hookUrl).sandbox?.image ?? null;
+	if (recoveryImage !== null) {
+		const ready = await ensureSandboxImage(recoveryImage, log);
+		if (!ready.ok) {
+			await settleRecoveryGaveUp(recovery.id, `the recovery could not be dispatched (${ready.error})`, log);
+			return;
+		}
+	}
 	// The request is about to be sent: the held row says so before it (a stop after it leaves the row as sent).
 	if (heldRow !== null) patchHeldReplay(heldRow, { recoveryRelaunchSent: true });
 	try {
@@ -9102,6 +9121,20 @@ export async function retryStepWithAgent(
 				standaloneEffort: input.effort,
 			});
 			setStepSession(stepId, null);
+		}
+		// A retry from here on runs the step on the new agent, in a session of its own: the session belongs to the agent it
+		// ran with, and a standalone step is pinned to the agent it runs with (its permission and sandbox stay its own).
+		if (scope === "workflow") {
+			setStepSession(stepId, null);
+			if (step.kind === "standalone") {
+				updateStepStandalone(stepId, {
+					standaloneRunner: input.runner,
+					standaloneModel: input.model,
+					standalonePermissionMode: step.standalonePermissionMode,
+					standaloneSandbox: step.standaloneSandbox,
+					standaloneEffort: input.effort,
+				});
+			}
 		}
 	});
 	log(`step ${stepId} reopened to retry with ${input.runner} (${scope === "step" ? "this step only" : "from here on"})`);
@@ -9363,6 +9396,13 @@ export function updateWorkflowRecoveryAgent(
 		throw new WorkflowError("could not write the recovery hook");
 	}
 	setWorkflowRecoveryAgent(workflowId, { runner: agent.runner, model: agent.model, effort: level });
+	// A recovery waiting for quota (its cut run's session belonged to the old agent) continues with the new one, in a new
+	// conversation (B2): its cut session is dropped, here and in its held rows. The steps' sessions stay: their agent did not change.
+	const recoveryWait = getActiveQuotaWait(workflowId);
+	if (recoveryWait && (recoveryWait.replay.recoveryId || recoveryWait.replay.recovery) && recoveryWait.replay.cut?.sessionId) {
+		setQuotaWaitReplay(recoveryWait.id, { ...recoveryWait.replay, cut: { ...recoveryWait.replay.cut, sessionId: null } });
+	}
+	clearHeldCutSessions(workflowId, "recovery");
 	writeStatusMd(workflowId);
 	const updated = getWorkflow(workflowId) ?? workflow;
 	// Through the digest (contract A3): the new recovery agent is reported once, and a later announce does not repeat it.
