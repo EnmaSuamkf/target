@@ -133,7 +133,8 @@ export function agentChangeBody(draft: AgentDraft): WorkflowAgentInput {
 	return { runner: draft.runner, model: draft.model === "" ? null : draft.model, effort: draft.effort === "" ? null : draft.effort };
 }
 
-const SAVING_REASON = "Saving…";
+/** The reason a Save or a field is off while its request is in flight. */
+export const SAVING_REASON = "Saving…";
 const CANCELLING_REASON = "Cancelling…";
 const RECOVERY_LOCKED_REASON = "A recovery or a step is running. Change the recovery agent once it finishes.";
 /** Shown next to the Agent while a step runs: the change is stored and waits for the work in flight (contract B1). */
@@ -248,7 +249,7 @@ export function agentControlView(input: {
 
 /** The line that replaces the Agent's status while a change waits (contract B1): the new agent, named as it is. */
 export function pendingAgentLine(change: AgentChange): string {
-	return `Changes to ${change.runner} at the next step`;
+	return `Changes to ${runnerLabel(change.runner)} at the next step`;
 }
 
 /** The line after an answer that applied the change at once. */

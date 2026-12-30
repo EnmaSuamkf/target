@@ -1,0 +1,276 @@
+/* The agent card on the workflow page (docs/mockups/agent-controls-proposal.html): one card with three rows, one Change button
+   each, and the editor of the open row under them (inline from 640 px, a bottom sheet below). Long agent and model names wrap
+   inside their row and their select at 390 px rather than pushing the page sideways. */
+
+.card {
+	display: grid;
+	min-width: 0;
+	margin-top: var(--space-3);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.head {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+	padding: var(--space-3) var(--space-4);
+	border-bottom: 1px solid var(--border);
+}
+
+.title {
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
+.chip {
+	font-size: var(--text-xs);
+	padding: 2px var(--space-2);
+	border-radius: var(--radius-full);
+	border: 1px solid var(--border);
+	background: var(--surface-sunken);
+	color: var(--text-muted);
+}
+
+.chipRun {
+	background: var(--warn-50);
+	border-color: var(--warn-200);
+	color: var(--warn-700);
+}
+
+.pending {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+	margin: var(--space-3) var(--space-4) 0;
+	padding: var(--space-2) var(--space-3);
+	background: var(--warn-50);
+	border: 1px solid var(--warn-200);
+	border-radius: 10px;
+	font-size: var(--text-sm);
+	color: var(--warn-900);
+	overflow-wrap: anywhere;
+}
+
+.pending p {
+	margin: 0;
+	flex: 1 1 100%;
+}
+
+.row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: var(--space-3);
+	row-gap: 2px;
+	align-items: center;
+	min-width: 0;
+	padding: var(--space-3) var(--space-4);
+	border-bottom: 1px solid var(--border);
+}
+
+.k {
+	grid-column: 1;
+	grid-row: 1;
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--text-muted);
+}
+
+.v {
+	grid-column: 1;
+	grid-row: 2;
+	min-width: 0;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.hint {
+	grid-column: 1;
+	grid-row: 3;
+	min-width: 0;
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+	overflow-wrap: anywhere;
+}
+
+.reasonLine {
+	grid-column: 1;
+	grid-row: 4;
+	min-width: 0;
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+	overflow-wrap: anywhere;
+}
+
+.locked {
+	color: var(--warn-700);
+}
+
+.change {
+	grid-column: 2;
+	grid-row: 2 / span 3;
+	align-self: center;
+}
+
+.editor {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+	padding: var(--space-4);
+	border-top: 1px solid var(--border);
+}
+
+.heading {
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
+.body {
+	display: grid;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.fields {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.field {
+	display: grid;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.wide {
+	grid-column: 1 / -1;
+}
+
+/* The agent choices: one radio per agent, its name and a second line (the mockup's options). */
+.options {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.options legend {
+	padding: 0;
+	margin-bottom: var(--space-1);
+}
+
+.option {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	min-height: 40px;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+	min-width: 0;
+}
+
+.optionOn {
+	border-color: var(--accent-200);
+	background: var(--accent-50);
+}
+
+.option input {
+	flex: none;
+	margin: 3px 0 0;
+}
+
+.optionText {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: var(--text-sm);
+}
+
+.optionText small {
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+}
+
+.label {
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+}
+
+.inline {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	align-items: center;
+	min-width: 0;
+}
+
+.inline :global(.select) {
+	flex: 1 1 12rem;
+	min-width: 0;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+
+/* The foot of the sheet: it takes the whole width, so Save and Cancel are in line with the fields above them. */
+.footer {
+	display: grid;
+	flex: 1 1 100%;
+	width: 100%;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.footer p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	align-items: center;
+}
+
+/* On a phone the editor is the sheet: one column of fields, and Save and Cancel take the foot, a finger's height each. */
+@media (max-width: 639.98px) {
+	.row {
+		padding: var(--space-3);
+	}
+
+	.fields {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.change {
+		min-height: 44px;
+	}
+
+	.option {
+		min-height: 48px;
+	}
+
+	.actions {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.actions > :global(.btn) {
+		min-height: 44px;
+		white-space: normal;
+	}
+}

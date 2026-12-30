@@ -1739,6 +1739,32 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 		});
 	};
 
+	// The Model and effort row of the agent card: a refused save answers with its reason, which the card shows next to its
+	// editor (the toast above is for the older hub's model block).
+	const handleSaveCardModel = async (model: string): Promise<string | null> => {
+		if (!selectedWorkflow) return null;
+		try {
+			const workflow = await api.updateWorkflowModel(selectedWorkflow.id, model);
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success(model === "" ? "Model set to the CLI default." : "Model saved.");
+			return null;
+		} catch (err) {
+			return failureText(err, "Could not save the model.");
+		}
+	};
+
+	const handleSaveCardEffort = async (effort: string): Promise<string | null> => {
+		if (!selectedWorkflow) return null;
+		try {
+			const workflow = await api.updateWorkflowEffort(selectedWorkflow.id, effort);
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success(effort === "" ? "Effort set to the CLI default." : "Effort saved.");
+			return null;
+		} catch (err) {
+			return failureText(err, "Could not save the effort.");
+		}
+	};
+
 	// The agent controls (contract B1, B4, B5). Each answers with the text to show next to its own control, or null when
 	// the hub took it: a refused request keeps the form as it is, so nothing typed is lost.
 	const handleSetWorkflowAgent = async (draft: AgentDraft): Promise<string | null> => {
@@ -1926,6 +1952,8 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 								onSaveResources={handleSaveResources}
 								onSaveDockerMounts={handleSaveWorkflowDockerMounts}
 								onSaveModel={handleSaveWorkflowModel}
+								onSaveCardModel={handleSaveCardModel}
+								onSaveCardEffort={handleSaveCardEffort}
 								onSaveRecoveryModel={handleSaveWorkflowRecoveryModel}
 								onSaveEffort={handleSaveWorkflowEffort}
 								onSaveRecoveryEffort={handleSaveWorkflowRecoveryEffort}

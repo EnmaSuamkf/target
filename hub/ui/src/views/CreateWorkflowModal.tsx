@@ -44,16 +44,21 @@ import {
 	seedEffort,
 } from "../lib/effort.ts";
 import {
-	agentChoiceText,
 	cloneRecoveryFields,
 	createRecoveryFields,
 	draftForAgent,
 	hubHasWorkflowAgents,
-	recoveryAgentChoices,
 	recoveryDraftOf,
 	type AgentDraft,
-	WORKFLOW_AGENT_LABEL,
 } from "../lib/agent.ts";
+import {
+	draftAfterPick,
+	effortPanel,
+	modelChoices,
+	modelsOf,
+	recoveryAgentOptions,
+	runnersWithModels,
+} from "../lib/agent-controls.ts";
 import { prettyPath, relativeTime, truncate } from "../lib/format.ts";
 import type { PrivilegeRefusal } from "../lib/standalone.ts";
 import styles from "./CreateWorkflowModal.module.css";
@@ -617,8 +622,10 @@ export function CreateWorkflowModal({
 	const effortCtl = effortControl(effortLevels(runners, runner), runner);
 	// The Failure recovery's agent: "" is the workflow's own, so its models and levels are the workflow's agent's.
 	const recoveryEffective = recovery.runner === "" ? runner : recovery.runner;
-	const recoveryModelList = modelOptions?.[recoveryEffective as Runner] ?? [];
-	const recoveryCtl = effortControl(effortLevels(runners, recoveryEffective), recoveryEffective);
+	// The lists the page has loaded, merged into the runners answer, so the shared rules read the lists the dialog draws.
+	const withModels = runnersWithModels(runners, modelOptions);
+	const recoveryModelChoices = modelChoices(modelsOf(withModels, recoveryEffective), recovery.model);
+	const recoveryEffort = effortPanel(effortLevels(withModels, recoveryEffective), recoveryEffective, recovery.effort);
 	const noInstalled = probeDone && installedOptions.length === 0;
 	// Same rule as the runners above, for the same reason: a sandbox this host
 	// can't run is not offered at all. Without docker the selector is left with
@@ -970,15 +977,13 @@ export function CreateWorkflowModal({
 									disabled={runnerDisabled}
 									onChange={(ev) => {
 										const next = ev.target.value;
-										const forAgent = next === "" ? runner : next;
-										const enabledIds = modelOptions?.[forAgent as Runner]?.map((m) => m.id) ?? null;
-										setRecovery((current) => draftForAgent(current, next, enabledIds, effortLevels(runners, forAgent)));
+										setRecovery((current) => draftAfterPick(current, next, withModels, runner));
 									}}
 									data-create-recovery-agent
 								>
-									{recoveryAgentChoices(runners).map((choice) => (
+									{recoveryAgentOptions(runners).map((choice) => (
 										<option key={choice.value === "" ? "workflow" : choice.value} value={choice.value}>
-											{choice.value === "" ? WORKFLOW_AGENT_LABEL : agentChoiceText(choice)}
+											{choice.text}
 										</option>
 									))}
 								</select>
@@ -1001,19 +1006,15 @@ export function CreateWorkflowModal({
 									onChange={(ev) => setRecovery({ ...recovery, model: ev.target.value })}
 									data-create-recovery-model
 								>
-									<option value="">CLI default</option>
-									{recovery.model !== "" && !recoveryModelList.some((m) => m.id === recovery.model) && (
-										<option value={recovery.model}>{recovery.model}</option>
-									)}
-									{recoveryModelList.map((m) => (
-										<option key={m.id} value={m.id}>
-											{m.label === m.id ? m.id : `${m.label} (${m.id})`}
+									{recoveryModelChoices.map((option) => (
+										<option key={option.value === "" ? "cli" : option.value} value={option.value}>
+											{option.label}
 										</option>
 									))}
 								</select>
 							)}
 						</Field>
-						{recoveryCtl.kind === "picker" && (
+						{recoveryEffort.kind === "picker" && (
 							<Field label="Recovery effort" hint="How much the recovery agent reasons. CLI default never takes the workflow's effort.">
 								{(props) => (
 									<select
@@ -1024,20 +1025,19 @@ export function CreateWorkflowModal({
 										onChange={(ev) => setRecovery({ ...recovery, effort: ev.target.value })}
 										data-create-recovery-effort
 									>
-										<option value="">{CLI_DEFAULT_EFFORT}</option>
-										{effortOptions(recoveryCtl.levels, recovery.effort).map((level) => (
-											<option key={level} value={level}>
-												{level}
+										{recoveryEffort.options.map((option) => (
+											<option key={option.value === "" ? "cli" : option.value} value={option.value}>
+												{option.label}
 											</option>
 										))}
 									</select>
 								)}
 							</Field>
 						)}
-						{recoveryCtl.kind === "explain" && (
+						{recoveryEffort.kind === "explain" && (
 							<div className={styles.effortNote} data-create-recovery-explain>
 								<span className="label">Recovery effort</span>
-								<p className="hint">{recoveryCtl.text}</p>
+								<p className="hint">{recoveryEffort.text}</p>
 							</div>
 						)}
 					</>
