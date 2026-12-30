@@ -1,7 +1,7 @@
 /**
  * The browser of the change-agent QA's page cases (C15, C16): the free-browser wrapper, in its own headless Chrome, with
- * its own session name. The QA opens at most five windows at a time, closes each window when its case ends, and stops
- * its browser at the end of the run, also when a case fails. It never closes the operator's Chrome or any tab it did not
+ * its own session name. The QA works in ONE window, which every page of a case reuses, and closes its browser when a page
+ * case ends, also when a check fails. It never closes the operator's Chrome or any tab it did not
  * open. Plain Node, built-ins only.
  */
 import { execFile } from "node:child_process";
@@ -37,8 +37,9 @@ export async function evaluate(script) {
 	}
 }
 
-/** The page's console errors (free-browser's `raw errors`), as text. */
+/** The uncaught errors of the pages since the last `clearErrors` (free-browser's `raw errors`), as text. */
 export const pageErrors = () => fb(["raw", "errors"]);
+export const clearErrors = () => fb(["raw", "errors", "--clear"]);
 
 /** Saves a screenshot in the run's screenshot folder and returns its path. */
 export async function shot(folder, name) {
@@ -48,7 +49,7 @@ export async function shot(folder, name) {
 	return file;
 }
 
-/** Opens a page in a window of this session, at a viewport: the window is closed by `close`. */
+/** Opens a page in this session's window, at a viewport. */
 export async function openPage(url, width, height) {
 	await fb(["open", url]);
 	await fb(["raw", "set", "viewport", String(width), String(height)]);
@@ -70,11 +71,15 @@ export async function until(what, probe, timeoutMs = 30_000, step = 250) {
 	}
 }
 
-/** Stops the QA's browser. Errors are not fatal: the browser may already be gone. */
+/**
+ * Closes the QA's own browser: this session only. Never the wrapper's `stop`: it closes every agent-browser session of the
+ * machine and kills by a name pattern, so it would take the browser of another agent with it. Errors are not fatal: the
+ * browser may already be gone.
+ */
 export async function stopBrowser() {
 	try {
-		await fb(["stop"], { timeoutMs: 30_000 });
+		await fb(["raw", "close"], { timeoutMs: 30_000 });
 	} catch {
-		// already stopped
+		// already closed
 	}
 }

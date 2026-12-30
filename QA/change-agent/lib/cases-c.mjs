@@ -226,8 +226,10 @@ async function c8Invalid(pair) {
 		const scoped = await pair.api("POST", `/api/workflows/${wf.id}/steps/${failed}/retry-agent`, { scope: "everywhere", runner: "codex", model: null, effort: null });
 		refusalText(scoped, { must: ['invalid scope (allowed: "step", "workflow")'] }, `C8 invalid, scope ${scope}: an invalid scope`);
 	}
+	const beforeCurrent = { workflow: await snapshotOf(pair, wf), step: await recordOf(pair, wf, failed) };
 	const current = await pair.api("POST", `/api/workflows/${wf.id}/steps/${failed}/retry-agent`, { scope: "workflow", runner: "claude", model: null, effort: null });
 	refusalText(current, { must: ["change its model and effort with their own controls"] }, "C8 invalid, scope workflow, the current agent");
+	same({ workflow: await snapshotOf(pair, wf), step: await recordOf(pair, wf, failed) }, beforeCurrent, "C8 invalid, scope workflow, the current agent: nothing changed");
 	const after = await detailOf(pair, wf);
 	same((await stepOf(pair, wf, failed)).status, "failed", "C8 invalid: the step stays failed");
 	same(after.workflow.agentChange, null, "C8 invalid: nothing is pending");
@@ -540,6 +542,11 @@ async function c11(pair) {
 
 	const changed = await patchAgent(pair, wf, CODEX);
 	check(changed.json?.applied === true, "C11: the change at rest");
+	// Before the new agent has run, the workflow's conversation is still the last one that ran: read with that run's agent.
+	const lastClaude = callsOf(pair, wf).filter((c) => c.as === "claude").pop();
+	const infoBefore = await pair.api("GET", `/api/workflows/${wf.id}/session-info`);
+	same([infoBefore.json?.sessionId, infoBefore.json?.harness], [lastClaude.session, "claude"], "C11: session-info reads the last conversation with claude, not with the hook's new agent");
+	check((infoBefore.json?.usage?.outputTokens ?? 0) > 0, `C11: session-info has that conversation's tokens: ${short(infoBefore.json?.usage)}`);
 	const later = await addStep(pair, wf, "QA-CA-c11 later: answer in one word [[QA-FAKE id=c11-later compact]]");
 	await startSteps(pair, wf, [later]);
 	await waitDone(pair, wf, [later], "C11 the later step");
@@ -571,6 +578,10 @@ async function c11(pair) {
 	// The workflow's own reading (session-info) follows its current session: the later step's codex run.
 	const info = await pair.api("GET", `/api/workflows/${wf.id}/session-info`);
 	check(info.status === 200, `C11: session-info: HTTP ${info.status}`);
+	same([info.json?.sessionId, info.json?.harness], [codexRun.session, "codex"], "C11: session-info names codex's session and codex");
+	const codexSays = codexTranscriptOf(pair, codexRun.session);
+	usageMatches(info.json?.usage, codexSays, "C11 session-info");
+	same(info.json?.lastCompactionAt, codexSays.lastCompactionAt, "C11: session-info's last compaction is codex's");
 }
 
 /** The usage of claude's session as its transcript says it (the QA's own count of the file the fake wrote). */

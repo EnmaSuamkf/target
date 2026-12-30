@@ -248,7 +248,8 @@ test("an older hub: no `efforts` and no effort fields mean no picker anywhere an
 test("an older hub, at source level: every Effort is drawn only under these rules, and nothing is sent outside them", () => {
 	const fact = read("components/WorkflowModelFact.tsx");
 	assert.match(fact, /onSaveEffort !== undefined && \(isRecovery \? workflowHasRecoveryEffort\(workflow\) : workflowHasEffort\(workflow\)\)/);
-	assert.match(fact, /effortControl\(effortLevels\(runners, workflow\.harness\), workflow\.harness\)/);
+	// The levels follow the agent the picker is for: the recovery's own agent (or the workflow's), set in listAgent.
+	assert.match(fact, /effortControl\(effortLevels\(runners, listAgent\), listAgent\)/);
 	assert.match(fact, /\{effort\.kind === "picker" && \(/, "the picker only for a picker");
 	const create = read("views/CreateWorkflowModal.tsx");
 	assert.match(create, /Object\.assign\(input, createEffortField\(effort, effortCtl\)\);/, "create: only what createEffortField gives");

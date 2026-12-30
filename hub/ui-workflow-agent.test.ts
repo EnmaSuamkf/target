@@ -759,6 +759,25 @@ test("the controls keep to 390 px: long agent and model names wrap inside their 
 	assert.match(css, /flex-wrap: wrap/);
 });
 
+test("the retry panel takes a full line of the step's row of actions, as a flex row and as the grid of a phone, and stretches no button", () => {
+	const panel = read("components/RetryWithAgent.tsx");
+	assert.match(panel, /<div className=\{styles\.retry\} data-retry-with-agent>/, "the wrapper is not a cell of the row");
+	assert.match(panel, /<fieldset id=\{`\$\{idBase\}-panel`\} className=\{`\$\{styles\.wide\} \$\{styles\.panel\}`\}>/, "the panel has the full-line class");
+	assert.match(panel, /<p className=\{`hint \$\{styles\.wide\}`\} id=\{`\$\{idBase\}-open-reason`\}/, "and so has the reason that the button is off");
+	const css = read("components/AgentFact.module.css");
+	const rule = (selector: string): string => css.split(`\n${selector} {`)[1]?.split("}")[0] ?? "";
+	assert.match(rule(".retry"), /display: contents;/);
+	assert.match(rule(".retry > :global(.btn)"), /grid-column: 1 \/ -1;/, "its long label does not fit in half of a phone's row");
+	assert.match(rule(".retry > .wide"), /flex: 1 1 100%;/, "a line of its own in the flex row");
+	assert.match(rule(".retry > .wide"), /grid-column: 1 \/ -1;/, "every column of the phone's grid");
+	assert.match(rule(".retry > .wide"), /min-width: 0;/, "a fieldset is never wider than its line");
+	assert.match(rule(".panel"), /border: 1px solid var\(--border-strong\);/, "one border, not the browser's own for a fieldset");
+	assert.doesNotMatch(rule(".scopes") + rule(".scope"), /border/, "no line inside another line");
+	const row = read("views/StepItem.module.css");
+	assert.match(row, /\n\.actions \{\s*display: flex;\s*flex-wrap: wrap;/, "the row those two rules are for: it wraps");
+	assert.match(row, /\n\t\.actions \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/, "and it is a grid on a phone");
+});
+
 test("the answer of the planner's and the workflow's agent is read from the answer keys, not a list written in the page", () => {
 	const lib = read("lib/agent.ts");
 	assert.doesNotMatch(lib, /"claude", "codex"|\["claude", "codex"/, "the choices are never a list of ours");

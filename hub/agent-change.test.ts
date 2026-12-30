@@ -669,16 +669,17 @@ test("a quota wait of a retry ends with the change and the retry goes on once wi
 	assert.equal(requestsOf(id).length, 3, "the retry goes on once");
 });
 
-test("a quota wait of a judge ends with the change: the judge goes on once with the new agent, in a session of its own, reading the saved result", async () => {
+// In every permission mode: a judge that may not read the results folder gets the same preamble, with the step's task in it.
+for (const permissions of [{ permissionMode: "auto" }, { permissionMode: "bypassPermissions", acceptBypassRisk: true }]) test(`a quota wait of a judge ends with the change: the judge goes on once with the new agent, in a session of its own, reading the task and the saved result (${permissions.permissionMode})`, async () => {
 	const usage = { claude: 10, codex: 10 };
 	quotaUsage(usage);
-	const id = String((await created()).id);
+	const id = String((await created(permissions)).id);
 	const step = addStep(id, "QA- a judged step held by quota", { acceptanceCriteria: "the answer says three", maxRetries: 0 });
 	await startWorkflow(id, cfg, log, [step.id]);
 	await until(() => requestsOf(id).length === 1, "the run");
 	// Claude is over its limit when the judge is due: the judge is deferred.
 	usage.claude = 95;
-	await onStepResult(step.id, { ok: true, result: "three", sessionId: "sess-q" }, cfg, log);
+	await onStepResult(step.id, { ok: true, result: "the saved answer", sessionId: "sess-q" }, cfg, log);
 	await until(() => getWorkflow(id)!.status === "quota_wait", "the quota wait of the judge");
 	assert.equal(requestsOf(id).length, 1, "nothing of the judge reached the broker");
 
@@ -689,8 +690,10 @@ test("a quota wait of a judge ends with the change: the judge goes on once with 
 	const judge = requestsOf(id)[1]!;
 	assert.equal(judge.runner, "codex");
 	assert.equal(judge.session, null, "the judge does not resume the session of the old agent");
-	assert.match(judge.input, /BEGIN STEP RESULT/, "the judge reads the saved result");
-	assert.match(judge.input, /three/);
+	assert.match(judge.input, /ran in another session, so you have not seen it/, "the judge is told that it has not seen the step");
+	assert.match(judge.input, /QA- a judged step held by quota/, "the judge reads the step's task");
+	assert.match(judge.input, /BEGIN STEP RESULT -----\nthe saved answer\n/, "the judge reads the saved result");
+	assert.match(judge.input, /the answer says three/, "the judge reads the criterion");
 	assert.ok(brokerRequests.slice(since).every((r) => r.runner === "codex"), "the old agent is not called again");
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	assert.equal(requestsOf(id).length, 2, "the judge goes on once");

@@ -6,7 +6,7 @@
  */
 import * as fs from "node:fs";
 import { CaseFailure, check, same, short, until, wait } from "./check.mjs";
-import { CODEX, addStep, callsOf, calls, createWorkflow, detailOf, inputOf, patchAgent, release, settle, startSteps, stepOf, waitDone, waitHeld, waitHeldCount, waitStep, waitWorkflow } from "./flow.mjs";
+import { CODEX, addStep, callsOf, calls, createWorkflow, detailOf, inputOf, patchAgent, release, settle, startSteps, stepOf, waitDone, waitHeld, waitStep, waitWorkflow } from "./flow.mjs";
 import { CODEX_MODEL } from "./stack.mjs";
 
 /** The handoff's note (handoff.ts, part 2): whichever agent worked before, the sentence is the same. */
@@ -294,32 +294,81 @@ async function c6Judge(pair) {
 	await waitDone(pair, wf, [step], "C6 judge: the judge on codex", 120_000);
 	await settle();
 	same(callsOf(pair, wf).filter((c) => c.as === "claude" && c.kind === "task").length, 1, "C6 judge: the task ran once, on claude");
-	same(callsOf(pair, wf, "judge").map((c) => c.as), ["codex"], "C6 judge: the judge ran once, on codex");
+	const judges = callsOf(pair, wf, "judge");
+	same(judges.map((c) => c.as), ["codex"], "C6 judge: the judge ran once, on codex");
+	// A session of its own, which has seen nothing: its prompt has the step's task, the saved result and the criterion (B2).
+	const [judge] = judges;
+	same(judge.resume, null, "C6 judge: the judge runs in a session of its own");
+	const input = inputOf(judge.text);
+	check(input.includes("a step that ran in another session, so you have not seen it"), "C6 judge: its prompt says that it has not seen the step");
+	check(input.includes("QA-CA-C6 judged answer"), "C6 judge: its prompt has the step's task");
+	check(input.includes("----- BEGIN STEP RESULT -----\nQA-OK c6-judge\n----- END STEP RESULT -----"), "C6 judge: its prompt has the saved result");
+	check(input.includes("QA-CA-C6 the answer is a word"), "C6 judge: its prompt has the criterion");
+	same(handoffsIn(judge.text), 0, "C6 judge: a judge carries no handoff");
 	pair.setUsage("claude", 10);
+	// The judge's session is not the workflow's conversation: the next step starts one, with the handoff.
+	const next = await addStep(pair, wf, "QA-CA-C6 judge next: answer in one word");
+	await startSteps(pair, wf, [next]);
+	await waitDone(pair, wf, [next], "C6 judge: the next step");
+	const run = callsOf(pair, wf).find((c) => c.text.includes("QA-CA-C6 judge next: answer"));
+	same([run.as, run.resume, handoffsIn(run.text)], ["codex", null, 1], "C6 judge: the next step starts codex's conversation, with the handoff");
 }
 
-/** A recovery held by a quota wait: the change ends the wait, and the recovery runs once with the recovery's agent (the new one). */
+/**
+ * A recovery held by a quota wait: claude goes over its limit while its judge runs, the judge rejects the step for good, and
+ * the recovery is the launch that waits (a run that fails by itself starts no recovery, docs/failure-recovery.md). The change
+ * ends the wait: the recovery runs once with the recovery's agent (the workflow's, so the new one), and the step that it
+ * relaunches runs once on the new agent.
+ */
 async function c6Recovery(pair) {
 	const wf = await createWorkflow(pair, "c6-recovery");
-	const step = await addStep(pair, wf, "QA-CA-C6 recovered answer [[QA-FAKE id=c6-recovery hold]]", {
-		acceptanceCriteria: "QA-CA-C6 the answer is a word [[QA-JUDGE id=c6-recovery reject=1]]",
+	const step = await addStep(pair, wf, "QA-CA-C6 recovered answer [[QA-FAKE id=c6-recovery]]", {
+		acceptanceCriteria: "QA-CA-C6 the answer is a word [[QA-JUDGE id=c6-recovery reject=1 hold]]",
 		recoverOnFailure: true,
 		maxRecoveries: 1,
 	});
 	await startSteps(pair, wf, [step]);
-	await waitHeld(pair, "c6-recovery", "C6 recovery: the task");
+	await waitHeld(pair, "c6-recovery", "C6 recovery: the judge");
 	pair.setUsage("claude", 99);
 	await settle(2000);
 	release(pair, "c6-recovery");
-	await waitWorkflow(pair, wf, ["quota_wait"], "C6 recovery: the recovery waits for claude's quota", 60_000);
+	const waiting = await waitWorkflow(pair, wf, ["quota_wait"], "C6 recovery: the recovery waits for claude's quota", 60_000);
+	same(waiting.quotaWait?.operation?.kind ?? null, "recovery", `C6 recovery: what waits is the recovery: ${short(waiting.quotaWait)}`);
+	same((await stepOf(pair, wf, step)).status, "failed", "C6 recovery: the step has failed for good");
+	same(callsOf(pair, wf, "judge").map((c) => c.as), ["claude"], "C6 recovery: its judge ran on claude");
+	same(callsOf(pair, wf, "recovery").length, 0, "C6 recovery: the recovery has not run");
 	const patched = await patchAgent(pair, wf, CODEX);
 	check(patched.json?.applied === true, `C6 recovery: the change ends the wait: ${short(patched.json)}`);
-	// The recovery on the new agent is held by the same directive, so it waits for its release: the recovery ran once there.
-	await waitHeldCount(pair, "c6-recovery", 2, "C6 recovery: the recovery on the new agent");
-	same(callsOf(pair, wf, "recovery").map((c) => c.as), ["codex"], "C6 recovery: the recovery runs once, on the new agent");
-	release(pair, "c6-recovery");
 	await waitDone(pair, wf, [step], "C6 recovery: the relaunched step", 150_000);
 	await settle();
+	same(callsOf(pair, wf, "recovery").map((c) => c.as), ["codex"], "C6 recovery: the recovery ran once, on the new agent");
+	same(callsOf(pair, wf).map((c) => c.as), ["claude", "codex"], "C6 recovery: the step ran on claude, then once on codex after its recovery");
+	pair.setUsage("claude", 10);
+}
+
+/** The new agent is over its own limit: the change is applied, and what was waiting waits again, as any launch; then it runs once. */
+async function c6Both(pair) {
+	const wf = await createWorkflow(pair, "c6-both");
+	pair.setUsage("claude", 99);
+	pair.setUsage("codex", 99);
+	const step = await addStep(pair, wf, "QA-CA-C6 both limits: answer in one word");
+	await startSteps(pair, wf, [step]);
+	await waitWorkflow(pair, wf, ["quota_wait"], "C6 both: the first attempt waits for claude's quota", 60_000);
+	const patched = await patchAgent(pair, wf, CODEX);
+	check(patched.json?.applied === true, `C6 both: the change is applied: ${short(patched.json)}`);
+	const again = await until("C6 both: a new wait, for codex's quota", async () => {
+		const { workflow } = await detailOf(pair, wf);
+		return workflow.status === "quota_wait" && workflow.harness === "codex" && JSON.stringify(workflow.quotaWait ?? "").includes("codex") ? workflow : null;
+	}, 60_000);
+	check(again, "C6 both: an ordinary new wait");
+	await settle(2000);
+	same(callsOf(pair, wf).length, 0, "C6 both: nothing ran while both are over their limits");
+	pair.setUsage("codex", 10);
+	const recheck = await pair.api("POST", `/api/workflows/${wf.id}/quota-wait/recheck`, {});
+	check(recheck.status === 200, `C6 both: recheck: HTTP ${recheck.status} ${short(recheck.json)}`);
+	await waitDone(pair, wf, [step], "C6 both: the attempt on codex", 120_000);
+	await settle();
+	same(callsOf(pair, wf).map((c) => c.as), ["codex"], "C6 both: the attempt runs once, on codex");
 	pair.setUsage("claude", 10);
 }
 
@@ -401,6 +450,7 @@ export const CASES_B = {
 		await ctx.isolated("a quota wait of a retry ends and runs once on the new agent", c6Retry);
 		await ctx.isolated("a quota wait of a judge ends and the judge runs once on the new agent", c6Judge);
 		await ctx.isolated("a quota wait of a recovery ends and the recovery runs once on the new agent", c6Recovery);
+		await ctx.isolated("a new agent that is over its own limit is an ordinary new wait, and the held launch runs once after it", c6Both);
 		await ctx.isolated("a workflow the operator paused stays paused and runs its held step on the new agent when resumed", c6Paused);
 		await ctx.isolated("a paused Target stays paused and runs its held step on the new agent when resumed", c6Target);
 	},

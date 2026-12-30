@@ -559,16 +559,15 @@ export function composeStepInput(
 		listFieldAttachments(workflow.id, step.id, "description"),
 	);
 	if ((options.mode ?? "exec") === "judge") {
-		// A judge in a session of its own has not seen the step: it reads the saved result. That is a standalone
-		// step's judge, and the judge of a step whose session an agent change ended (B2, `ownSessionJudge`).
+		// A judge in a session of its own has not seen the step: it reads its task and the saved result. That is a
+		// standalone step's judge, and the judge of a step whose session an agent change ended (B2, `ownSessionJudge`).
+		// It comes before `judgeCannotReadResults`: that preamble has the result only, for a judge that saw the task.
 		const lead =
-			standalone && options.freshSession
+			options.freshSession && (standalone || step.ownSessionJudge)
 				? judgedStepPreamble(step, workflow, descriptionImages)
 				: options.judgeCannotReadResults
 					? recordedResultPreamble(step, workflow)
-					: options.freshSession && step.ownSessionJudge
-						? judgedStepPreamble(step, workflow, descriptionImages)
-						: "";
+					: "";
 		return `${lead}${judgeInput(step.acceptanceCriteria ?? "", delegated, acceptanceImages)}`;
 	}
 	// A standalone step gets the pointer at the end of its prompt instead.

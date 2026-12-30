@@ -310,7 +310,13 @@ async function c3Restart(pair) {
 	const applications = fs.readFileSync(pair.logFiles.hub, "utf8").split("\n").filter((line) => line.includes(`workflow ${wf.id} agent changed from`));
 	same(applications.length, 1, "C3 restart: the change is applied exactly once, across the restart");
 	const hook = triplePf(await hookOf(pair, wf));
-	same(hook.runner, "codex", "C3 restart: the hook names codex");
+	same(hook, CODEX, "C3 restart: the hook names codex, with its model and its level");
+	// The change is real for the next launch: the next step runs once on codex, in a new session.
+	const next = await addStep(pair, wf, "QA-CA-C3 restarted next: answer in one word");
+	await startSteps(pair, wf, [next]);
+	await waitDone(pair, wf, [next], "C3 restart: the next step");
+	await settle();
+	checkNewAgentRun(codexRunsOf(pair, wf).filter((c) => c.text.includes("QA-CA-C3 restarted next: answer")), "C3 restart: the next step");
 }
 
 /**
@@ -364,6 +370,9 @@ async function c3(ctx) {
 
 // --- C4: the handoff's prompt --------------------------------------------------------------------------------
 
+/** A 1x1 PNG: the smallest real image a context can carry. */
+const ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const RESOURCE_TEXT = "QA-CA-C4 guide: the report has one page.";
 const CONTEXT = "QA-CA-C4 context: the workflow builds a small report; keep the report in the folder.";
 
 async function c4(ctx) {
@@ -373,6 +382,13 @@ async function c4(ctx) {
 	await ctx.sub("the prompt has the six parts in order, the index, the last three results, the cut, the redaction and the pending output once", async () => {
 		const wf = await createWorkflow(pair, "c4");
 		await pair.api("PATCH", `/api/workflows/${wf.id}/context`, { conversationContext: CONTEXT });
+		// The context's image and a resource: a first step gets both, so the handoff brings both.
+		const image = await pair.api("POST", `/api/workflows/${wf.id}/attachments`, { field: "context", filename: "qa-ca-c4.png", mime: "image/png", data: ONE_PIXEL_PNG });
+		check(image.status === 200 && image.json?.attachment?.id, `C4: pin the context's image: HTTP ${image.status} ${short(image.json)}`);
+		const set = await pair.api("POST", "/api/resourcesets", { name: "QA-CA-C4 set", resources: [{ name: "qa-ca-c4-guide", kind: "doc", description: "QA guide", content: RESOURCE_TEXT }] });
+		check(set.status < 300 && set.json?.resourceSet?.id, `C4: create the resource set: HTTP ${set.status} ${short(set.json)}`);
+		const attached = await pair.api("PATCH", `/api/workflows/${wf.id}/resourcesets`, { resourceSelections: [{ resourceSetId: set.json.resourceSet.id }] });
+		check(attached.status === 200, `C4: attach the resource set: HTTP ${attached.status} ${short(attached.json)}`);
 		const one = await addStep(pair, wf, "QA-CA-C4 one: answer in one word");
 		const two = await addStep(pair, wf, "QA-CA-C4 two: a long answer [[QA-FAKE id=c4-two big=40000]]");
 		const three = await addStep(pair, wf, "QA-CA-C4 three: a secret answer [[QA-FAKE id=c4-three secret]]");
@@ -393,6 +409,14 @@ async function c4(ctx) {
 		check(run && run.as === "codex", "C4: the handoff run is on codex");
 		const text = inputOf(run.text);
 		await checkHandoff(text, { wf, pair, one, two, three, four, standalone, next });
+		// Part 1 is what a first step gets: the image's file, as the context step got it, and the resource, before the note.
+		const noteAt = text.indexOf("Another agent (claude) worked on this workflow before this conversation.");
+		const contextRun = callsOf(pair, wf).find((c) => inputOf(c.text).includes(CONTEXT) && c.as === "claude");
+		const imagePath = inputOf(contextRun.text).match(/(\/\S+\.png)/)?.[1];
+		check(imagePath && fs.existsSync(imagePath), `C4: the context step names the image's file: ${short(imagePath)}`);
+		check(text.includes(imagePath) && text.indexOf(imagePath) < noteAt, "C4: the handoff's context names the same image file, before the note");
+		same(text.split(RESOURCE_TEXT).length - 1, 1, "C4: the resource is in the prompt once");
+		check(text.indexOf(RESOURCE_TEXT) < noteAt, "C4: the resource comes with the context, before the note");
 	});
 	await ctx.sub("the second step of the new agent resumes its session, with no handoff", async () => {
 		const wf = await createWorkflow(pair, "c4-second");

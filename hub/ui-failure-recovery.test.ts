@@ -216,7 +216,8 @@ test("WorkflowDetail has a Recovery model selector next to the Model, saved thro
 	assert.match(fact, /const label = isRecovery \? "Recovery model" : "Model";/);
 	assert.match(fact, /\(isRecovery \? workflow\.recoveryModel : workflow\.model\) \?\? ""/);
 	assert.match(fact, /<option value="">CLI default<\/option>/);
-	assert.match(fact, /caps\.runners\.find\(\(r\) => r\.id === workflow\.harness\)\?\.models/, "same source as the model picker");
+	// The list is the agent's own: the recovery's agent, or the workflow's (listAgent), the same source as the model picker.
+	assert.match(fact, /caps\.runners\.find\(\(r\) => r\.id === listAgent\)\?\.models/, "same source as the model picker");
 	const app = read("App.tsx");
 	assert.match(app, /api\.updateWorkflowRecoveryModel\(selectedWorkflow\.id, model\)/);
 	assert.match(app, /onSaveRecoveryModel=\{handleSaveWorkflowRecoveryModel\}/);

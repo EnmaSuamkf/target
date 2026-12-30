@@ -110,6 +110,30 @@ async function c12(ctx, capture) {
 		same(eventsOf(capture).filter((e) => e.workflow_id === wf.id && e.kind === "workflow.updated" && e.data?.agent === "codex").length, 0, "C12 cancelled: no workflow.updated with the cancelled agent");
 	});
 
+	await ctx.sub("a change that waited is reported when it is applied, at the end of the step, once and in order", async () => {
+		const wf = await createWorkflow(pair, "c12-waited");
+		const held = await addStep(pair, wf, "QA-CA-c12 waited held [[QA-FAKE id=c12-waited hold]]");
+		const next = await addStep(pair, wf, "QA-CA-c12 waited next: answer in one word");
+		await startSteps(pair, wf, [held, next]);
+		await waitHeld(pair, "c12-waited", "C12 waited: the step");
+		const pending = await patchAgent(pair, wf, CODEX);
+		check(pending.json?.applied === false, "C12 waited: the change waits");
+		await flushed();
+		same(kindOf(capture, "workflow.agent_changed", wf.id).length, 0, "C12 waited: nothing is reported while it waits");
+		release(pair, "c12-waited");
+		await waitDone(pair, wf, [held, next], "C12 waited: both steps end", 120_000);
+		await flushed();
+		const mine = eventsOf(capture).filter((e) => e.workflow_id === wf.id && (e.kind === "workflow.updated" || e.kind === "workflow.agent_changed"));
+		const at = mine.findIndex((e) => e.kind === "workflow.agent_changed");
+		same(mine.filter((e) => e.kind === "workflow.agent_changed").length, 1, "C12 waited: workflow.agent_changed once");
+		same([mine[at - 1]?.kind, mine[at - 1]?.data?.agent], ["workflow.updated", "codex"], "C12 waited: right after workflow.updated with codex");
+		same(mine[at].data, { from: "claude", to: "codex", model: CODEX_MODEL, effort: "high", step_id: next, step_number: 2 }, "C12 waited: the change's own data, with the next step");
+		// The report came with the change, not with the next start of the hub: the next step's own events come after it.
+		const all = eventsOf(capture).filter((e) => e.workflow_id === wf.id);
+		const started = all.findIndex((e) => e.kind === "step.started" && (e.step_id === next || e.data?.step_id === next));
+		check(started > all.findIndex((e) => e.kind === "workflow.agent_changed"), "C12 waited: the change is reported before the next step starts");
+	});
+
 	await ctx.sub("a retry with scope step sends no workflow.agent_changed; a retry from here on sends one", async () => {
 		const wf = await createWorkflow(pair, "c12-retry");
 		const failing = await addStep(pair, wf, "QA-CA-c12 retry failing [[QA-FAKE id=c12-retry]]", {

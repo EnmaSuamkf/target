@@ -24,6 +24,9 @@ import styles from "./AgentFact.module.css";
  * The button that opens the panel is off when no scope can be used. A panel that is open stays open with what was
  * typed. A refused retry keeps what was typed and shows the server's text under the form. A second press while the
  * request runs does nothing.
+ *
+ * It is drawn inside the step's row of actions: its button is one more button of that row, and the panel (or the reason
+ * the button is off) takes a full line of its own under it, at any width (`.retry` and `.wide` in AgentFact.module.css).
  */
 export function RetryWithAgent({
 	step,
@@ -100,7 +103,7 @@ export function RetryWithAgent({
 	};
 
 	return (
-		<div className={styles.block} data-retry-with-agent>
+		<div className={styles.retry} data-retry-with-agent>
 			<button
 				type="button"
 				className="btn btn--sm"
@@ -114,12 +117,12 @@ export function RetryWithAgent({
 				{RETRY_TITLE}
 			</button>
 			{!open && view.open.reason && (
-				<p className="hint" id={`${idBase}-open-reason`} data-retry-open-reason>
+				<p className={`hint ${styles.wide}`} id={`${idBase}-open-reason`} data-retry-open-reason>
 					{view.open.reason}
 				</p>
 			)}
 			{open && (
-				<fieldset id={`${idBase}-panel`} className={styles.block}>
+				<fieldset id={`${idBase}-panel`} className={`${styles.wide} ${styles.panel}`}>
 					<legend className={styles.label}>{RETRY_TITLE}</legend>
 					<label className={styles.label} htmlFor={`${idBase}-agent`}>
 						Agent
@@ -210,9 +213,9 @@ export function RetryWithAgent({
 							{line}
 						</p>
 					))}
-					<div role="radiogroup" aria-label="Which steps run on that agent" className={styles.block}>
+					<div role="radiogroup" aria-label="Which steps run on that agent" className={styles.scopes}>
 						{view.scopes.map((choice) => (
-							<div key={choice.scope} className={styles.block}>
+							<div key={choice.scope} className={styles.scope}>
 								<label className={styles.label}>
 									<input
 										type="radio"

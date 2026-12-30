@@ -94,6 +94,7 @@ export async function crashChild(child) {
  *   [[QA-FAKE id=<name> big=N]]       the answer is N bytes long, ending with BIG-END
  *   [[QA-FAKE id=<name> secret]]      the answer carries a token-shaped secret
  *   [[QA-JUDGE id=<name> reject=N]]   the first N judgements of that id reject, with a reason
+ *   [[QA-JUDGE id=<name> hold]]       the first judgement of that id waits until release-<name> exists
  *   STATE/hold-<name>                 (a file) the same hold, for a run whose prompt the case does not write
  * A run of the Failure recovery agent relaunches the workflow through its own API (the URL and the token its prompt gives).
  * Every process a fake starts records its PID; stopFakes stops only those, by PID, after its command line is checked.
@@ -209,12 +210,13 @@ if (as === "claude") {
 // A hold: the run waits until release-<id> exists. A hold of a directive holds the runs up to its count (hold=N);
 // a hold file (hold-<id>) holds the next run only: it is taken away when that run starts, and so is the release
 // file when the run is let go, so the next run of the same id is not held by an old file.
+// A judge is held only by its own directive ([[QA-JUDGE ... hold]]), never by a hold file.
 const holdFile = path.join(state, "hold-" + id);
 const releaseFile = path.join(state, "release-" + id);
 const directiveHold = d.hold !== undefined && n <= Number(d.hold);
-const fileHold = fs.existsSync(holdFile);
+const fileHold = kind !== "judge" && fs.existsSync(holdFile);
 if (fileHold) fs.unlinkSync(holdFile);
-if ((directiveHold || fileHold) && kind !== "judge") {
+if (directiveHold || fileHold) {
 	fs.writeFileSync(path.join(state, "held-" + id + "-" + kind + "-" + n), "1");
 	const until = Date.now() + 150000;
 	while (!fs.existsSync(releaseFile) && Date.now() < until) {
