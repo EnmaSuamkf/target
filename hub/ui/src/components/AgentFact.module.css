@@ -1,0 +1,90 @@
+/* The look of WorkflowModelFact: its own full-width block under the facts grid, a label above each control, and one row
+   of controls that wraps. A long agent or model name wraps inside its select at 390 px rather than pushing the page. */
+.block {
+	display: grid;
+	gap: var(--space-2);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--border-strong);
+	min-width: 0;
+}
+
+.label {
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+}
+
+.row {
+	display: flex;
+	gap: var(--space-2);
+	align-items: center;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.row :global(.select) {
+	flex: 0 1 28rem;
+	min-width: 0;
+	max-width: 100%;
+	width: auto;
+	overflow-wrap: anywhere;
+}
+
+.block p {
+	margin: 0;
+	max-width: 48rem;
+	overflow-wrap: anywhere;
+}
+
+/* "Retry with another agent" lives in the step's row of actions, a wrapping flex row that is a two-column grid on a phone.
+   Its own box is not drawn, so its button is one more button of that row, and what opens under it takes a whole line in
+   both layouts. As one more cell of the row, the open panel stretched the buttons beside it to its height, and at 390 px
+   it was squeezed into one column with its texts cut. */
+.retry {
+	display: contents;
+}
+
+/* On a phone the row has two columns, and this label is wider than one of them. (In the flex row it changes nothing.) */
+.retry > :global(.btn) {
+	grid-column: 1 / -1;
+}
+
+.retry > .wide {
+	flex: 1 1 100%;
+	grid-column: 1 / -1;
+	min-width: 0;
+	max-width: none;
+	margin: 0;
+}
+
+.panel {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-sm);
+}
+
+.panel p {
+	margin: 0;
+	max-width: 48rem;
+	overflow-wrap: anywhere;
+}
+
+.scopes {
+	display: grid;
+	gap: var(--space-3);
+	margin: var(--space-2) 0;
+}
+
+.scope {
+	display: grid;
+	gap: var(--space-1);
+}
+
+@media (max-width: 30rem) {
+	.row :global(.select) {
+		flex: 1 1 100%;
+		width: 100%;
+	}
+}

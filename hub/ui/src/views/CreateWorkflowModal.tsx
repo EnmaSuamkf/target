@@ -43,6 +43,17 @@ import {
 	effortOptions,
 	seedEffort,
 } from "../lib/effort.ts";
+import {
+	agentChoiceText,
+	cloneRecoveryFields,
+	createRecoveryFields,
+	draftForAgent,
+	hubHasWorkflowAgents,
+	recoveryAgentChoices,
+	recoveryDraftOf,
+	type AgentDraft,
+	WORKFLOW_AGENT_LABEL,
+} from "../lib/agent.ts";
 import { prettyPath, relativeTime, truncate } from "../lib/format.ts";
 import type { PrivilegeRefusal } from "../lib/standalone.ts";
 import styles from "./CreateWorkflowModal.module.css";
@@ -251,6 +262,10 @@ export function CreateWorkflowModal({
 	const [model, setModel] = useState("");
 	// "" = CLI default. Always one of the selected agent's levels (lib/effort.ts).
 	const [effort, setEffort] = useState("");
+	// The Failure recovery's own agent, model and effort (contract B5). Drawn only when the hub says it takes them: an
+	// older hub gets no recovery fields, and none are sent. "" is the workflow's own agent.
+	const [recovery, setRecovery] = useState<AgentDraft>({ runner: "", model: "", effort: "" });
+	const [workflowAgents, setWorkflowAgents] = useState(false);
 	const [sandbox, setSandbox] = useState<Sandbox>("host");
 	const [image, setImage] = useState("");
 	const [permissionMode, setPermissionMode] = useState<"" | PermissionMode>("");
@@ -367,10 +382,12 @@ export function CreateWorkflowModal({
 			let avail: RunnerAvailability[] = [];
 			let boxes: SandboxAvailability[] = [];
 			let failed = false;
+			let supportsAgents = false;
 			try {
 				const [caps, mountSettings] = await Promise.all([listHostCapabilities(), getDockerMountSettings()]);
 				if (!cancelled) setDefaultDockerMounts(mountSettings.mounts);
 				avail = caps.runners;
+				supportsAgents = hubHasWorkflowAgents(caps);
 				boxes = caps.sandboxes;
 			} catch {
 				// Hub down / network blip — record it so the selector shows an
@@ -382,6 +399,7 @@ export function CreateWorkflowModal({
 			setSandboxes(boxes);
 			setProbeFailed(failed);
 			setLoadingRunners(false);
+			setWorkflowAgents(supportsAgents);
 			// The source's own runtime, when this host still has it installed —
 			// a clone of a free-code workflow on a machine that has since lost the
 			// binary falls back to what can actually run, since offering it would
@@ -390,6 +408,8 @@ export function CreateWorkflowModal({
 			const chosen = inherited ?? avail.find((r) => r.installed)?.id ?? "claude";
 			setRunner(chosen);
 			setModel(modelFor(chosen));
+			// A clone starts on its source's recovery agent; a create on the workflow's own (empty).
+			setRecovery(source ? recoveryDraftOf(source) : { runner: "", model: "", effort: "" });
 			setEffort(effortForAgent(seedEffort(source, chosen), effortLevels(avail, chosen)));
 		})();
 		return () => {
@@ -428,6 +448,12 @@ export function CreateWorkflowModal({
 
 	const changeRunner = (next: Runner): void => {
 		setRunner(next);
+		// The Failure recovery on the workflow's own agent follows it: a model or level the new agent does not have is cleared.
+		setRecovery((current) =>
+			current.runner === ""
+				? draftForAgent(current, "", modelOptions?.[next]?.map((m) => m.id) ?? null, effortLevels(runners, next))
+				: current,
+		);
 		setModel(modelFor(next));
 		// A level belongs to an agent: one the new agent does not have is cleared.
 		setEffort((current) => effortForAgent(current, effortLevels(runners, next)));
@@ -589,6 +615,10 @@ export function CreateWorkflowModal({
 	// line for an agent that takes its effort in the model id, or nothing at all
 	// (older hub, or the probe has not answered).
 	const effortCtl = effortControl(effortLevels(runners, runner), runner);
+	// The Failure recovery's agent: "" is the workflow's own, so its models and levels are the workflow's agent's.
+	const recoveryEffective = recovery.runner === "" ? runner : recovery.runner;
+	const recoveryModelList = modelOptions?.[recoveryEffective as Runner] ?? [];
+	const recoveryCtl = effortControl(effortLevels(runners, recoveryEffective), recoveryEffective);
 	const noInstalled = probeDone && installedOptions.length === 0;
 	// Same rule as the runners above, for the same reason: a sandbox this host
 	// can't run is not offered at all. Without docker the selector is left with
@@ -661,6 +691,8 @@ export function CreateWorkflowModal({
 					...(model === modelFor(runner) && source.harness === runner ? {} : { model }),
 					// Same rule for the effort; never sent to a hub that knows none.
 					...cloneEffortField(effort, effortCtl, source, runner),
+					// The clone's Failure recovery agent, model and effort; never sent to a hub without the agent controls.
+					...cloneRecoveryFields(workflowAgents, recovery, { runner }, source ? { runner: source.harness, recovery: recoveryDraftOf(source) } : null),
 					sandbox,
 					image: sandbox === "docker" ? image.trim() : "",
 					...(sandbox === "docker" ? { dockerMounts } : {}),
@@ -682,6 +714,7 @@ export function CreateWorkflowModal({
 			if (permissionMode) input.permissionMode = permissionMode;
 			if (model) input.model = model;
 			Object.assign(input, createEffortField(effort, effortCtl));
+			Object.assign(input, createRecoveryFields(workflowAgents, recovery));
 			if (templateId) input.templateId = templateId;
 			if (targetId !== "" && chosenMilestoneId !== "") input.milestoneId = chosenMilestoneId;
 			if (conversation) {
@@ -916,6 +949,98 @@ export function CreateWorkflowModal({
 						<span className="label">Effort</span>
 						<p className="hint">{effortCtl.text}</p>
 					</div>
+				)}
+
+				{/* The Failure recovery's agent, with its model and effort. Drawn only when the hub takes them (workflowAgents). */}
+				{workflowAgents && (
+					<>
+						<Field
+							label="Recovery agent"
+							hint={
+								recovery.runner === ""
+									? "Workflow's agent: the workflow's own agent fixes a step that failed for good."
+									: "The agent that fixes a step that failed for good, then relaunches the workflow."
+							}
+						>
+							{(props) => (
+								<select
+									{...props}
+									className="select"
+									value={recovery.runner}
+									disabled={runnerDisabled}
+									onChange={(ev) => {
+										const next = ev.target.value;
+										const forAgent = next === "" ? runner : next;
+										const enabledIds = modelOptions?.[forAgent as Runner]?.map((m) => m.id) ?? null;
+										setRecovery((current) => draftForAgent(current, next, enabledIds, effortLevels(runners, forAgent)));
+									}}
+									data-create-recovery-agent
+								>
+									{recoveryAgentChoices(runners).map((choice) => (
+										<option key={choice.value === "" ? "workflow" : choice.value} value={choice.value}>
+											{choice.value === "" ? WORKFLOW_AGENT_LABEL : agentChoiceText(choice)}
+										</option>
+									))}
+								</select>
+							)}
+						</Field>
+						<Field
+							label="Recovery model"
+							hint={
+								modelOptions
+									? "Models enabled in Settings for the recovery agent. CLI default is what its CLI is configured with."
+									: "List models to choose one enabled in Settings for the recovery agent."
+							}
+						>
+							{(props) => (
+								<select
+									{...props}
+									className="select"
+									value={recovery.model}
+									disabled={runnerDisabled}
+									onChange={(ev) => setRecovery({ ...recovery, model: ev.target.value })}
+									data-create-recovery-model
+								>
+									<option value="">CLI default</option>
+									{recovery.model !== "" && !recoveryModelList.some((m) => m.id === recovery.model) && (
+										<option value={recovery.model}>{recovery.model}</option>
+									)}
+									{recoveryModelList.map((m) => (
+										<option key={m.id} value={m.id}>
+											{m.label === m.id ? m.id : `${m.label} (${m.id})`}
+										</option>
+									))}
+								</select>
+							)}
+						</Field>
+						{recoveryCtl.kind === "picker" && (
+							<Field label="Recovery effort" hint="How much the recovery agent reasons. CLI default never takes the workflow's effort.">
+								{(props) => (
+									<select
+										{...props}
+										className="select"
+										value={recovery.effort}
+										disabled={runnerDisabled}
+										onChange={(ev) => setRecovery({ ...recovery, effort: ev.target.value })}
+										data-create-recovery-effort
+									>
+										<option value="">{CLI_DEFAULT_EFFORT}</option>
+										{effortOptions(recoveryCtl.levels, recovery.effort).map((level) => (
+											<option key={level} value={level}>
+												{level}
+											</option>
+										))}
+									</select>
+								)}
+							</Field>
+						)}
+						{recoveryCtl.kind === "explain" && (
+							<div className={styles.effortNote} data-create-recovery-explain>
+								<span className="label">Recovery effort</span>
+								<p className="hint">{recoveryCtl.text}</p>
+							</div>
+						)}
+					</>
 				)}
 
 				{/* Not in clone mode: the copy's context is the original's, and a second

@@ -75,7 +75,7 @@ export function stepResultPath(agentName: string, step: Step): string {
  * `07-run-the-migration.md` after a compaction needs to know whether that step
  * passed its acceptance criterion or merely produced text.
  */
-function stepResultDocument(workflow: Workflow, step: Step): string {
+export function stepResultDocument(workflow: Workflow, step: Step): string {
 	const lines = [
 		`# Step ${step.orderIndex + 1}: ${step.description}`,
 		"",
@@ -141,6 +141,38 @@ export function writeStepResults(workflow: Workflow, steps: Step[]): string[] {
 		}
 	}
 	return written;
+}
+
+/**
+ * Makes sure every finished step of `workflow` has its result file on disk, the ones with an empty result too (the
+ * handoff names each file, so each must be there for the agent to read, in a docker sandbox as well: the folder is
+ * created and mounted first). Writes only what differs, and never fails the caller.
+ */
+export function ensureFinishedStepResults(workflow: Workflow, steps: Step[]): void {
+	const dir = stepResultsDir(workflow.agentName);
+	try {
+		fs.mkdirSync(dir, { recursive: true });
+	} catch {
+		return;
+	}
+	ensureHookMounts(workflow.hookUrl, [dir]);
+	unlockStepResults(dir);
+	writeStepResults(workflow, steps);
+	for (const step of steps) {
+		if (step.kind === "context" || (step.status !== "done" && step.status !== "failed")) continue;
+		const file = stepResultPath(workflow.agentName, step);
+		const body = stepResultDocument(workflow, step);
+		try {
+			if (fs.readFileSync(file, "utf8") === body) continue;
+		} catch {
+			// Not there (or unreadable): written below.
+		}
+		try {
+			fs.writeFileSync(file, body);
+		} catch {
+			// A read-only folder or a full disk: the block still names the file; the step is not failed for it.
+		}
+	}
 }
 
 // --- Read-only previous-run references ------------------------------------

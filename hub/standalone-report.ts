@@ -14,7 +14,7 @@
 import { cutToBytes } from "./command-report.ts";
 import { getStep, getWorkflow, setPendingReport, type Step, type Workflow } from "./db.ts";
 import { redactSecrets } from "./redact.ts";
-import { stepTarget } from "./standalone.ts";
+import { conversationRuntimeOf } from "./standalone.ts";
 import { stepResultPath } from "./step-results.ts";
 
 /** How much of the output a prompt carries. The rest is in the step's result file. */
@@ -38,7 +38,7 @@ function stepTitle(step: Step): string {
 export function standaloneReport(step: Step, workflow: Workflow): string {
 	const output = redactSecrets(step.result ?? "");
 	const shown = cutToBytes(output, STANDALONE_OUTPUT_MAX_BYTES);
-	const { harness, model } = stepTarget(step, workflow).runtime;
+	const { harness, model } = conversationRuntimeOf(step, workflow);
 	const position = step.orderIndex + 1;
 	const label = `OUTPUT OF STEP ${position} (${step.id.slice(0, 8)})`;
 	const lines = [

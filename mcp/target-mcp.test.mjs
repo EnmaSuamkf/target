@@ -1220,3 +1220,102 @@ test("list_runners asks the hub for its runners and returns efforts[] unchanged"
 	assert.equal(captured[0].url, "/api/runners?models=1");
 	assert.deepEqual(JSON.parse(reply.result.content[0].text).runners, runners);
 });
+
+// --- the agent tools (contract B1, B4, B5) and recoveryRunner on create and clone ---------------
+
+test("the agent tools are listed: each says what happens while work is in flight, the new conversation and the handoff, and that it is used only when asked", async () => {
+	const tools = await listTools();
+	for (const name of ["set_workflow_agent", "cancel_workflow_agent_change", "retry_step_with_agent", "set_recovery_agent"]) {
+		assert.ok(tools.find((t) => t.name === name), `${name} is listed`);
+	}
+	const set = tools.find((t) => t.name === "set_workflow_agent");
+	assert.deepEqual(set.inputSchema.required, ["workflowId", "runner"]);
+	assert.deepEqual(set.inputSchema.properties.runner.enum, ["claude", "free-code", "cursor", "copilot", "codex"]);
+	assert.match(set.description, /in flight|a step runs/);
+	assert.match(set.description, /NEW conversation with a handoff/);
+	assert.match(set.description, /Use it only when the operator asked/);
+
+	const cancel = tools.find((t) => t.name === "cancel_workflow_agent_change");
+	assert.deepEqual(cancel.inputSchema.required, ["workflowId"]);
+	assert.match(cancel.description, /409 no_agent_change/);
+	assert.match(cancel.description, /Use it only when the operator asked/);
+
+	const retry = tools.find((t) => t.name === "retry_step_with_agent");
+	assert.deepEqual(retry.inputSchema.required, ["workflowId", "stepId", "scope", "runner"]);
+	assert.deepEqual(retry.inputSchema.properties.scope.enum, ["step", "workflow"]);
+	assert.match(retry.description, /command step/);
+	assert.match(retry.description, /handoff/);
+	assert.match(retry.description, /Use it only when the operator asked/);
+
+	const recovery = tools.find((t) => t.name === "set_recovery_agent");
+	assert.deepEqual(recovery.inputSchema.required, ["workflowId", "recoveryRunner"]);
+	assert.match(recovery.description, /null = the workflow's own agent/);
+	assert.match(recovery.description, /Use it only when the operator asked/);
+});
+
+test("create_workflow and clone_workflow expose recoveryRunner, and forward it only when given", async () => {
+	const tools = await listTools();
+	assert.deepEqual(tools.find((t) => t.name === "create_workflow").inputSchema.properties.recoveryRunner.enum, ["claude", "free-code", "cursor", "copilot", "codex"]);
+	assert.ok(tools.find((t) => t.name === "clone_workflow").inputSchema.properties.recoveryRunner, "the clone lists it too");
+
+	const withAgent = await callTool("create_workflow", { name: "wf", runner: "claude", recoveryRunner: "codex", recoveryModel: "gpt-x" });
+	assert.equal(withAgent.captured[0].method, "POST");
+	assert.equal(withAgent.captured[0].url, "/api/workflows");
+	assert.equal(withAgent.captured[0].body.recoveryRunner, "codex");
+	const without = await callTool("create_workflow", { name: "wf", runner: "claude" });
+	assert.ok(!("recoveryRunner" in without.captured[0].body), "omitted: the workflow's own agent");
+
+	const own = await callTool("clone_workflow", { workflowId: "src", recoveryRunner: null });
+	assert.equal(own.captured[0].url, "/api/workflows/src/clone");
+	assert.equal(own.captured[0].body.recoveryRunner, "", "null is the clone's own agent (the route reads empty so)");
+	const inherits = await callTool("clone_workflow", { workflowId: "src", name: "copy", runner: "claude", sandbox: "host" });
+	assert.ok(!("recoveryRunner" in inherits.captured[0].body), "omitted: the source's agent is inherited");
+	const copyWithAgent = await callTool("clone_workflow", { workflowId: "src", name: "copy", runner: "claude", sandbox: "host", recoveryRunner: "copilot" });
+	assert.equal(copyWithAgent.captured[0].body.recoveryRunner, "copilot");
+});
+
+test("set_workflow_agent sends PATCH /api/workflows/:id/agent with the runner, the model and the effort; a null model or effort is the CLI default", async () => {
+	const full = await callTool("set_workflow_agent", { workflowId: "wf 1", runner: "codex", model: "gpt-x", effort: "low" });
+	assert.equal(full.captured[0].method, "PATCH");
+	assert.equal(full.captured[0].url, "/api/workflows/wf%201/agent");
+	assert.deepEqual(full.captured[0].body, { runner: "codex", model: "gpt-x", effort: "low" });
+	assert.equal(full.reply.result.isError, undefined);
+
+	const defaults = await callTool("set_workflow_agent", { workflowId: "wf", runner: "claude", model: null, effort: null });
+	assert.deepEqual(defaults.captured[0].body, { runner: "claude", model: null, effort: null });
+
+	const onlyRunner = await callTool("set_workflow_agent", { workflowId: "wf", runner: "cursor" });
+	assert.deepEqual(onlyRunner.captured[0].body, { runner: "cursor" }, "the model and effort are not sent when not given");
+
+	const recovery = await callTool("set_workflow_agent", { workflowId: "wf", runner: "codex", recoveryModel: null, recoveryEffort: "high" });
+	assert.deepEqual(recovery.captured[0].body, { runner: "codex", recoveryModel: null, recoveryEffort: "high" });
+});
+
+test("cancel_workflow_agent_change sends DELETE /api/workflows/:id/agent and returns the hub's answer", async () => {
+	const { reply, captured } = await callTool("cancel_workflow_agent_change", { workflowId: "wf 2" }, () => ({ payload: { workflow: { id: "wf 2", agentChange: null } } }));
+	assert.equal(captured.length, 1);
+	assert.equal(captured[0].method, "DELETE");
+	assert.equal(captured[0].url, "/api/workflows/wf%202/agent");
+	assert.equal(reply.result.isError, undefined);
+	assert.deepEqual(JSON.parse(reply.result.content[0].text), { workflow: { id: "wf 2", agentChange: null } });
+});
+
+test("retry_step_with_agent sends POST /api/workflows/:id/steps/:stepId/retry-agent with the scope, the agent, the model and the effort", async () => {
+	const step = await callTool("retry_step_with_agent", { workflowId: "wf", stepId: "s 1", scope: "step", runner: "codex", effort: "low" });
+	assert.equal(step.captured[0].method, "POST");
+	assert.equal(step.captured[0].url, "/api/workflows/wf/steps/s%201/retry-agent");
+	assert.deepEqual(step.captured[0].body, { scope: "step", runner: "codex", model: null, effort: "low" });
+
+	const workflow = await callTool("retry_step_with_agent", { workflowId: "wf", stepId: "s", scope: "workflow", runner: "claude", model: "m-1" });
+	assert.deepEqual(workflow.captured[0].body, { scope: "workflow", runner: "claude", model: "m-1", effort: null });
+});
+
+test("set_recovery_agent sends PATCH /api/workflows/:id/recovery-agent; null is the workflow's own agent", async () => {
+	const withAgent = await callTool("set_recovery_agent", { workflowId: "wf", recoveryRunner: "codex", recoveryModel: "gpt-x", recoveryEffort: "low" });
+	assert.equal(withAgent.captured[0].method, "PATCH");
+	assert.equal(withAgent.captured[0].url, "/api/workflows/wf/recovery-agent");
+	assert.deepEqual(withAgent.captured[0].body, { recoveryRunner: "codex", recoveryModel: "gpt-x", recoveryEffort: "low" });
+
+	const own = await callTool("set_recovery_agent", { workflowId: "wf", recoveryRunner: null });
+	assert.deepEqual(own.captured[0].body, { recoveryRunner: null, recoveryModel: null, recoveryEffort: null });
+});

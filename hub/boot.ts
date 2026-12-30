@@ -14,6 +14,7 @@ import {
 	followSentHeldWorkAtBoot,
 	rearmQuotaWaits,
 	reconcileOrphanRetryWaits,
+	settlePendingAgentChanges,
 	startResumingTargetsAtBoot,
 } from "./workflow.ts";
 
@@ -51,6 +52,14 @@ export function runRestartRepairs(log: Logger): RestartRepairs {
 		if (repairs.interruptedRetries > 0) log(`cleared ${repairs.interruptedRetries} retry wait(s) interrupted by a restart`, "warning");
 	} catch (err) {
 		log(`retry wait restart check failed: ${String(err)}`, "warning");
+	}
+	// Agent changes a stop left pending (workflow.ts): applied, once, to the workflows at rest now, after what was in flight
+	// was settled above. The others apply when their work ends. A quota wait applies at its first tick (it rechecks the new agent).
+	try {
+		const applied = settlePendingAgentChanges(log);
+		if (applied > 0) log(`applied ${applied} agent change(s) left pending by the previous run`);
+	} catch (err) {
+		log(`agent change restart check failed: ${String(err)}`, "warning");
 	}
 	// A Target whose resume a stop left stored: what the stop left in flight is followed (a request that may have reached
 	// the broker is never sent again) or kept for its release, which starts once the server listens (runAfterListen).

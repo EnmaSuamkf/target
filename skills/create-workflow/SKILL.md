@@ -4,13 +4,13 @@ description: >-
   Create a new Target Project workflow after asking the operator which agent,
   model and reasoning effort, sandbox, working directory (this conversation or
   another), step subagent setting, permission mode, Failure recovery (Recover
-  on failure, Recovery model and Recovery effort), and optional template to
+  on failure, Recovery agent, Recovery model and Recovery effort), and optional template to
   use, then write
   self-contained conversation context and complete steps (acceptance criteria,
   at least 2 retries). Use when the user asks to create a new Target workflow,
   start a new workflow, or open the new-workflow form. Optionally the new
   workflow joins a Target's milestone from the start (milestoneId).
-TARGET_SKILL_VERSION: "21"
+TARGET_SKILL_VERSION: "22"
 managedBy: target
 ---
 
@@ -82,9 +82,9 @@ Do not offer `manual` unless the operator asks for it.
 
 Templates: offer **None** plus each template as `name (N steps)` using that template's `id` when they pick it.
 
-Recovery model: offer the same list as the workflow model — **CLI default** plus the chosen runner's `models[]` ids, nothing invented. Recommend a model **stronger** than the workflow's (for example `sonnet` or `opus` when the workflow runs `haiku`): it has to understand why a step failed and rewrite the plan.
+Recovery model: offer the same list as the workflow model — **CLI default** plus the `models[]` ids of the Recovery agent, nothing invented. The Recovery agent is the workflow's own agent unless the operator chose another one (question 8). Recommend a model **stronger** than the workflow's (for example `sonnet` or `opus` when the workflow runs `haiku`): it has to understand why a step failed and rewrite the plan.
 
-Recovery effort: the same list as the workflow's effort — **CLI default** plus the chosen runner's `efforts[]`, skipped when that list is empty. It is the recovery agent's own: it never takes the workflow's effort, so CLI default here means the CLI's configuration, even when the workflow has a level.
+Recovery effort: the same list as the workflow's effort — **CLI default** plus the Recovery agent's `efforts[]`, skipped when that list is empty. It is the recovery agent's own: it never takes the workflow's effort, so CLI default here means the CLI's configuration, even when the workflow has a level.
 
 ### Failure recovery, in plain words
 
@@ -135,7 +135,7 @@ Then ask the following (use `AskQuestion` when that tool is available; otherwise
 5. Should steps run with a subagent? (`Yes` / `No`)
 6. What permissions should the agent have?
 7. Should steps use **Recover on failure**? (`No` (default) / `Yes, all steps` / `Yes, only some steps` — ask which) and how many recoveries per step (**Max recoveries**, default `1`). Explain it first (see "Failure recovery, in plain words").
-8. If any step uses it: which **Recovery model**? (`CLI default` or one of the same agent's `models[]` — recommend one stronger than the workflow's model). Then which **Recovery effort**? (`CLI default` or one of the same agent's `efforts[]`; skipped when the list is empty; never inherited from the workflow's effort)
+8. If any step uses it: which **Recovery agent**? (**Workflow's agent** first, the default, then each installed agent from `list_runners`). Then which **Recovery model**? (`CLI default` or one of that agent's `models[]` — recommend one stronger than the workflow's model). Then which **Recovery effort**? (`CLI default` or one of that agent's `efforts[]`; skipped when the list is empty; never inherited from the workflow's effort)
 9. Add steps from a template? (`None` or one of the templates; recommend the one the memory names for this kind of work, if any). When the work runs commands, also ask which pipeline fills each part (hard rule 3); never `run-command` without the operator's yes for that step (hard rule 2).
 10. **Only if you propose a standalone step or they ask for one:** do they want it? Then, for **each** one, its agent, model, effort, permissions and sandbox. The first option of every question is `Inherited from the workflow (<its current value>)`; the others are **live options only**, from step 2:
     - **Agent:** runners with `installed: true`.
@@ -192,8 +192,10 @@ Call `create_workflow`:
 - Omit `model` for CLI default; otherwise send an `id` taken from that runner's `models[]`. The hub answers 400 for an id that is not enabled for the agent. The model can be changed later without recreating the workflow (Model on the workflow page, or `PATCH /api/workflows/:id/model`).
 - Omit `effort` for CLI default (and when the agent has no `efforts[]`); otherwise send one of that runner's `efforts[]`, exactly as listed. The hub answers 400 for a level the agent does not have, naming the allowed ones. It can be changed later with `set_workflow_effort` (or Effort on the workflow page) and never touches a run already in flight.
 - Omit `permissionMode` for Read-only.
-- Send `recoveryModel` (an `id` from the same runner's `models[]`) when they chose a Recovery model; omit it for CLI default or when no step uses Failure recovery. The hub answers 400 for an id that is not enabled for the agent. It can be changed later with `set_recovery_model` (or Recovery model on the workflow page); `set_workflow_model` changes the workflow's own model.
-- Send `recoveryEffort` (one of the same runner's `efforts[]`) when they chose a Recovery effort; omit it for CLI default. Change it later with `set_recovery_effort` (or Recovery effort on the workflow page).
+- Send `recoveryRunner` (an installed agent) only when they chose a Recovery agent other than **Workflow's agent**; omit it otherwise. With it, `recoveryModel` and `recoveryEffort` belong to that agent.
+- Send `recoveryModel` (an `id` from the Recovery agent's `models[]`) when they chose a Recovery model; omit it for CLI default or when no step uses Failure recovery. The hub answers 400 for an id that is not enabled for the agent. It can be changed later with `set_recovery_model` (or Recovery model on the workflow page); `set_workflow_model` changes the workflow's own model.
+- Send `recoveryEffort` (one of the Recovery agent's `efforts[]`) when they chose a Recovery effort; omit it for CLI default. Change it later with `set_recovery_effort` (or Recovery effort on the workflow page).
+- The workflow's agent can change later with `set_workflow_agent` (applied at once when nothing runs; otherwise at the next step, and the new agent starts a new conversation with a handoff). Suggest it only when the operator asks for a change.
 - Omit `templateId` when they chose None.
 - Send `milestoneId` (the milestone's `id` from `get_target`) when they chose a Target's milestone in question 11: the workflow is linked from the start, last in that milestone. Omit it otherwise. An unknown milestone is a 404 before anything is created. To move it later, use `set_workflow_milestone` (`milestoneId: null` takes it out).
 - Set `acceptBypassRisk: true` only after they confirmed `bypassPermissions`. With a `templateId` the same flag also accepts the template's standalone steps that ask for more than the workflow has: read the template first (`get_template`) and get a yes for those too.
@@ -209,7 +211,7 @@ Write it so a stranger agent can start immediately. Include:
 - Working directory / repo / files / URLs the executing agent must use
 - Constraints (do not push, stay on a branch, languages, tools, out of bounds)
 - How steps relate (order, dependencies, what later steps inherit)
-- Operator decisions already made (runner, model, effort, sandbox, workdir, permissions, subagent, Failure recovery, recovery model and recovery effort)
+- Operator decisions already made (runner, model, effort, sandbox, workdir, permissions, subagent, Failure recovery, recovery agent, recovery model and recovery effort)
 - Anything said in this conversation that the executing agent would otherwise lose
 - **The recovery rule, always, copied word for word** (even when Failure recovery is off or steps use subagents: it can be turned on later, and the context cannot change once the workflow has started). The recovery agent never reads this skill; the context is what reaches it:
 

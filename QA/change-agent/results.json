@@ -1,0 +1,513 @@
+{
+  "generatedAt": "2026-12-30T02:14:37.701Z",
+  "planned": 16,
+  "selected": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8",
+    "C9",
+    "C10",
+    "C11",
+    "C12",
+    "C13",
+    "C14",
+    "C15",
+    "C16"
+  ],
+  "summary": {
+    "passed": 16,
+    "failed": 0,
+    "notRun": 0
+  },
+  "cases": [
+    {
+      "id": "C1",
+      "title": "a change at rest",
+      "status": "PASS",
+      "durationMs": 21511,
+      "subs": [
+        {
+          "name": "at rest, draft",
+          "status": "PASS",
+          "ms": 4098
+        },
+        {
+          "name": "at rest, manual-review",
+          "status": "PASS",
+          "ms": 3753
+        },
+        {
+          "name": "at rest, paused",
+          "status": "PASS",
+          "ms": 3538
+        },
+        {
+          "name": "at rest, failed",
+          "status": "PASS",
+          "ms": 3784
+        },
+        {
+          "name": "at rest, completed",
+          "status": "PASS",
+          "ms": 3535
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C2",
+      "title": "a change while work runs",
+      "status": "PASS",
+      "durationMs": 26687,
+      "subs": [
+        {
+          "name": "while a judged step runs: the step, its judge and its retry end with the old agent",
+          "status": "PASS",
+          "ms": 8430
+        },
+        {
+          "name": "while a Failure recovery runs: the change waits, and the relaunched step runs on the new agent",
+          "status": "PASS",
+          "ms": 4596
+        },
+        {
+          "name": "while a command step's pipeline runs and then its agent: the step ends with the old agent",
+          "status": "PASS",
+          "ms": 10779
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C3",
+      "title": "cancel, replace and restart of a pending change",
+      "status": "PASS",
+      "durationMs": 26604,
+      "subs": [
+        {
+          "name": "a cancelled change changes nothing, and a cancel with none pending is 409",
+          "status": "PASS",
+          "ms": 7082
+        },
+        {
+          "name": "a second change replaces the first",
+          "status": "PASS",
+          "ms": 6751
+        },
+        {
+          "name": "a hub killed with a change pending: the change survives, is applied once after the boot",
+          "status": "PASS",
+          "ms": 7223
+        },
+        {
+          "name": "a hub killed while a change is applied: the hook never has half of it",
+          "status": "PASS",
+          "ms": 2703
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C4",
+      "title": "the handoff's prompt",
+      "status": "PASS",
+      "durationMs": 11402,
+      "subs": [
+        {
+          "name": "the prompt has the six parts in order, the index, the last three results, the cut, the redaction and the pending output once",
+          "status": "PASS",
+          "ms": 4720
+        },
+        {
+          "name": "the second step of the new agent resumes its session, with no handoff",
+          "status": "PASS",
+          "ms": 3725
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C5",
+      "title": "the handoff sent once and never lost",
+      "status": "PASS",
+      "durationMs": 70361,
+      "subs": [
+        {
+          "name": "standalone steps, judges and recoveries never carry it",
+          "status": "PASS",
+          "ms": 8496
+        },
+        {
+          "name": "a recovery never carries it; the relaunched run does not repeat it",
+          "status": "PASS",
+          "ms": 4194
+        },
+        {
+          "name": "a broker that is down keeps it owed",
+          "status": "PASS",
+          "ms": 11340
+        },
+        {
+          "name": "a broker that refuses keeps it owed",
+          "status": "PASS",
+          "ms": 11374
+        },
+        {
+          "name": "a quota deferral keeps it owed",
+          "status": "PASS",
+          "ms": 6040
+        },
+        {
+          "name": "a hub killed before the broker accepts keeps it owed",
+          "status": "PASS",
+          "ms": 7382
+        },
+        {
+          "name": "a run that gives back no session owes it again",
+          "status": "PASS",
+          "ms": 10208
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C6",
+      "title": "the waits: a quota wait, a held launch, a paused workflow, a paused Target",
+      "status": "PASS",
+      "durationMs": 63772,
+      "subs": [
+        {
+          "name": "a quota wait of the first attempt ends and runs once on the new agent",
+          "status": "PASS",
+          "ms": 5391
+        },
+        {
+          "name": "a quota wait of a retry ends and runs once on the new agent",
+          "status": "PASS",
+          "ms": 11747
+        },
+        {
+          "name": "a quota wait of a judge ends and the judge runs once on the new agent",
+          "status": "PASS",
+          "ms": 6049
+        },
+        {
+          "name": "a quota wait of a recovery ends and the recovery runs once on the new agent",
+          "status": "PASS",
+          "ms": 6685
+        },
+        {
+          "name": "a new agent that is over its own limit is an ordinary new wait, and the held launch runs once after it",
+          "status": "PASS",
+          "ms": 5417
+        },
+        {
+          "name": "a workflow the operator paused stays paused and runs its held step on the new agent when resumed",
+          "status": "PASS",
+          "ms": 7992
+        },
+        {
+          "name": "a paused Target stays paused and runs its held step on the new agent when resumed",
+          "status": "PASS",
+          "ms": 9024
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C7",
+      "title": "retry only this step with another agent",
+      "status": "PASS",
+      "durationMs": 18077,
+      "subs": [
+        {
+          "name": "only this step: a failed agent step is retried on another agent, once, and the workflow goes on",
+          "status": "PASS",
+          "ms": 7320
+        },
+        {
+          "name": "only this step: a failed standalone step is retried on another agent, once",
+          "status": "PASS",
+          "ms": 7077
+        },
+        {
+          "name": "only this step: a command step is a 400 that names scope workflow",
+          "status": "PASS",
+          "ms": 179
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C8",
+      "title": "retry from here on with another agent",
+      "status": "PASS",
+      "durationMs": 24929,
+      "subs": [
+        {
+          "name": "from here on: the change, the handoff and the failed attempt in one prompt, then the next steps on that session",
+          "status": "PASS",
+          "ms": 7629
+        },
+        {
+          "name": "an invalid value is refused and nothing changes",
+          "status": "PASS",
+          "ms": 1525
+        },
+        {
+          "name": "a step reopened by hand carries the failed attempt once after a change, and not without one",
+          "status": "PASS",
+          "ms": 11182
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C9",
+      "title": "the Failure recovery's own agent",
+      "status": "PASS",
+      "durationMs": 10028,
+      "subs": [
+        {
+          "name": "the recovery runs the workflow's agent with its model and level when it has no agent of its own",
+          "status": "PASS",
+          "ms": 1237
+        },
+        {
+          "name": "the recovery runs its own agent with its own model and level",
+          "status": "PASS",
+          "ms": 1188
+        },
+        {
+          "name": "a change of the workflow's agent clears or keeps the recovery's model and level",
+          "status": "PASS",
+          "ms": 107
+        },
+        {
+          "name": "a running recovery is not touched by a change",
+          "status": "PASS",
+          "ms": 1552
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C10",
+      "title": "back and again, restart, adoption, clone and schedule",
+      "status": "PASS",
+      "durationMs": 113430,
+      "subs": [
+        {
+          "name": "claude, codex, claude: three sessions and two handoffs",
+          "status": "PASS",
+          "ms": 3938
+        },
+        {
+          "name": "a restart starts from zero on the current agent, with no handoff",
+          "status": "PASS",
+          "ms": 4902
+        },
+        {
+          "name": "an adopted conversation is not used again after a change",
+          "status": "PASS",
+          "ms": 3403
+        },
+        {
+          "name": "a clone takes the current agent and no pending change",
+          "status": "PASS",
+          "ms": 675
+        },
+        {
+          "name": "a scheduled instance takes the current agent",
+          "status": "PASS",
+          "ms": 93109
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C11",
+      "title": "who ran what",
+      "status": "PASS",
+      "durationMs": 8429,
+      "subs": [
+        {
+          "name": "who ran what: the record of every kind of step, the conversations read with their own agent",
+          "status": "PASS",
+          "ms": 4632
+        },
+        {
+          "name": "a step from before this version gets the previous agent when the agent changes",
+          "status": "PASS",
+          "ms": 369
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C12",
+      "title": "the report to target-server",
+      "status": "PASS",
+      "durationMs": 51222,
+      "subs": [
+        {
+          "name": "a change applied at rest: workflow.updated with the new agent, then workflow.agent_changed with exactly its keys",
+          "status": "PASS",
+          "ms": 2937
+        },
+        {
+          "name": "a change with no model, no level and no pending step: null where the contract says",
+          "status": "PASS",
+          "ms": 2516
+        },
+        {
+          "name": "a pending or a cancelled change sends neither event",
+          "status": "PASS",
+          "ms": 8019
+        },
+        {
+          "name": "a change that waited is reported when it is applied, at the end of the step, once and in order",
+          "status": "PASS",
+          "ms": 5515
+        },
+        {
+          "name": "a retry with scope step sends no workflow.agent_changed; a retry from here on sends one",
+          "status": "PASS",
+          "ms": 6779
+        },
+        {
+          "name": "recovery_agent is in workflow.created, workflow.updated and workflow.plan: null for the workflow's agent",
+          "status": "PASS",
+          "ms": 7588
+        },
+        {
+          "name": "the usage of each session names the agent that ran it",
+          "status": "PASS",
+          "ms": 1
+        },
+        {
+          "name": "a hub that starts on a database that already reported sends nothing again",
+          "status": "PASS",
+          "ms": 16360
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C13",
+      "title": "validation, permissions and MCP",
+      "status": "PASS",
+      "durationMs": 89843,
+      "subs": [
+        {
+          "name": "every refusal of the agent change is the create route's answer, and changes nothing",
+          "status": "PASS",
+          "ms": 60708
+        },
+        {
+          "name": "the retry and the recovery's agent refuse what the create route refuses, and change nothing",
+          "status": "PASS",
+          "ms": 396
+        },
+        {
+          "name": "without client.workflows.manage: the agent, its cancel and the recovery's agent are 403 naming it, and nothing changes",
+          "status": "PASS",
+          "ms": 3039
+        },
+        {
+          "name": "without client.workflows.steps.edit: the retry is 403 naming it, and the agent change still works with manage",
+          "status": "PASS",
+          "ms": 5048
+        },
+        {
+          "name": "without client.workflows.execute: the retry is 403 naming it",
+          "status": "PASS",
+          "ms": 5039
+        },
+        {
+          "name": "with no workflow permission: the first one missing is named, and nothing changes",
+          "status": "PASS",
+          "ms": 5052
+        },
+        {
+          "name": "with every permission: the routes are not refused by the owner",
+          "status": "PASS",
+          "ms": 5047
+        },
+        {
+          "name": "every MCP tool of this change reaches the hub",
+          "status": "PASS",
+          "ms": 1081
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C14",
+      "title": "the upgrade from main",
+      "status": "PASS",
+      "durationMs": 29787,
+      "subs": [
+        {
+          "name": "a database and a hooks.json made by main: the workflows load and run",
+          "status": "PASS",
+          "ms": 21638
+        },
+        {
+          "name": "the current hub runs the second step of the other workflow with the same arguments and prompt as main",
+          "status": "PASS",
+          "ms": 3293
+        },
+        {
+          "name": "a workflow of main's database goes on in its own session",
+          "status": "PASS",
+          "ms": 3282
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C15",
+      "title": "the workflow's page, at 390x844 and 1440x900",
+      "status": "PASS",
+      "durationMs": 48045,
+      "subs": [
+        {
+          "name": "the workflow's page at 390x844",
+          "status": "PASS",
+          "ms": 25865
+        },
+        {
+          "name": "the workflow's page at 1440x900",
+          "status": "PASS",
+          "ms": 21394
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "C16",
+      "title": "a failed step, the dialogs and the Target page, at 390x844 and 1440x900",
+      "status": "PASS",
+      "durationMs": 33811,
+      "subs": [
+        {
+          "name": "a failed step, the dialogs and the Target page at 390x844",
+          "status": "PASS",
+          "ms": 17884
+        },
+        {
+          "name": "a failed step, the dialogs and the Target page at 1440x900",
+          "status": "PASS",
+          "ms": 14729
+        }
+      ],
+      "error": null
+    }
+  ]
+}

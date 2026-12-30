@@ -66,6 +66,16 @@ export interface StepRunUndo {
 	interrupted: boolean;
 	/** The workflow's `compaction_handled_at` before and after this dispatch, when it re-injected the context. */
 	compaction: { before: string | null; after: string | null } | null;
+	/**
+	 * The handoff this dispatch carried (handoff.ts): the workflow's `handoff_run` before the dispatch marked it
+	 * delivered. Null when the dispatch carried no handoff.
+	 */
+	handoff: { before: string | null } | null;
+	/**
+	 * The failed attempt this dispatch carried (failed-attempt.ts): whether it was carried before the dispatch (false,
+	 * since a run carries an attempt only while it is owed). Null when the dispatch carried none.
+	 */
+	failedAttempt: { before: boolean } | null;
 }
 
 /** The last agent run dispatched for a step (the `steps.run_record` column). */
@@ -121,6 +131,8 @@ export function getStepRunRecord(stepId: string): StepRunRecord | null {
 				deliveredReports: Array.isArray(parsed.undo?.deliveredReports) ? parsed.undo.deliveredReports.map(String) : [],
 				interrupted: parsed.undo?.interrupted === true,
 				compaction: parsed.undo?.compaction ?? null,
+				handoff: parsed.undo?.handoff && typeof parsed.undo.handoff === "object" ? { before: typeof parsed.undo.handoff.before === "string" ? parsed.undo.handoff.before : null } : null,
+				failedAttempt: parsed.undo?.failedAttempt && typeof parsed.undo.failedAttempt === "object" ? { before: parsed.undo.failedAttempt.before === true } : null,
 			},
 			preflight: parsed.preflight === true,
 			dispatchedAt: String(parsed.dispatchedAt ?? ""),

@@ -178,6 +178,49 @@ export type ScheduleState = (typeof SCHEDULE_STATES)[number];
 export const SCHEDULE_MANAGERS = ["local", "server"] as const;
 export type ScheduleManager = (typeof SCHEDULE_MANAGERS)[number];
 
+/**
+ * The agent a step's run was dispatched with (contract B6, `ranWith`): the CLI, its model and its effort, null =
+ * the CLI's default. A runner of null is a run with no agent (a command step's pipeline, which has none).
+ */
+export interface RanWith {
+	runner: string | null;
+	model: string | null;
+	effort: string | null;
+}
+
+/**
+ * The last attempt of a step that failed, kept for the retry with another agent (contract B4, failed-attempt.ts): the
+ * agent that made it, its model and effort, its answer (redacted; the whole answer is in `answerPath`), and the reason
+ * it was rejected. `forceCarry`: a retry with another agent, whose run carries it whatever the agent is. `carried`:
+ * a run that carried it was accepted, so it is carried once.
+ */
+export interface FailedAttempt {
+	runner: string;
+	model: string | null;
+	effort: string | null;
+	answer: string;
+	answerPath: string;
+	reason: string | null;
+	forceCarry: boolean;
+	carried: boolean;
+}
+
+/**
+ * An agent change the operator asked for while work of the workflow was in
+ * flight (workflow.ts, `requestWorkflowAgent`). It is stored on the row, so it
+ * survives a restart, and applied as one unit: the agent, its model and its
+ * effort, with the Failure recovery's model and effort it carries (B5).
+ * `requestedAt` is when it was asked for.
+ */
+export interface AgentChange {
+	runner: string;
+	model: string | null;
+	effort: string | null;
+	requestedAt: string;
+	recoveryModel: string | null;
+	recoveryEffort: string | null;
+}
+
 export interface Workflow {
 	id: string;
 	name: string;
@@ -191,8 +234,9 @@ export interface Workflow {
 	lastSessionId: string | null;
 	/**
 	 * The operator's own conversation this workflow was created to CONTINUE, when
-	 * it was created from one (see conversations.ts). Set once at creation and
-	 * never rewritten: `lastSessionId` moves with whatever the harness reports and
+	 * it was created from one (see conversations.ts). Set at creation; a change of
+	 * agent ends it (endWorkflowConversation), because the conversation belongs to the earlier agent.
+	 * `lastSessionId` moves with whatever the harness reports and
 	 * is cleared by a restart, so it cannot answer "which conversation is this
 	 * workflow's" after the first step — this can, which is what lets a restart
 	 * go back to the adopted conversation instead of starting a blank one.
@@ -257,6 +301,29 @@ export interface Workflow {
 	 * Applied to the recovery hook next to `recoveryModel`.
 	 */
 	recoveryEffort: string | null;
+	/**
+	 * The agent the Failure recovery runs with, when it has its own (contract B5):
+	 * a CLI of this hub, with its own model and effort, image and token variables
+	 * on the recovery hook. Null = the workflow's agent, as before this version.
+	 */
+	recoveryRunner: string | null;
+	/**
+	 * The agent change waiting for the workflow's work to end (B1, B2), or null
+	 * when none is pending. Written and cleared only through workflow.ts.
+	 */
+	agentChange: AgentChange | null;
+	/**
+	 * The agent whose conversation an applied change ended, while a handoff to the
+	 * new agent is still due (B3, the next prompt of the new conversation); null
+	 * when none is due. Set by the change, cleared once the handoff is delivered.
+	 */
+	handoffFrom: string | null;
+	/**
+	 * The handoff's delivered mark (handoff.ts): the step whose accepted run carried the handoff, or null when it
+	 * has not been carried since it became due. Cleared when that run gives back no session (it is carried again),
+	 * and given back when its launch is deferred or refused.
+	 */
+	handoffRun: string | null;
 	/** `local` for operator-created workflows; `remote` when created by the sync agent from a server command. */
 	origin: WorkflowOrigin;
 	/** Server-side workflow id when `origin === "remote"`. */
@@ -376,6 +443,16 @@ export interface Step {
 	pendingReport: string | null;
 	/** True once an agent dispatch has carried `pendingReport`. Meaningful only while `pendingReport` is set. */
 	pendingReportDelivered: boolean;
+	/**
+	 * Set when an agent change ended the session of the run this judge grades (`clearHeldJudgeSessions`):
+	 * the judge then runs in a session of its own and reads the saved result (contract B2). Stays set;
+	 * meaningful only while the step is pending in its judge phase.
+	 */
+	ownSessionJudge: boolean;
+	/** The agent the step's last accepted run was dispatched with (B6); null before any run was accepted. */
+	ranWith: RanWith | null;
+	/** The last failed attempt, kept when the step was reopened (B4); null when none. */
+	failedAttempt: FailedAttempt | null;
 	orderIndex: number;
 	description: string;
 	status: StepStatus;
@@ -924,6 +1001,12 @@ export function open(): DatabaseSync {
 	addColumn("pipeline_inputs", "pipeline_inputs TEXT");
 	addColumn("pending_report", "pending_report TEXT");
 	addColumn("pending_report_delivered", "pending_report_delivered INTEGER NOT NULL DEFAULT 0");
+	// A judge whose session an agent change ended (see clearHeldJudgeSessions): it reads the saved result in a session of its own.
+	addColumn("own_session_judge", "own_session_judge INTEGER NOT NULL DEFAULT 0");
+	// The agent the step's last accepted run was dispatched with (JSON RanWith, contract B6).
+	addColumn("ran_with", "ran_with TEXT");
+	// The last failed attempt of the step, kept for the retry with another agent (JSON FailedAttempt, contract B4).
+	addColumn("failed_attempt", "failed_attempt TEXT");
 	// Branch agents of a command step (docs/pipelines.md, "Branch agents"). NULL =
 	// no agent, which is what every command step was before these existed.
 	addColumn("on_success_task", "on_success_task TEXT");
@@ -966,6 +1049,8 @@ export function open(): DatabaseSync {
 	// Failure recovery's reasoning effort. NULL = the CLI's default, which is
 	// what every recovery from before efforts existed ran with.
 	addWorkflowColumn("recovery_effort", "recovery_effort TEXT");
+	// Failure recovery's own agent (B5). NULL = the workflow's agent, which is what every recovery ran with before this.
+	addWorkflowColumn("recovery_runner", "recovery_runner TEXT");
 	// Nullable with no default: an existing DB upgrades to "this workflow adopted
 	// no conversation", which is what every workflow created before this existed
 	// did.
@@ -992,6 +1077,12 @@ export function open(): DatabaseSync {
 	// Created here, after the column is guaranteed to exist, not in the CREATE
 	// TABLE block above (which an older DB skips).
 	addWorkflowColumn("archived_at", "archived_at TEXT");
+	// The agent change waiting for the workflow's work to end, as JSON (AgentChange),
+	// and the agent a handoff is still due from. Both nullable: an existing DB
+	// upgrades to "no change pending, no handoff due".
+	addWorkflowColumn("agent_change", "agent_change TEXT");
+	addWorkflowColumn("handoff_from", "handoff_from TEXT");
+	addWorkflowColumn("handoff_run", "handoff_run TEXT");
 	database.exec("CREATE INDEX IF NOT EXISTS idx_workflows_archived ON workflows(archived_at);");
 	// Scheduled workflows (series + instances). All nullable or defaulted so an
 	// existing DB upgrades to "nothing scheduled". include_previous DEFAULT 1:
@@ -1223,6 +1314,10 @@ function rowToWorkflow(row: Record<string, unknown>): Workflow {
 		statusManualAt: row.status_manual_at == null ? null : String(row.status_manual_at),
 		recoveryModel: nullableString(row.recovery_model),
 		recoveryEffort: nullableString(row.recovery_effort),
+		recoveryRunner: nullableString(row.recovery_runner),
+		agentChange: parseStoredAgentChange(row.agent_change),
+		handoffFrom: nullableString(row.handoff_from),
+		handoffRun: nullableString(row.handoff_run),
 		origin: row.origin === "remote" ? "remote" : "local",
 		remoteId: row.remote_id == null ? null : String(row.remote_id),
 		remoteSyncedAt: row.remote_synced_at == null ? null : String(row.remote_synced_at),
@@ -1261,6 +1356,59 @@ function parseStoredSchedule(raw: unknown): ScheduleSpec | null {
 	try {
 		const parsed = JSON.parse(raw) as unknown;
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ScheduleSpec) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A stored failed_attempt, or null when absent or unreadable. */
+function parseStoredFailedAttempt(raw: unknown): FailedAttempt | null {
+	if (typeof raw !== "string" || raw.trim() === "") return null;
+	try {
+		const parsed = JSON.parse(raw) as Partial<FailedAttempt> | null;
+		if (!parsed || typeof parsed !== "object" || typeof parsed.runner !== "string" || typeof parsed.answerPath !== "string") return null;
+		return {
+			runner: parsed.runner,
+			model: typeof parsed.model === "string" && parsed.model !== "" ? parsed.model : null,
+			effort: typeof parsed.effort === "string" && parsed.effort !== "" ? parsed.effort : null,
+			answer: typeof parsed.answer === "string" ? parsed.answer : "",
+			answerPath: parsed.answerPath,
+			reason: typeof parsed.reason === "string" ? parsed.reason : null,
+			forceCarry: parsed.forceCarry === true,
+			carried: parsed.carried === true,
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** A stored ran_with, or null when absent (a run before the record existed) or unreadable. */
+function parseStoredRanWith(raw: unknown): RanWith | null {
+	if (typeof raw !== "string" || raw.trim() === "") return null;
+	try {
+		const parsed = JSON.parse(raw) as Partial<RanWith> | null;
+		if (!parsed || typeof parsed !== "object") return null;
+		const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+		return { runner: text(parsed.runner), model: text(parsed.model), effort: text(parsed.effort) };
+	} catch {
+		return null;
+	}
+}
+
+/** A stored agent_change, or null when absent or unreadable (a corrupt value reads as "no change pending"). */
+function parseStoredAgentChange(raw: unknown): AgentChange | null {
+	if (typeof raw !== "string" || raw.trim() === "") return null;
+	try {
+		const parsed = JSON.parse(raw) as Partial<AgentChange> | null;
+		if (!parsed || typeof parsed !== "object" || typeof parsed.runner !== "string" || parsed.runner === "") return null;
+		return {
+			runner: parsed.runner,
+			model: typeof parsed.model === "string" && parsed.model !== "" ? parsed.model : null,
+			effort: typeof parsed.effort === "string" && parsed.effort !== "" ? parsed.effort : null,
+			requestedAt: typeof parsed.requestedAt === "string" ? parsed.requestedAt : "",
+			recoveryModel: typeof parsed.recoveryModel === "string" && parsed.recoveryModel !== "" ? parsed.recoveryModel : null,
+			recoveryEffort: typeof parsed.recoveryEffort === "string" && parsed.recoveryEffort !== "" ? parsed.recoveryEffort : null,
+		};
 	} catch {
 		return null;
 	}
@@ -1319,8 +1467,12 @@ export function insertWorkflow(input: {
 		compactionHandledAt: null,
 		statusManual: false,
 		statusManualAt: null,
+		agentChange: null,
+		handoffFrom: null,
+		handoffRun: null,
 		recoveryModel: null,
 		recoveryEffort: null,
+		recoveryRunner: null,
 		origin,
 		remoteId,
 		remoteSyncedAt,
@@ -2071,6 +2223,9 @@ function rowToStep(row: Record<string, unknown>): Step {
 		standaloneEffort: nullableString(row.standalone_effort),
 		pendingReport: row.pending_report == null ? null : String(row.pending_report),
 		pendingReportDelivered: Number(row.pending_report_delivered ?? 0) === 1,
+		ownSessionJudge: Number(row.own_session_judge ?? 0) === 1,
+		ranWith: parseStoredRanWith(row.ran_with),
+		failedAttempt: parseStoredFailedAttempt(row.failed_attempt),
 		orderIndex: Number(row.order_index),
 		description: String(row.description),
 		status: row.status as StepStatus,
@@ -2213,6 +2368,9 @@ export function insertStep(
 		standaloneEffort: standalone.standaloneEffort ?? null,
 		pendingReport: null,
 		pendingReportDelivered: false,
+		ownSessionJudge: false,
+		ranWith: null,
+		failedAttempt: null,
 		orderIndex,
 		description,
 		status: "pending",
@@ -2405,6 +2563,22 @@ export function latestStepSession(workflowId: string): string | null {
 	return row?.session_id == null ? null : String(row.session_id);
 }
 
+/**
+ * The session `latestStepSession` names, with the record of the run that opened it (contract B6): the agent that
+ * conversation belongs to. Null when no step has a session yet.
+ */
+export function latestStepRun(workflowId: string): { sessionId: string; ranWith: RanWith | null } | null {
+	const row = open()
+		.prepare(
+			`SELECT session_id, ran_with FROM steps
+			 WHERE workflow_id = ? AND session_id IS NOT NULL AND kind <> 'standalone'
+			 ORDER BY started_at DESC LIMIT 1`,
+		)
+		.get(workflowId) as Record<string, unknown> | undefined;
+	if (!row || row.session_id == null) return null;
+	return { sessionId: String(row.session_id), ranWith: parseStoredRanWith(row.ran_with) };
+}
+
 export function updateStepDescription(id: string, description: string): void {
 	open().prepare("UPDATE steps SET description = ? WHERE id = ?").run(description, id);
 }
@@ -2576,6 +2750,122 @@ export function setWorkflowRecoveryEffort(id: string, effort: string | null): vo
 	open()
 		.prepare("UPDATE workflows SET recovery_effort = ?, updated_at = ? WHERE id = ?")
 		.run(normalizeEffort(effort), new Date().toISOString(), id);
+}
+
+/**
+ * Stores the Failure recovery's agent, model and effort in ONE statement (contract B5): a recovery never runs one
+ * agent with the model or effort of another. A null runner is the workflow's agent. Validated by the caller.
+ */
+export function setWorkflowRecoveryAgent(id: string, agent: { runner: string | null; model: string | null; effort: string | null }): void {
+	open()
+		.prepare("UPDATE workflows SET recovery_runner = ?, recovery_model = ?, recovery_effort = ?, updated_at = ? WHERE id = ?")
+		.run(agent.runner, agent.model, normalizeEffort(agent.effort), new Date().toISOString(), id);
+}
+
+/** Stores (or, with null, clears) the agent change waiting for the workflow's work to end. Called only via workflow.ts. */
+export function setWorkflowAgentChange(id: string, change: AgentChange | null): void {
+	open()
+		.prepare("UPDATE workflows SET agent_change = ?, updated_at = ? WHERE id = ?")
+		.run(change ? JSON.stringify(change) : null, new Date().toISOString(), id);
+}
+
+/**
+ * Ends the conversation of the workflow's previous agent and clears the change
+ * that was applied, in ONE statement: the session, the adopted conversation and
+ * the compaction marks go (B1), the pending change is cleared, and the Failure
+ * recovery's model and effort become the ones the change carries (B5, while the
+ * recovery has no agent of its own). `handoffFrom` is kept as it is when null.
+ */
+export function endWorkflowConversation(
+	id: string,
+	options: { handoffFrom: string | null; recoveryModel: string | null; recoveryEffort: string | null },
+): void {
+	open()
+		.prepare(
+			`UPDATE workflows SET last_session_id = NULL, adopted_session_id = NULL, last_compaction_at = NULL,
+			 compaction_handled_at = NULL, agent_change = NULL, handoff_run = NULL, handoff_from = COALESCE(?, handoff_from),
+			 recovery_model = ?, recovery_effort = ?, updated_at = ? WHERE id = ?`,
+		)
+		.run(options.handoffFrom, options.recoveryModel, normalizeEffort(options.recoveryEffort), new Date().toISOString(), id);
+}
+
+/** Stores (or, with null, clears) the failed attempt kept for a reopened step (B4). */
+export function setStepFailedAttempt(stepId: string, attempt: FailedAttempt | null): void {
+	open().prepare("UPDATE steps SET failed_attempt = ? WHERE id = ?").run(attempt ? JSON.stringify(attempt) : null, stepId);
+}
+
+/**
+ * Marks the failed attempt of a step carried (or, with false, owed again): by the run that the broker accepted, and
+ * given back when that run is deferred before it starts (the same undo as the reports and the handoff).
+ */
+export function setFailedAttemptCarried(stepId: string, carried: boolean): void {
+	const step = getStep(stepId);
+	if (!step?.failedAttempt) return;
+	setStepFailedAttempt(stepId, { ...step.failedAttempt, carried });
+}
+
+/** Stores the agent a step's accepted run was dispatched with (B6). Called by the runner when the broker accepts the run. */
+export function setStepRanWith(stepId: string, ranWith: RanWith): void {
+	open().prepare("UPDATE steps SET ran_with = ? WHERE id = ?").run(JSON.stringify(ranWith), stepId);
+}
+
+/**
+ * Writes the agent onto a step whose run was recorded before `ran_with` existed, when an agent change is applied
+ * (B6: the previous agent is the one those runs used). A step that has a record keeps it.
+ */
+export function setLegacyRanWith(stepId: string, ranWith: RanWith): void {
+	open().prepare("UPDATE steps SET ran_with = ? WHERE id = ? AND ran_with IS NULL").run(JSON.stringify(ranWith), stepId);
+}
+
+/**
+ * Sets the handoff's delivered mark (handoff.ts): the step whose accepted run carried the handoff, or null (not
+ * carried). Also how a deferred or refused launch gives back the mark it set, by writing back what it found.
+ */
+export function setHandoffRun(workflowId: string, stepId: string | null): void {
+	open().prepare("UPDATE workflows SET handoff_run = ?, updated_at = ? WHERE id = ?").run(stepId, new Date().toISOString(), workflowId);
+}
+
+/**
+ * The run of `stepId` gave back no session, so the handoff it carried is owed again: the mark is cleared, but only
+ * while the conversation still has no session (a session that came in meanwhile keeps the handoff delivered).
+ */
+export function rearmHandoffRun(workflowId: string, stepId: string): void {
+	open()
+		.prepare("UPDATE workflows SET handoff_run = NULL, updated_at = ? WHERE id = ? AND handoff_run = ? AND last_session_id IS NULL")
+		.run(new Date().toISOString(), workflowId, stepId);
+}
+
+/** A restart starts a conversation with no handoff owed (B8): the handoff's due and delivered marks are cleared. */
+export function clearHandoff(workflowId: string): void {
+	open()
+		.prepare("UPDATE workflows SET handoff_from = NULL, handoff_run = NULL, updated_at = ? WHERE id = ?")
+		.run(new Date().toISOString(), workflowId);
+}
+
+/**
+ * The session of a judge that is still to run (pending, in its judge phase) is cleared: it grades the run of
+ * the previous agent, so it must not resume that session with the new agent. Its saved result is what it reads
+ * instead, in a session of its own (`own_session_judge`, runner.ts).
+ */
+/**
+ * A standalone step that inherits the workflow's agent (it has no runner of its own) keeps the model and the level it was
+ * given for the agent it was written for. A change of agent takes them away, so the step runs on the new agent's own
+ * default. A step with a runner of its own keeps its agent and its settings, and a done step keeps its record.
+ */
+export function clearInheritedStandaloneSettings(workflowId: string): void {
+	open()
+		.prepare(
+			"UPDATE steps SET standalone_model = NULL, standalone_effort = NULL WHERE workflow_id = ? AND kind = 'standalone' AND standalone_runner IS NULL AND status <> 'done'",
+		)
+		.run(workflowId);
+}
+
+export function clearHeldJudgeSessions(workflowId: string): void {
+	open()
+		.prepare(
+			"UPDATE steps SET session_id = NULL, own_session_judge = 1 WHERE workflow_id = ? AND status = 'pending' AND phase = 'judge'",
+		)
+		.run(workflowId);
 }
 
 // --- Failure recovery attempts (recovery.ts) ---------------------------------
@@ -3697,7 +3987,8 @@ export function resetSteps(workflowId: string): void {
 			`UPDATE steps SET status = 'pending', result = NULL, error = NULL, session_id = NULL,
 			 started_at = NULL, finished_at = NULL, is_manual_run = 0, phase = 'exec', retry_count = 0,
 			 last_progress_at = NULL, last_progress_kind = NULL, last_progress_token = NULL,
-			 status_manual = 0, status_manual_at = NULL, retry_at = NULL, recovery_count = 0, run_record = NULL
+			 status_manual = 0, status_manual_at = NULL, retry_at = NULL, recovery_count = 0, run_record = NULL,
+			 failed_attempt = NULL
 			 WHERE workflow_id = ? AND selected = 1`,
 		)
 		.run(workflowId);

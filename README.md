@@ -919,8 +919,9 @@ What changes and what doesn't:
   transcript usage (`input`/`output`/`cacheRead`/`cacheWrite`) straight off
   the session file; there are no subagent transcripts to fold in.
 
-The runner is fixed at workflow creation (it's the hook's spawn consumer);
-to switch runtimes, create a new workflow. Only runners that are installed on
+The runner is the workflow's agent. It is chosen at creation and can be changed
+later, on the workflow page or with `PATCH /api/workflows/:id/agent` (see
+[Changing the agent](#changing-the-agent)). Only runners that are installed on
 this machine **and** that the awb checkout the broker runs from has an adapter
 for are offered (`GET /api/runners`); an outdated broker would otherwise store
 the step's event and leave it hanging until its timeout.
@@ -989,6 +990,21 @@ node hub/cli.ts create "release-notes" --runner copilot --permission-mode accept
   adding them a second time. Occupancy is exact (`currentTokens`). See
   [`docs/runners.md`](docs/runners.md) and
   [`docs/context-meter.md`](docs/context-meter.md).
+
+### Changing the agent
+
+A workflow's agent (`claude`, `codex`, `cursor`, `copilot` or `free-code`) can change in the middle of its work, for the whole workflow, for the retry of one failed step, and for its Failure recovery. The **Agent** control on the workflow page, `PATCH /api/workflows/:id/agent` (`{ runner, model, effort, recoveryModel, recoveryEffort }`, only `runner` required) and the MCP tool `set_workflow_agent` do it. The agent, its model and its effort change together, in one request, or not at all. It needs `client.workflows.manage`.
+
+- **When it applies.** At rest (a draft, a manual review, a paused, failed or completed workflow, a quota wait, a paused Target) the change applies at once (`applied: true`). While work is in flight (a step running or queued, its judge, a retry waiting for its interval, a pipeline or a command step's agent, a Failure recovery) the change is stored (`applied: false`, `agentChange`): the page says "Changes to <agent> at the next step" and offers Cancel (`DELETE /api/workflows/:id/agent`, `409 no_agent_change` when none is pending). The step in flight ends with the old agent, judge and retries included; the next one starts with the new agent. A second change replaces the pending one, and the pending change survives a hub restart.
+- **The current agent is refused** (`400`): its model and effort have their own controls. The values are checked as on create (an agent that is not installed, a model that is not enabled for it, a level it does not have, a sandbox or permission mode it cannot run with, copilot in docker without its token), each with the create route's message, and a refused change changes nothing.
+- **What stays.** The name, the folder, the permission mode, the sandbox and the docker mounts. In docker the default image and the token variable become those of the new agent; a custom image stays.
+- **A new conversation.** The new agent never resumes the earlier agent's conversation. Going back to an agent that already worked (claude, codex, claude) starts another new conversation. A restart after a change starts from zero on the current agent, with the context and no handoff. A clone and a scheduled run take the current agent, never a change that is still pending.
+- **The handoff.** When the workflow has finished steps, the first prompt of the new conversation carries the workflow's context, a note that another agent worked here before (its conversation cannot be seen, its changes are in the folder, so the real state must be checked), an index of the finished steps (number, title, status, agent, path of the result), the results of the last three finished steps (16 KiB together, newest first, redacted, a cut one says where the whole file is), the path of the results folder, and the step's own prompt. It is sent once, and again only when the broker did not accept the run that carried it. A standalone step, a judge and a recovery never carry it.
+- **The limits.** The new agent sees the results and the files, not the earlier conversation: its reasoning and the tool history of the old one are gone. Each step records which agent ran it (`ranWith`, shown on the step when more than one agent worked), and its conversation, tokens and compaction are read with that agent.
+
+**Retrying a failed step with another agent.** The failed step's **Retry with another agent** control (or `POST /api/workflows/:id/steps/:stepId/retry-agent`, or `retry_step_with_agent`) runs it again with an agent the operator chooses each time: **Only this step** (a standalone run on that agent, the workflow keeps its agent and conversation) or **From here on** (the workflow changes to that agent, and the step and those after it run on it). Details in [`docs/standalone-steps.md`](docs/standalone-steps.md#retrying-a-failed-step-with-another-agent) and [`docs/runners.md`](docs/runners.md#changing-the-agent).
+
+The Failure recovery has its own agent (`recoveryRunner`, null = the workflow's); see [`docs/failure-recovery.md`](docs/failure-recovery.md#the-recovery-agent).
 
 ### Choosing the model
 
@@ -1180,9 +1196,9 @@ picked up without restarting the hub.
   offers `docker run --rm -it … <image> claude --resume <id>`, entering the
   same container shape the steps ran in, because that's where the session is.
 
-Like the runner, the sandbox is fixed at creation (it's a block in the hook);
-workflows created before this existed carry no block at all and keep spawning
-on the host exactly as they did.
+The sandbox is fixed at creation (it's a block in the hook), and a change of
+agent keeps it; workflows created before this existed carry no block at all and
+keep spawning on the host exactly as they did.
 
 **A sandboxed workflow needs the hub bound where a container can reach it.**
 The container runs on docker's default bridge, so `127.0.0.1` in there is the

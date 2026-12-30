@@ -7,7 +7,7 @@ description: >-
   workflow, use the create-workflow skill. Requires the Target hub running
   (npm start) and auth via TARGET MCP tools or curl with the admin token from
   ~/.target/config.json.
-TARGET_SKILL_VERSION: "21"
+TARGET_SKILL_VERSION: "22"
 managedBy: target
 ---
 
@@ -101,6 +101,27 @@ That flag is the **operator's agreement, not yours**. Tell them what the step co
 
 Failure recovery and target-server can never create or edit such a step, with or without the flag.
 
+## The agent
+
+A workflow runs with one agent. It is chosen at creation and can change later,
+in the middle of the work. `get_workflow` shows it as `harness`; the create and
+change bodies call it `runner`.
+
+| Field | Where | Meaning |
+|-------|-------|---------|
+| `runner` | workflow (`create_workflow`, `clone_workflow`, `set_workflow_agent`) | the agent: `claude`, `codex`, `cursor`, `copilot` or `free-code`, installed on this machine (`list_runners`) |
+| `recoveryRunner` | workflow (`create_workflow`, `clone_workflow`, `set_recovery_agent`) | the Failure recovery's agent; `null` = the workflow's own agent (the default). `recoveryModel` and `recoveryEffort` are checked against it |
+| `ranWith` | step (read-only) | `{ runner, model, effort }` of the step's last run; `null` before its first run |
+| `agentChange` | workflow (read-only) | the change waiting for the work in flight (`{ runner, model, effort, requestedAt }`), or `null` |
+
+- **Tools**: `set_workflow_agent` `{ workflowId, runner, model?, effort?, recoveryModel?, recoveryEffort? }`: the agent with its model and its effort, saved together (`null` or omitted = the CLI default). Route: `PATCH /api/workflows/:id/agent`. It applies at once when nothing of the workflow is in flight (`applied: true`); otherwise it waits (`applied: false`, `agentChange`) and applies at the next step. A second call replaces the waiting change. `cancel_workflow_agent_change` `{ workflowId }`: `DELETE /api/workflows/:id/agent`, `409 no_agent_change` when none waits. `set_recovery_agent` `{ workflowId, recoveryRunner, recoveryModel?, recoveryEffort? }`: `PATCH /api/workflows/:id/recovery-agent`; `null` = the workflow's own agent. `retry_step_with_agent` `{ workflowId, stepId, scope, runner, model?, effort? }`: a failed step runs again on another agent. `scope: "step"` = only this step, as a standalone run on that agent (the workflow keeps its agent and conversation); `scope: "workflow"` = from here on (the workflow changes to that agent). Route: `POST /api/workflows/:id/steps/:stepId/retry-agent`.
+- **When to use them**: only when the operator asked for the change. Never change an agent on your own initiative.
+- **In flight** means a step running or queued, its judge, a retry waiting for its interval, a pipeline or a command step's agent, or a Failure recovery. At rest (a draft, a manual review, paused, failed, completed, a quota wait, a paused Target) a change applies at once.
+- **New conversation**: the new agent starts a new conversation. Its first prompt carries a handoff: the workflow's context, a note that another agent worked here before, an index of the finished steps, the last three results (cut to 16 KiB together), the results folder, and the step's own prompt. Going back to an agent that already worked starts another new conversation. No change ever resumes the earlier agent's conversation.
+- **Refused, nothing changes** (`400`, with the create route's message): an agent that is not installed, a model that is not enabled for it, a level it does not have, copilot in docker without its token, the workflow's current agent (its model and effort have their own tools), and a retry of a step that is not failed, or of a command step with scope `"step"` (it names scope `"workflow"`).
+- **Permissions**: `client.workflows.manage` for the agent and the recovery agent; `client.workflows.steps.edit` and `client.workflows.execute` for a retry, plus `client.workflows.manage` for scope `"workflow"`. Without one, the answer is `403`.
+- **Copies**: `clone_workflow` and a scheduled run take the workflow's current agent, never a change that is still waiting.
+
 ## Reasoning effort
 
 How much the agent reasons, chosen next to every model. Three fields, all `null` (or `""`) for the CLI default:
@@ -126,7 +147,8 @@ A step with **Recover on failure** does not stop the workflow when it fails for 
 | `recoverOnFailure` | step (`add_step` / `edit_step`) | boolean, default `false` — the "Recover on failure" toggle |
 | `maxRecoveries` | step (`add_step` / `edit_step`) | integer ≥ 0, default `1` — how many recoveries the step may use; once used up it fails as before |
 | `recoveryCount` | step (read-only) | recoveries the step already used; owned by the hub, reset only by `restart_workflow` |
-| `recoveryModel` | workflow (`create_workflow`, `clone_workflow`, `set_recovery_model`) | model id the recovery agent runs with (one of the runner's `models[]` from `list_runners`); `null` = CLI default. Same runner, sandbox, workdir and permissions as the workflow |
+| `recoveryRunner` | workflow (`create_workflow`, `clone_workflow`, `set_recovery_agent`) | the Failure recovery's agent; `null` = the workflow's own agent. With its own agent, `recoveryModel` and `recoveryEffort` belong to that agent (a change of the workflow's agent keeps them only when `recoveryRunner` is set) |
+| `recoveryModel` | workflow (`create_workflow`, `clone_workflow`, `set_recovery_model`) | model id the recovery agent runs with (one of its `models[]` from `list_runners`); `null` = CLI default. Same sandbox, workdir and permissions as the workflow |
 | `recoveryEffort` | workflow (`create_workflow`, `clone_workflow`, `set_recovery_effort`) | level the recovery agent runs with (one of the runner's `efforts[]`); `null` = CLI default, never the workflow's `effort` |
 | `recovering` | workflow `status` | a recovery is running on the workflow; nothing else is dispatched on it |
 
@@ -183,6 +205,10 @@ Before an agent launch on Claude, Codex or Copilot, the hub reads the selected a
 | Recovery model | PATCH | `/api/workflows/:id/recovery-model` body `{ "recoveryModel" }` or MCP `set_recovery_model` |
 | Workflow effort | PATCH | `/api/workflows/:id/effort` body `{ "effort" }` or MCP `set_workflow_effort` |
 | Recovery effort | PATCH | `/api/workflows/:id/recovery-effort` body `{ "recoveryEffort" }` or MCP `set_recovery_effort` |
+| Workflow agent | PATCH | `/api/workflows/:id/agent` body `{ "runner", "model", "effort", "recoveryModel", "recoveryEffort" }` or MCP `set_workflow_agent` (applied at rest, else `agentChange`) |
+| Cancel the waiting agent change | DELETE | `/api/workflows/:id/agent` or MCP `cancel_workflow_agent_change` (409 `no_agent_change`) |
+| Recovery agent | PATCH | `/api/workflows/:id/recovery-agent` body `{ "recoveryRunner", "recoveryModel", "recoveryEffort" }` or MCP `set_recovery_agent` |
+| Retry a failed step with another agent | POST | `/api/workflows/:id/steps/:stepId/retry-agent` body `{ "scope", "runner", "model", "effort" }` or MCP `retry_step_with_agent` |
 | Abort a recovery | POST | `/api/workflows/:id/recovery/abort` |
 | Recheck a quota wait | POST | `/api/workflows/:id/quota-wait/recheck` or MCP `recheck_quota_wait` (409 `no_quota_wait` without one) |
 | Fail an attempt (on-success agent) | POST | `/api/workflows/:id/steps/:stepId/fail-attempt` body `{ "reason" }` or MCP `fail_attempt` |

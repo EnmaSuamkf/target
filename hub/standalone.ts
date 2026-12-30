@@ -23,6 +23,7 @@
  */
 import * as fs from "node:fs";
 import {
+	sandboxForAgent,
 	defaultSandboxImage,
 	dockerAvailableNow,
 	hookRuntime,
@@ -38,7 +39,7 @@ import {
 	type PublishableRunner,
 	type PublishableSandbox,
 } from "./awb.ts";
-import { getAgentModelSettings, type StandaloneFields, type Step, type Workflow } from "./db.ts";
+import { getAgentModelSettings, latestStepRun, type RanWith, type StandaloneFields, type Step, type Workflow } from "./db.ts";
 import { workflowDockerMounts } from "./docker-mounts.ts";
 import { effortProblem } from "./effort.ts";
 import { modelProblem, validModelId } from "./model-catalog.ts";
@@ -295,6 +296,39 @@ export function stepTarget(step: Step, workflow: Workflow): StepTarget {
 	return { hookUrl, secret: workflow.secret, hookName, runtime };
 }
 
+/**
+ * The runtime a session is READ with (contract B6, `ranWith`): the hook's, with the agent the run that opened the session
+ * was dispatched with in place of the hook's, so a conversation an earlier agent ran is read with that agent after the
+ * workflow changed. A null record (a run before this version, or none yet) reads with the hook's agent, as before.
+ */
+export function readRuntimeOf(runtime: HookRuntime, ranWith: RanWith | null): HookRuntime {
+	if (!ranWith) return runtime;
+	// A docker session is read in the image and with the token variables of the agent that ran it: the hook may name another's.
+	return {
+		...runtime,
+		harness: ranWith.runner,
+		model: ranWith.model,
+		effort: ranWith.effort,
+		sandbox: sandboxForAgent(runtime.sandbox, runtime.harness, ranWith.runner),
+	};
+}
+
+/** The runtime a step's conversation is read with: its hook (its own, for a standalone step), on the agent it last ran with. */
+export function conversationRuntimeOf(step: Step, workflow: Workflow): HookRuntime {
+	return readRuntimeOf(stepTarget(step, workflow).runtime, step.ranWith);
+}
+
+/**
+ * The session the workflow's conversation views read (session-info, open-terminal, the tokens CLI): the latest step's
+ * session with the agent that run belongs to, else the workflow's last session with its hook's agent.
+ */
+export function mainConversationOf(workflow: Workflow): { sessionId: string | null; runtime: HookRuntime } {
+	const hook = hookRuntime(workflow.hookUrl);
+	const latest = latestStepRun(workflow.id);
+	if (latest) return { sessionId: latest.sessionId, runtime: readRuntimeOf(hook, latest.ranWith) };
+	return { sessionId: workflow.lastSessionId, runtime: hook };
+}
+
 /** What the quota gate needs to know about an agent launch (quota-gate.ts). */
 export interface LaunchRuntime {
 	/** Null when the hook is not on this machine: no quota readings. */
@@ -308,10 +342,15 @@ function launchRuntimeOf(runner: string | null, model: string | null, docker: bo
 	return { runner, model, dockerToken: runner === "copilot" && docker };
 }
 
-/** The runtime a workflow's Failure recovery agent launches with: the workflow's hook, on its recovery model. */
+/** The CLI a workflow's Failure recovery runs with (contract B5): its own agent, or the workflow's while it has none. */
+export function effectiveRecoveryRunner(workflow: Workflow): string | null {
+	return workflow.recoveryRunner ?? hookRuntime(workflow.hookUrl).harness;
+}
+
+/** The runtime a workflow's Failure recovery agent launches with: its CLI (B5) on its recovery model. */
 export function recoveryRuntime(workflow: Workflow): LaunchRuntime {
 	const runtime = hookRuntime(workflow.hookUrl);
-	return launchRuntimeOf(runtime.harness, workflow.recoveryModel, runtime.sandbox !== null);
+	return launchRuntimeOf(effectiveRecoveryRunner(workflow), workflow.recoveryModel, runtime.sandbox !== null);
 }
 
 /**

@@ -236,6 +236,27 @@ export interface SandboxAvailability {
 export interface HostCapabilities {
 	runners: RunnerAvailability[];
 	sandboxes: SandboxAvailability[];
+	/**
+	 * True on a hub that can change a workflow's agent, give its Failure recovery
+	 * an agent of its own and say which agent ran each step (contracts B1–B6).
+	 * Absent on an older hub, which gets none of those controls.
+	 */
+	workflowAgents?: boolean;
+}
+
+/** The change of a workflow's agent waiting for its work to end (contract B1). */
+export interface AgentChange {
+	runner: string;
+	model: string | null;
+	effort: string | null;
+	requestedAt: string;
+}
+
+/** The agent, model and effort a step's last run was dispatched with (contract B6). */
+export interface RanWith {
+	runner: string;
+	model: string | null;
+	effort: string | null;
 }
 
 export interface Progress {
@@ -347,6 +368,16 @@ export interface Workflow {
 	recoveryEffort?: string | null;
 	/** The Failure recovery running right now (status `recovering`), or null. */
 	recovery?: Recovery | null;
+	/**
+	 * The change of agent waiting for the work in flight to end, or null. Absent on
+	 * an older hub, which has no agent change: then the page draws no Agent control.
+	 */
+	agentChange?: AgentChange | null;
+	/**
+	 * The agent the Failure recovery runs with, or null for the workflow's own agent.
+	 * Absent on an older hub: then the page draws no recovery agent.
+	 */
+	recoveryRunner?: string | null;
 	progress: Progress;
 	/**
 	 * The conversation context text; null when there is none. Absent on a row that
@@ -950,6 +981,11 @@ export interface TemplateStepNote {
 export interface Step extends Partial<StandaloneSettings> {
 	id: string;
 	workflowId: string;
+	/**
+	 * The agent, model and effort the step's last run was dispatched with, or null
+	 * before its first run. Absent on an older hub, which says nothing about it.
+	 */
+	ranWith?: RanWith | null;
 	/** See `StepKind`. Absent on a server that predates it, hence the default at every read site. */
 	kind: StepKind;
 	orderIndex: number;
@@ -1679,6 +1715,13 @@ export interface CreateWorkflowInput {
 	model?: string;
 	/** Failure recovery's model (enabled for the runner); omitted means the CLI default. */
 	recoveryModel?: string;
+	/**
+	 * The agent the Failure recovery runs with; omitted = the workflow's own agent. Sent only to a hub that says
+	 * `workflowAgents` (see lib/agent.ts).
+	 */
+	recoveryRunner?: string;
+	/** Failure recovery's reasoning effort, a level of its agent; omitted = the CLI default. Only with `workflowAgents`. */
+	recoveryEffort?: string;
 	/** A level of the runner (`efforts` of GET /api/runners); omitted means the CLI default. Never sent to an older hub. */
 	effort?: string;
 	/** Which CLI the workflow's hook spawns; the server defaults to "claude". */
@@ -1734,6 +1777,10 @@ export interface CloneWorkflowInput {
 	model?: string;
 	/** Omitted keeps the source's Failure recovery model; empty means the CLI default. */
 	recoveryModel?: string;
+	/** The clone's Failure recovery agent: omitted keeps the source's; empty means the clone's own agent. Only with `workflowAgents`. */
+	recoveryRunner?: string;
+	/** The clone's Failure recovery effort, by the same rule as `recoveryModel`. Only with `workflowAgents`. */
+	recoveryEffort?: string;
 	/** Omitted keeps the source's effort (same runner only); empty means the CLI default. Never sent to an older hub. */
 	effort?: string;
 	sandbox: Sandbox;

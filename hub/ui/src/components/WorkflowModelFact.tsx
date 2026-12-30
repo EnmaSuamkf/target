@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { listHostCapabilities } from "../api/client.ts";
 import type { RunnerModel, Workflow } from "../api/types.ts";
 import { useHostRunners } from "../hooks/useHostCapabilities.ts";
+import { recoveryAgentOf } from "../lib/agent.ts";
 import {
 	CLI_DEFAULT_EFFORT,
 	effortControl,
@@ -14,8 +15,8 @@ import {
 import styles from "./WorkflowModelFact.module.css";
 
 /**
- * The editable "Model" fact on the workflow detail. The runner is fixed at
- * create; only the model changes, from the next spawn on. Options are CLI
+ * The editable "Model" fact on the workflow detail. The agent is changed with the
+ * Agent control (contract B9); this changes only the model, from the next spawn on. Options are CLI
  * default + the models Settings has enabled for this workflow's agent, plus the
  * id the workflow already has even if Settings has since disabled it
  * (grandfathered).
@@ -66,7 +67,9 @@ export function WorkflowModelFact({
 	const runners = useHostRunners();
 	const hasEffort = onSaveEffort !== undefined && (isRecovery ? workflowHasRecoveryEffort(workflow) : workflowHasEffort(workflow));
 	const effortStored = effortValue(isRecovery ? workflow.recoveryEffort : workflow.effort);
-	const effort = hasEffort ? effortControl(effortLevels(runners, workflow.harness), workflow.harness) : ({ kind: "none" } as const);
+	// The agent whose models and levels this lists: a recovery's is its own agent (or the workflow's), not always the workflow's.
+	const listAgent = isRecovery ? recoveryAgentOf(workflow) : workflow.harness;
+	const effort = hasEffort ? effortControl(effortLevels(runners, listAgent), listAgent) : ({ kind: "none" } as const);
 	const effortLabel = isRecovery ? "Recovery effort" : "Effort";
 	const effortId = `${isRecovery ? "recovery-effort" : "effort"}-${workflow.id}`;
 	const [effortDraft, setEffortDraft] = useState(effortStored);
@@ -87,14 +90,14 @@ export function WorkflowModelFact({
 
 	useEffect(() => {
 		const prev = listedFor.current;
-		listedFor.current = { id: workflow.id, harness: workflow.harness };
-		if (!prev || (prev.id === workflow.id && prev.harness === workflow.harness)) return;
+		listedFor.current = { id: workflow.id, harness: listAgent };
+		if (!prev || (prev.id === workflow.id && prev.harness === listAgent)) return;
 		listRequest.current += 1;
 		setEnabled([]);
 		setLoaded(false);
 		setListing(false);
 		setListError(null);
-	}, [workflow.id, workflow.harness]);
+	}, [workflow.id, listAgent]);
 
 	const listModels = (): void => {
 		const request = ++listRequest.current;
@@ -103,7 +106,7 @@ export function WorkflowModelFact({
 		void listHostCapabilities({ models: true })
 			.then((caps) => {
 				if (listRequest.current !== request) return;
-				setEnabled(caps.runners.find((r) => r.id === workflow.harness)?.models ?? []);
+				setEnabled(caps.runners.find((r) => r.id === listAgent)?.models ?? []);
 				setLoaded(true);
 			})
 			.catch(() => {

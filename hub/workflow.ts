@@ -20,6 +20,7 @@ import {
 import {
 	createAwbHook,
 	deleteAwbHook,
+	ensureSandboxImage,
 	deleteStandaloneHooks,
 	abortAwbRun,
 	type AbortOutcome,
@@ -29,6 +30,7 @@ import {
 	recoveryHookName,
 	setHookEffort,
 	setHookModel,
+	setWorkflowHookAgent,
 	standaloneHookName,
 	upsertRecoveryHook,
 	PUBLISHABLE_RUNNERS,
@@ -38,6 +40,8 @@ import {
 	type PublishableSandbox,
 } from "./awb.ts";
 import { effectiveDockerMounts, syncWorkflowDockerMounts } from "./docker-mounts.ts";
+import { failedAttemptOf } from "./failed-attempt.ts";
+import { isFinishedStep } from "./handoff.ts";
 import { normalizeEffort } from "./effort.ts";
 import { parseJudgeVerdict } from "./judge-verdict.ts";
 import { targetDir, type HubConfig, type ReportConfig } from "./config.ts";
@@ -46,6 +50,8 @@ import { emit as reportEmit } from "./reporter.ts";
 import { recordHubNote } from "./step-notes.ts";
 import { loadEffectiveReportConfig } from "./remote-config.ts";
 import {
+	conversationRuntimeOf,
+	effectiveRecoveryRunner,
 	inheritedRuntime,
 	launchRuntime,
 	NOT_ON_THIS_MACHINE,
@@ -108,6 +114,7 @@ import {
 	dropHeldOperationsOfWorkflow,
 	dropHeldTurn,
 	heldOperationExists,
+	clearHeldCutSessions,
 	heldOperationsOfStep,
 	heldStepIdsOf,
 	heldTurnOfWorkflow,
@@ -215,9 +222,21 @@ import {
 	recordRecoveryResult,
 	reopenStepRow,
 	setRecoveryNotification,
+	setWorkflowRecoveryAgent,
 	setWorkflowRecoveryEffort,
 	setWorkflowRecoveryModel,
+	setWorkflowAgentChange,
+	endWorkflowConversation,
+	clearHeldJudgeSessions,
+	clearInheritedStandaloneSettings,
+	clearHandoff,
+	rearmHandoffRun,
+	setHandoffRun,
+	setLegacyRanWith,
+	setStepFailedAttempt,
+	setFailedAttemptCarried,
 	updateStepRecoveryConfig,
+	type AgentChange,
 	type Recovery,
 	type RecoveryFailureKind,
 } from "./db.ts";
@@ -289,7 +308,7 @@ import { buildRecoveryPrompt } from "./recovery-prompt.ts";
 import { registerSecret } from "./redact.ts";
 import { hubHostForStep } from "./sandbox-net.ts";
 import { forgetProbe, humanizeSeconds, probeStepProgress, pruneProbes, stepActivity } from "./progress.ts";
-import { dispatchStep, USAGE_LIMIT_NOTE, type Logger } from "./runner.ts";
+import { dispatchInFlight, dispatchStep, setLaunchWindowClosedListener, USAGE_LIMIT_NOTE, type Logger } from "./runner.ts";
 import { QUOTA_RECHECK_AFTER_RESET_MS, QUOTA_RECHECK_WITHOUT_RESET_MS } from "./quota-gate.ts";
 import { resolveLaunchQuotaSettings } from "./quota-settings.ts";
 import { isQuotaRunner } from "./quota.ts";
@@ -902,6 +921,8 @@ function holdQueuedRunForPause(step: Step, workflow: Workflow, record: StepRunRe
 		if (record.undo.deliveredReports.length > 0) unmarkReportsDelivered(record.undo.deliveredReports);
 		if (record.undo.interrupted) setStepInterrupted(step.id, true);
 		if (record.undo.compaction) markCompactionHandled(step.workflowId, record.undo.compaction.before);
+		if (record.undo.handoff) setHandoffRun(step.workflowId, record.undo.handoff.before);
+		if (record.undo.failedAttempt) setFailedAttemptCarried(step.id, record.undo.failedAttempt.before);
 		// The engine's turn is the release's launch with no step: while the release is making it, the row it keeps is the turn's.
 		const turn = record.operation.kind === "exec" && record.operation.manual !== true;
 		const own = ownReleaseOf(workflow.id, { kind: record.operation.kind, stepId: turn ? null : step.id });
@@ -945,6 +966,8 @@ function reclaimTargetHeldRun(stepId: string, token: string, record: StepRunReco
 		if (record.undo.deliveredReports.length > 0) markReportsDelivered(record.undo.deliveredReports);
 		if (record.undo.interrupted) setStepInterrupted(stepId, false);
 		if (record.undo.compaction) markCompactionHandled(step.workflowId, record.undo.compaction.after);
+		if (record.undo.handoff) setHandoffRun(step.workflowId, stepId);
+		if (record.undo.failedAttempt) setFailedAttemptCarried(stepId, true);
 		updateStepRunRecord(stepId, record.tokenHash, { startedAnyway: true, started: true, targetHeld: false });
 		return true;
 	});
@@ -974,6 +997,8 @@ function deferQueuedStepRun(
 		if (record.undo.deliveredReports.length > 0) unmarkReportsDelivered(record.undo.deliveredReports);
 		if (record.undo.interrupted) setStepInterrupted(step.id, true);
 		if (record.undo.compaction) markCompactionHandled(step.workflowId, record.undo.compaction.before);
+		if (record.undo.handoff) setHandoffRun(step.workflowId, record.undo.handoff.before);
+		if (record.undo.failedAttempt) setFailedAttemptCarried(step.id, record.undo.failedAttempt.before);
 		updateStepRunRecord(step.id, record.tokenHash, { deferredWaitId: waitId });
 	};
 	return atomically(() => {
@@ -1028,6 +1053,8 @@ export function reclaimDeferredRun(stepId: string, token: string, log: Logger): 
 		if (record.undo.deliveredReports.length > 0) markReportsDelivered(record.undo.deliveredReports);
 		if (record.undo.interrupted) setStepInterrupted(stepId, false);
 		if (record.undo.compaction) markCompactionHandled(step.workflowId, record.undo.compaction.after);
+		if (record.undo.handoff) setHandoffRun(step.workflowId, stepId);
+		if (record.undo.failedAttempt) setFailedAttemptCarried(stepId, true);
 		updateStepRunRecord(stepId, record.tokenHash, { startedAnyway: true, started: true });
 		const workflow = getWorkflow(step.workflowId);
 		if (workflow && workflow.status !== "paused") {
@@ -1606,7 +1633,7 @@ async function relaunchRecoveryRun(run: RecoveryRelaunch, cause: string, cfg: Hu
 		log(`${run.label}: its recovery is no longer running — nothing to relaunch`, "warning");
 		return;
 	}
-	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort);
+	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort, workflow.recoveryRunner);
 	if (!hook) {
 		await settleRecoveryGaveUp(recovery.id, "the recovery hook could not be prepared (the workflow's hook is not on this machine)", log);
 		return;
@@ -1763,7 +1790,7 @@ export interface QuotaRecheckResult {
  * `workflow.quota_recheck` (sync.ts); `settings` is a change of the
  * usage-protection settings (PUT /api/settings/quota, `applyQuotaSettingsUpdate`).
  */
-export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume" | "remote" | "settings";
+export type QuotaRecheckTrigger = "api" | "tick" | "boot" | "resume" | "remote" | "settings" | "agent";
 
 /**
  * The hub's engine context for the paths that clear a wait and must let the
@@ -3787,6 +3814,8 @@ export function createWorkflow(
 		 * = the CLI default. Never taken from `effort`: recovery does not inherit it.
 		 */
 		recoveryEffort?: string | null;
+		/** The agent the Failure recovery runs with (contract B5, validated by the caller); omitted/null = the workflow's agent. */
+		recoveryRunner?: string | null;
 		/**
 		 * The Targets milestone the new workflow joins (targets-store.ts), last
 		 * in it unless `milestoneOrder` says where. Checked before anything is
@@ -3830,10 +3859,10 @@ export function createWorkflow(
 	});
 	syncWorkflowDockerMounts(workflow);
 	const recoveryEffort = normalizeEffort(options.recoveryEffort);
-	if (options.recoveryModel) setWorkflowRecoveryModel(workflow.id, options.recoveryModel);
-	if (recoveryEffort) setWorkflowRecoveryEffort(workflow.id, recoveryEffort);
-	if (options.recoveryModel || recoveryEffort) {
-		upsertRecoveryHook(workflow.hookUrl, options.recoveryModel ?? null, recoveryEffort);
+	const recoveryRunner = options.recoveryRunner ?? null;
+	if (options.recoveryModel || recoveryEffort || recoveryRunner) {
+		setWorkflowRecoveryAgent(workflow.id, { runner: recoveryRunner, model: options.recoveryModel ?? null, effort: recoveryEffort });
+		upsertRecoveryHook(workflow.hookUrl, options.recoveryModel ?? null, recoveryEffort, recoveryRunner);
 	}
 	if (options.milestoneId) setWorkflowMilestone(workflow.id, options.milestoneId, options.milestoneOrder);
 	// Before writeStatusMd, so a workflow created with a context has that step in
@@ -3848,6 +3877,8 @@ export function createWorkflow(
 			...workflowRuntimeMeta(workflow.hookUrl),
 			recovery_model: options.recoveryModel ?? null,
 			recovery_effort: recoveryEffort,
+			// The Failure recovery's own agent (contract A3): null = the workflow's agent.
+			recovery_agent: recoveryRunner,
 		},
 	});
 	// Created into a milestone: the server learns its Target right away.
@@ -3858,8 +3889,8 @@ export function createWorkflow(
 /** Replaces a workflow's docker-only bind mounts and rewrites its awb hook. */
 /**
  * Changes the model a workflow's hook spawns with (null = the CLI's default).
- * The runner never changes after create, only this does, and only from the next
- * spawn on — so a step that is running or about to be dispatched blocks it
+ * The agent is changed by requestWorkflowAgent (contract B1), never here: this changes
+ * only the model, and only from the next spawn on — so a step that is running or about to be dispatched blocks it
  * rather than racing it. The id is validated by the caller (the route), which
  * knows about Settings; this only guards the state.
  */
@@ -3898,6 +3929,253 @@ export function updateWorkflowEffort(workflowId: string, effort: string | null):
 	return getWorkflow(workflowId) ?? workflow;
 }
 
+// --- the agent of a workflow (contract B1, B2) ----------------------------------------------------
+//
+// A workflow's agent is the CLI its hook spawns (`consumers`), with its model and its effort. It is
+// changed with `requestWorkflowAgent`: at rest the change is written at once; with work in flight it is
+// stored on the row (`agentChange`) and `settleAgentChange` applies it the moment that work has ended,
+// before the engine launches anything. The change is one write of hooks.json and one update of the row,
+// so the agent, its model and its effort are all in force or none is. What belonged to the old agent's
+// conversation ends with it (the session, the adopted conversation, the compaction marks, a held judge's
+// session); a handoff to the new agent is due from the old one when it did work (`handoffFrom`, B3).
+
+/** The values of an agent change, checked by the route as the create route checks them. `null` = the CLI's default. */
+export interface AgentChangeInput {
+	runner: string;
+	model: string | null;
+	effort: string | null;
+	recoveryModel: string | null;
+	recoveryEffort: string | null;
+}
+
+/**
+ * The answer to a change request: the workflow, and whether the change is already in force. `change` is what
+ * was applied now (null when it waits): the report (contract A1 and A2) is made from it.
+ */
+export interface AgentChangeAnswer {
+	workflow: Workflow;
+	applied: boolean;
+	change: AppliedAgentChange | null;
+}
+
+/** What an applied change did: the agents, and the first step that runs with the new one (null when none is pending). */
+export interface AppliedAgentChange {
+	workflow: Workflow;
+	/** The CLI the workflow ran with before, or null when its hook named none. */
+	from: string | null;
+	to: string;
+	model: string | null;
+	effort: string | null;
+	stepId: string | null;
+	stepNumber: number | null;
+}
+
+/** `DELETE …/agent` with no change pending (409 `no_agent_change`). */
+export class WorkflowNoAgentChangeError extends WorkflowError {
+	constructor(message = "no agent change is pending on this workflow") {
+		super(message);
+		this.name = "WorkflowNoAgentChangeError";
+	}
+}
+
+/**
+ * What of the workflow is in flight, so that an agent change has to wait for it: a step running or queued
+ * on the broker (its judge, its retries, a command step's agent included), a launch under way, a retry
+ * waiting for its interval, a Failure recovery. Null when nothing is. A quota wait, a manual review, a
+ * paused workflow or Target, a draft and the settled states are not in flight: a change there is applied
+ * at once (B2).
+ */
+export function agentChangeBlocker(workflow: Workflow): string | null {
+	if (launchesInFlight.has(workflow.id) || dispatchInFlight(workflow.id)) return "a launch is under way";
+	if (workflow.status === "recovering" || getRunningRecovery(workflow.id)) return "a Failure recovery is running";
+	const steps = listSteps(workflow.id);
+	if (steps.some((step) => step.status === "running" || step.status === "queued")) return "a step is running";
+	if (steps.some((step) => retryWaits.has(step.id))) return "a retry is waiting";
+	return null;
+}
+
+/**
+ * Applies `change` to a workflow at rest. The hook takes the agent in one write; the conversation of the old
+ * agent ends in one statement; a judge still to run loses the session of the run it grades; a cut run's
+ * session (rule H2) is dropped, its continuation starts a new conversation. Throws (WorkflowError) when the hook
+ * does not take the change: the conversation and the row are then left as they were (the hook is written in
+ * one piece, so it either names the new agent or the old one).
+ */
+function applyAgentChange(workflow: Workflow, change: AgentChange, log: Logger): AppliedAgentChange {
+	const before = hookRuntime(workflow.hookUrl);
+	const from = before.harness;
+	// The Failure recovery (B5): with an agent of its own its model and effort stay, and its CLI stays too; without one
+	// they are those of the request (or null), as the change says.
+	const recovery = workflow.recoveryRunner
+		? { runner: workflow.recoveryRunner, model: workflow.recoveryModel, effort: workflow.recoveryEffort }
+		: { runner: null, model: change.recoveryModel, effort: change.recoveryEffort };
+	const written = setWorkflowHookAgent(workflow.hookUrl, { runner: change.runner, model: change.model, effort: change.effort }, recovery);
+	const runtime = hookRuntime(workflow.hookUrl);
+	if (!written || runtime.harness !== change.runner || runtime.model !== change.model || runtime.effort !== change.effort) {
+		throw new WorkflowError("could not write the agent onto the hook");
+	}
+	// B6: the runs that carry no record were dispatched with the agent this change replaces. They get it written now, so
+	// the index of a handoff names the agent that ran each one (handoff.ts), and their conversations are read with it. A
+	// step that never ran (pending, never retried) has none; a finished, waiting or retried one has.
+	for (const step of listSteps(workflow.id).filter((s) => s.status !== "pending" || s.retryCount > 0 || s.sessionId !== null)) {
+		if (step.ranWith !== null) continue;
+		if (step.kind === "command" && step.onSuccessTask === null && step.onFailureTask === null) continue;
+		const ownAgent = step.kind === "standalone" && (step.standaloneRunner ?? step.standaloneModel ?? step.standaloneEffort) !== null;
+		setLegacyRanWith(
+			step.id,
+			ownAgent
+				? {
+						runner: step.standaloneRunner ?? from,
+						model: step.standaloneModel ?? (step.standaloneRunner ? null : before.model),
+						effort: step.standaloneEffort ?? (step.standaloneRunner ? null : before.effort),
+					}
+				: { runner: from, model: before.model, effort: before.effort },
+		);
+	}
+	// A handoff is due from the old agent when it did work (contract B3): the agent that ran before is the one a handoff
+	// names. A step it ran counts whether it has finished or not: a judge still to run ends before the next step launches,
+	// and the handoff is read then. An agent that never ran a step owes nothing, so the handoff already due stays due.
+	const workedFrom = listSteps(workflow.id).some((step) => step.ranWith?.runner === from);
+	endWorkflowConversation(workflow.id, {
+		handoffFrom: workedFrom && from ? from : null,
+		recoveryModel: recovery.model,
+		recoveryEffort: recovery.effort,
+	});
+	clearHeldJudgeSessions(workflow.id);
+	clearInheritedStandaloneSettings(workflow.id);
+	clearHeldCutSessions(workflow.id);
+	const wait = getActiveQuotaWait(workflow.id);
+	if (wait?.replay.cut?.sessionId) {
+		setQuotaWaitReplay(wait.id, { ...wait.replay, cut: { ...wait.replay.cut, sessionId: null } });
+	}
+	writeStatusMd(workflow.id);
+	const next = nextPendingStep(workflow.id, heldStepIdsOf(workflow.id));
+	log(
+		`workflow ${workflow.id} agent changed from ${from ?? "none"} to ${change.runner} ` +
+			`(model ${change.model ?? "CLI default"}, effort ${change.effort ?? "CLI default"})`,
+	);
+	// Reported once, whatever applied the change (contract A1, A2): the workflow's metadata with its new agent, then the
+	// change itself. A change that is pending or cancelled reports nothing: this is the only place that sends them.
+	reportWorkflowMeta(workflow.id);
+	reportEmit("workflow.agent_changed", {
+		workflowId: workflow.id,
+		data: {
+			from,
+			to: change.runner,
+			model: change.model,
+			effort: change.effort,
+			step_id: next?.id ?? null,
+			step_number: next ? stepNumber(next) : null,
+		},
+	});
+	return {
+		workflow: getWorkflow(workflow.id) ?? workflow,
+		from,
+		to: change.runner,
+		model: change.model,
+		effort: change.effort,
+		stepId: next?.id ?? null,
+		stepNumber: next ? stepNumber(next) : null,
+	};
+}
+
+/**
+ * Applies `change` now (the workflow is at rest). A quota wait the workflow holds is then rechecked against
+ * the new agent's quota: it resumes its operation once, with the new agent, or becomes an ordinary new wait
+ * when that agent is over its own limit (B2).
+ */
+function applyAgentChangeNow(workflow: Workflow, change: AgentChange, log: Logger, cfg: HubConfig | null): AppliedAgentChange {
+	const applied = applyAgentChange(workflow, change, log);
+	if (cfg && getActiveQuotaWait(workflow.id)) {
+		void recheckQuotaWait(workflow.id, cfg, log, "agent").catch((err: unknown) =>
+			log(`workflow ${workflow.id}: its quota wait could not be rechecked for the new agent: ${String(err)}`, "error"),
+		);
+	}
+	return applied;
+}
+
+/**
+ * Asks for a workflow's agent to become `input` (B1; the route checks the values as the create route does).
+ * At rest the change is applied at once (`applied: true`). With work in flight it is stored and applied when
+ * that work has ended (`settleAgentChange`), and `applied` is false. A second request replaces the first.
+ * The workflow's current agent is refused: its model and effort have their own controls.
+ */
+export function requestWorkflowAgent(
+	workflowId: string,
+	input: AgentChangeInput,
+	log: Logger = quotaRuntime?.log ?? (() => undefined),
+	cfg: HubConfig | null = quotaRuntime?.cfg ?? null,
+): AgentChangeAnswer {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	if (!hookRuntime(workflow.hookUrl).harness) throw new WorkflowError("this workflow's hook is not on this machine");
+	// A change that is already at rest goes first, so the refusal below reads the agent the workflow really runs.
+	settleAgentChange(workflowId, log, cfg);
+	const current = getWorkflow(workflowId) ?? workflow;
+	const running = hookRuntime(current.hookUrl).harness;
+	if (input.runner === running) {
+		throw new WorkflowError(`the workflow already runs ${running}: change its model and effort with their own controls`);
+	}
+	const change: AgentChange = { ...input, requestedAt: new Date().toISOString() };
+	if (agentChangeBlocker(current) === null) {
+		const applied = applyAgentChangeNow(current, change, log, cfg);
+		return { workflow: applied.workflow, applied: true, change: applied };
+	}
+	setWorkflowAgentChange(workflowId, change);
+	log(`workflow ${workflowId}: the change of agent to ${change.runner} waits for the work in flight to end`);
+	return { workflow: getWorkflow(workflowId) ?? current, applied: false, change: null };
+}
+
+/**
+ * Cancels the workflow's pending agent change (B1): nothing of the workflow changes. Throws
+ * `WorkflowNoAgentChangeError` (409 `no_agent_change`) when none is pending.
+ */
+export function cancelWorkflowAgent(workflowId: string, log: Logger = quotaRuntime?.log ?? (() => undefined)): Workflow {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	if (!workflow.agentChange) throw new WorkflowNoAgentChangeError();
+	setWorkflowAgentChange(workflowId, null);
+	log(`workflow ${workflowId}: the pending change of agent to ${workflow.agentChange.runner} was cancelled`);
+	return getWorkflow(workflowId) ?? workflow;
+}
+
+/**
+ * Applies the workflow's pending agent change if nothing of the workflow is in flight any more (B1): the
+ * step that ran has ended, with its judge, its retries and its recovery. Called wherever the workflow may come
+ * to rest, and before the engine launches a step. Returns what it applied, or null when nothing was pending
+ * or work is still in flight. Never throws: a change the hook refuses stays pending and is logged.
+ */
+export function settleAgentChange(
+	workflowId: string,
+	log: Logger = quotaRuntime?.log ?? (() => undefined),
+	cfg: HubConfig | null = quotaRuntime?.cfg ?? null,
+): AppliedAgentChange | null {
+	try {
+		const workflow = getWorkflow(workflowId);
+		if (!workflow?.agentChange) return null;
+		if (agentChangeBlocker(workflow) !== null) return null;
+		return applyAgentChangeNow(workflow, workflow.agentChange, log, cfg);
+	} catch (err) {
+		log(`workflow ${workflowId}: the pending agent change could not be applied: ${String((err as Error).message ?? err)}`, "error");
+		return null;
+	}
+}
+
+/** At boot: applies every pending agent change whose workflow is at rest (a change pending when the hub stopped). Returns how many. */
+export function settlePendingAgentChanges(log: Logger, cfg: HubConfig | null = null): number {
+	let applied = 0;
+	for (const workflow of listWorkflows({ archived: "include" })) {
+		if (workflow.agentChange && settleAgentChange(workflow.id, log, cfg)) applied++;
+	}
+	return applied;
+}
+
+// A launch that did not reach the broker is over (deferred by a quota gate, held by a paused Target, or
+// called off): the workflow may be at rest now (runner.ts closes the launch's window asynchronously).
+setLaunchWindowClosedListener((workflowId) => {
+	settleAgentChange(workflowId);
+});
+
 export function updateWorkflowDockerMounts(workflowId: string, mounts: string[]): Workflow {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) throw new WorkflowError("unknown workflow");
@@ -3927,6 +4205,8 @@ function workflowReportMeta(workflow: Workflow): Record<string, unknown> {
 		...workflowRuntimeMeta(workflow.hookUrl),
 		recovery_model: workflow.recoveryModel ?? null,
 		recovery_effort: workflow.recoveryEffort ?? null,
+		// The agent the Failure recovery runs with (contract A3): null = the workflow's own agent.
+		recovery_agent: workflow.recoveryRunner ?? null,
 		target_id: milestone?.targetId ?? null,
 		milestone_id: milestone?.id ?? null,
 	};
@@ -4255,6 +4535,8 @@ export interface CloneOverrides {
 	effort?: string | null;
 	/** Failure recovery's reasoning effort, by the same rule. */
 	recoveryEffort?: string | null;
+	/** Failure recovery's own agent (B5): absent inherits the source's; null = the clone's agent. */
+	recoveryRunner?: PublishableRunner | null;
 	runner?: PublishableRunner | null;
 	sandbox?: PublishableSandbox | null;
 	image?: string | null;
@@ -4354,17 +4636,18 @@ export function cloneWorkflow(
 	// A model id belongs to one runner: a clone moved to another runner must not
 	// carry the source's id into a CLI that has never heard of it.
 	const model = pick(overrides.model, runner === (sourceRunner ?? "claude") ? (runtime.model ?? undefined) : undefined);
-	// Same for Failure recovery's model: it is an id of the source's runner.
-	const recoveryModel = pick(
-		overrides.recoveryModel,
-		runner === (sourceRunner ?? "claude") ? (source.recoveryModel ?? undefined) : undefined,
-	);
+	// Failure recovery's own agent (B5) is inherited like the other fields. Its model and its effort are ids and
+	// levels of ITS agent, so they are kept only while the clone's recovery runs the agent the source's did.
+	const recoveryRunner = pick(overrides.recoveryRunner, source.recoveryRunner ?? undefined);
+	const sameRecoveryAgent = (recoveryRunner ?? runner ?? "claude") === (source.recoveryRunner ?? sourceRunner ?? "claude");
+	// Same for Failure recovery's model: it is an id of the recovery's runner.
+	const recoveryModel = pick(overrides.recoveryModel, sameRecoveryAgent ? (source.recoveryModel ?? undefined) : undefined);
 	// And for both efforts: a level belongs to one agent (Copilot has levels
 	// Claude has not, Cursor none at all), so another agent drops them. The agent
 	// is compared as it will run: an empty runner is the default agent, Claude.
 	const sameAgent = (runner ?? "claude") === (sourceRunner ?? "claude");
 	const effort = pick(overrides.effort, sameAgent ? (runtime.effort ?? undefined) : undefined);
-	const recoveryEffort = pick(overrides.recoveryEffort, sameAgent ? (source.recoveryEffort ?? undefined) : undefined);
+	const recoveryEffort = pick(overrides.recoveryEffort, sameRecoveryAgent ? (source.recoveryEffort ?? undefined) : undefined);
 	// The image only means anything to a docker sandbox: a clone moved onto the
 	// host must not carry the original's image into a hook that won't use it.
 	// A default image belongs to the runner it was derived for: moving the clone to
@@ -4404,6 +4687,7 @@ export function cloneWorkflow(
 		...(runner ? { runner } : {}),
 		...(permissionMode ? { permissionMode } : {}),
 		...(model ? { model } : {}),
+		...(recoveryRunner ? { recoveryRunner } : {}),
 		...(recoveryModel ? { recoveryModel } : {}),
 		...(effort ? { effort } : {}),
 		...(recoveryEffort ? { recoveryEffort } : {}),
@@ -4469,7 +4753,12 @@ export function cloneWorkflow(
  * that the retry has no business in.
  */
 function recordSession(step: Step, sessionId: string | undefined | null): void {
+	// A run that gives back no session owes the handoff it carried again (contract B3; db.ts `rearmHandoffRun`).
+	if (!sessionId) rearmHandoffRun(step.workflowId, step.id);
 	if (step.kind !== "standalone") {
+		// A judge in a session of its own (its step's session was ended by an agent change) is not the workflow's
+		// conversation: the next step would resume it with no handoff in it. The step keeps the session on its own row.
+		if (step.phase === "judge" && step.ownSessionJudge) return;
 		chainSession(step.workflowId, sessionId);
 		return;
 	}
@@ -5415,24 +5704,7 @@ async function notifyWorkflowCompleted(workflowId: string, log?: Logger): Promis
 function reconcileStatus(workflowId: string, log?: Logger): boolean {
 	const workflow = getWorkflow(workflowId);
 	if (!workflow) return false;
-	// A status a HUMAN asserted outranks the one the steps add up to, and stays
-	// asserted until the engine legitimately authors a status again (see
-	// `setWorkflowStatus`'s `manual` option). Without this the whole override
-	// feature would be undone by the next poll: this function runs on every read.
-	if (workflow.statusManual) return false;
-	// A held operation of a paused Target owns the badge: no read or repair re-derives it while it waits (target-guard.ts).
-	if (holdsOperation(workflowId)) return false;
-	// A running Failure recovery owns the badge until it relaunches or gives up.
-	if (workflow.status === "recovering") return false;
-	// So does a quota wait (usage protection): the deferred operation is still to
-	// run, whatever the steps add up to now (a recovery's failed step, a pending
-	// judge). Also while the operator has the workflow paused.
-	if (workflow.status === "quota_wait" || getActiveQuotaWait(workflowId)) return false;
-	// A step held at its manual-review gate owns the badge: the workflow is
-	// `waiting` until a human releases it, whatever the other steps add up to.
-	// Without this the heal would "settle" a workflow whose only unfinished step
-	// is one waiting on a person.
-	if (listSteps(workflowId).some((s) => s.status === "waiting")) return false;
+	if (reconcileKeepsStatus(workflow)) return false;
 	if (workflow.status === "running") {
 		const steps = listSteps(workflowId);
 		// A step in flight — its callback will settle things; hands off.
@@ -5458,6 +5730,32 @@ function reconcileStatus(workflowId: string, log?: Logger): boolean {
 	// cannot duplicate it. `notifyWorkflowCompleted` never rejects.
 	if (derived === "completed") void notifyWorkflowCompleted(workflowId, log);
 	return true;
+}
+
+/**
+ * Whether `reconcileStatus` keeps the workflow's badge as it is. Each of these owns the badge, so a status set here
+ * stays until its owner lets go; any other badge is re-derived from the steps.
+ */
+function reconcileKeepsStatus(workflow: Workflow): boolean {
+	// A status a HUMAN asserted outranks the one the steps add up to, and stays
+	// asserted until the engine legitimately authors a status again (see
+	// `setWorkflowStatus`'s `manual` option). Without this the whole override
+	// feature would be undone by the next poll: this function runs on every read.
+	if (workflow.statusManual) return true;
+	// A held operation of a paused Target owns the badge: no read or repair re-derives it while it waits (target-guard.ts).
+	if (holdsOperation(workflow.id)) return true;
+	// A running Failure recovery owns the badge until it relaunches or gives up.
+	if (workflow.status === "recovering") return true;
+	// So does a quota wait (usage protection): the deferred operation is still to
+	// run, whatever the steps add up to now (a recovery's failed step, a pending
+	// judge). Also while the operator has the workflow paused.
+	if (workflow.status === "quota_wait" || getActiveQuotaWait(workflow.id)) return true;
+	// A step held at its manual-review gate owns the badge: the workflow is
+	// `waiting` until a human releases it, whatever the other steps add up to.
+	// Without this the heal would "settle" a workflow whose only unfinished step
+	// is one waiting on a person.
+	if (listSteps(workflow.id).some((s) => s.status === "waiting")) return true;
+	return false;
 }
 
 /**
@@ -6052,7 +6350,7 @@ export function failCommandStepsLeftByRestart(log: Logger): number {
 }
 
 async function advance(workflowId: string, cfg: HubConfig, log: Logger, releasingHoldId?: string): Promise<void> {
-	const workflow = getWorkflow(workflowId);
+	let workflow = getWorkflow(workflowId);
 	if (!workflow || workflow.status !== "running") return;
 	// The next step's launch is under way (see `inEngineLaunch`): it is still `pending`
 	// until the broker answers, so the checks below cannot see it.
@@ -6064,6 +6362,9 @@ async function advance(workflowId: string, cfg: HubConfig, log: Logger, releasin
 	// it. (Belt and braces — such a workflow is `waiting`, not `running`, so the
 	// status check above already returned.)
 	if (steps.some((s) => s.status === "waiting")) return;
+	// Before anything is launched, an agent change that waited for the step which just ended is applied, so the
+	// launch reads the new agent and no session of the old one is resumed (B1). The row is read again after it.
+	if (settleAgentChange(workflowId, log, cfg)) workflow = getWorkflow(workflowId) ?? workflow;
 	const next = nextPendingStep(workflowId, heldStepIdsOf(workflowId));
 	if (!next) {
 		if (steps.some((s) => s.status === "pending")) {
@@ -6383,6 +6684,22 @@ export function followUnconfirmedLaunch(stepId: string): boolean {
 	return true;
 }
 
+/**
+ * Start's refusals that depend on the workflow's status alone. Start and the retry of a failed step (B4) both check
+ * them before their first write, with the same answers, so a refused start never leaves a reopened step or a changed agent.
+ */
+function refuseStartStatus(workflow: Workflow): void {
+	if (workflow.status === "completed" || workflow.status === "failed") {
+		throw new WorkflowError(`workflow is ${workflow.status} — use restart instead`);
+	}
+	// A workflow stopped at a manual-review gate is resumed by continuing that
+	// step, not by starting the run again: Start would flip it back to `running`
+	// while the step still sits `waiting`, so nothing would ever dispatch.
+	if (workflow.status === "waiting") {
+		throw new WorkflowError("workflow is waiting for a manual review — continue that step instead");
+	}
+}
+
 export async function startWorkflow(
 	workflowId: string,
 	cfg: HubConfig,
@@ -6394,15 +6711,7 @@ export async function startWorkflow(
 	refuseArchived(workflow);
 	refuseScheduledArmed(workflow);
 	refuseRecovering(workflow, "operator");
-	if (workflow.status === "completed" || workflow.status === "failed") {
-		throw new WorkflowError(`workflow is ${workflow.status} — use restart instead`);
-	}
-	// A workflow stopped at a manual-review gate is resumed by continuing that
-	// step, not by starting the run again: Start would flip it back to `running`
-	// while the step still sits `waiting`, so nothing would ever dispatch.
-	if (workflow.status === "waiting") {
-		throw new WorkflowError("workflow is waiting for a manual review — continue that step instead");
-	}
+	refuseStartStatus(workflow);
 	// A deferred launch runs on its own once the quota allows it; Start would put
 	// the engine on a step whose operation a quota wait already holds.
 	refuseQuotaWait(workflow);
@@ -6571,6 +6880,8 @@ export async function restartWorkflow(
 	resetSteps(workflowId);
 	clearCommandReports(workflowId);
 	setWorkflowSessionId(workflowId, workflow.adoptedSessionId);
+	// A restart starts a conversation with no handoff owed (contract B8): the change that ended the old one is not replayed.
+	clearHandoff(workflowId);
 	// A restart starts a brand-new conversation, so the conversation context
 	// (if any) must be injected again on the new first step — reset the guard.
 	// True of an adopted conversation too: the context (a note the operator wrote
@@ -7038,6 +7349,7 @@ function failWorkflowAt(
 	// is what the recovery agent has to read. Without a recovery the row is
 	// written exactly as before.
 	const kept = options.recover ? (getStep(stepId)?.result ?? undefined) : undefined;
+	keepFailedAttemptAtFailure(stepId, error);
 	completeStep(stepId, { ok: false, error, ...(kept !== undefined ? { result: kept } : {}) });
 	// `recover`: the caller is about to start a Failure recovery for this step.
 	setWorkflowStatus(workflowId, options.recover ? "recovering" : "failed");
@@ -7159,6 +7471,8 @@ function planPayload(workflow: Workflow, steps: readonly Step[]): Record<string,
 		status_manual: workflow.statusManual === true,
 		recovery_model: workflow.recoveryModel ?? null,
 		recovery_effort: workflow.recoveryEffort ?? null,
+		// The Failure recovery's agent (contract A3): null = the workflow's own agent.
+		recovery_agent: workflow.recoveryRunner ?? null,
 		steps: steps.map(planStep),
 		// Usage protection (contract row S2): the wait holding the workflow, so the
 		// server's latest snapshot alone tells the current wait. Kept LAST: see `planDigest`.
@@ -7200,8 +7514,13 @@ function planDigest(payload: Record<string, unknown>): string {
  * does not re-send every workflow's metadata and plan once.
  */
 function withoutNullEfforts(payload: Record<string, unknown>): Record<string, unknown> {
-	const { recovery_effort: recoveryEffort, ...rest } = payload;
-	const out: Record<string, unknown> = recoveryEffort === null || recoveryEffort === undefined ? rest : payload;
+	// A null `recovery_agent` (the workflow's own agent, contract A3) is dropped the same way: a workflow that has never
+	// had a recovery agent keeps the digest it had before the field existed, so a hub upgrade does not re-send it.
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(payload)) {
+		if ((key === "recovery_effort" || key === "recovery_agent") && (value === null || value === undefined)) continue;
+		out[key] = value;
+	}
 	if (!Array.isArray(out.steps)) return out;
 	return {
 		...out,
@@ -7338,6 +7657,9 @@ function setWorkflowStatus(id: string, status: WorkflowStatus, options: { manual
 			// The listener logs its own failures.
 		}
 	}
+	// Not running any more (a step ended for good, a manual review, a pause, a quota wait, the end of the run):
+	// a pending agent change of the workflow is applied now, when nothing of it is in flight (B1, B2).
+	if (status !== "running") settleAgentChange(id);
 }
 
 /** A workflow's status transition, as `setWorkflowStatusListener` sees it. */
@@ -7447,7 +7769,8 @@ function reportUsageSnapshot(workflow: Workflow, step: Step): void {
 	if (!rc.enabled) return;
 	const sessionId = stepSession(step, workflow);
 	if (!sessionId) return;
-	const { runtime } = stepTarget(step, workflow);
+	// The agent the session belongs to (B6): the usage names the CLI that ran it, not the workflow's current one.
+	const runtime = conversationRuntimeOf(step, workflow);
 	const workdir = runtime.workdir;
 	if (!workdir) return;
 	const standalone = step.kind === "standalone";
@@ -7475,6 +7798,7 @@ function reportUsageSnapshot(workflow: Workflow, step: Step): void {
 					// The transcript's place depends on the agent, and a standalone step's
 					// need not be its workflow's.
 					standalone || runtime.harness === "codex" ? sessionTranscriptFile(workdir, sessionId, runtime.harness) : undefined,
+					runtime.harness ?? "claude",
 				),
 				...marks,
 			};
@@ -7500,6 +7824,7 @@ export function conversationSnapshotPayload(
 	mode: "digest" | "full",
 	turns: number,
 	file?: string | null,
+	runner: string = "claude",
 ): Record<string, unknown> {
 	const data: Record<string, unknown> = { turns, mode };
 	if (mode !== "full" || file === null) return data;
@@ -7507,7 +7832,8 @@ export function conversationSnapshotPayload(
 		? sessionId
 		: transcriptPath(workdir, sessionId));
 	const preview = readConversationPreview({
-		runner: "claude",
+		// The agent that ran the session (contract B6): its transcript is read in that agent's format.
+		runner: runner as PublishableRunner,
 		sessionId,
 		path: transcript,
 		workdir,
@@ -7519,12 +7845,20 @@ export function conversationSnapshotPayload(
 	return data;
 }
 
-export async function onStepResult(
-	stepId: string,
-	outcome: RunOutcome,
-	cfg: HubConfig,
-	log: Logger,
-): Promise<void> {
+/**
+ * The result callback of a step's run. Once it has been handled the workflow may be at rest, so a pending
+ * agent change of it is applied then (B1); the engine's own launches apply it first (`advance`).
+ */
+export async function onStepResult(stepId: string, outcome: RunOutcome, cfg: HubConfig, log: Logger): Promise<void> {
+	try {
+		await onStepResultBody(stepId, outcome, cfg, log);
+	} finally {
+		const workflowId = getStep(stepId)?.workflowId;
+		if (workflowId) settleAgentChange(workflowId, log, cfg);
+	}
+}
+
+async function onStepResultBody(stepId: string, outcome: RunOutcome, cfg: HubConfig, log: Logger): Promise<void> {
 	acceptInFlightRun(stepId);
 	let step = getStep(stepId);
 	if (!step) return;
@@ -7856,6 +8190,7 @@ async function onManualJudgeVerdict(
 		const error = `rejected by the judge after ${step.retryCount} retry(ies): ${verdict.reason || "(no reason given)"}`;
 		// Kept for the recovery agent to read when one follows (see failWorkflowAt).
 		const kept = recoveryEligible(step) ? (step.result ?? undefined) : undefined;
+		keepFailedAttemptAtFailure(step.id, error);
 		completeStep(step.id, { ok: false, error, ...(kept !== undefined ? { result: kept } : {}) });
 		const err = reportError(step, "judge", "judge_rejected", verdict.reason);
 		reportStepEvent(getStep(step.id) ?? step, "step.judged", {
@@ -7956,6 +8291,19 @@ async function launchJudgeRetry(
  * conversation stays continuous into the next step or the retry.
  */
 async function onJudgeVerdict(
+	step: Step,
+	outcome: { ok: boolean; result?: string; error?: string; sessionId?: string },
+	cfg: HubConfig,
+	log: Logger,
+): Promise<void> {
+	try {
+		await onJudgeVerdictBody(step, outcome, cfg, log);
+	} finally {
+		settleAgentChange(step.workflowId, log, cfg);
+	}
+}
+
+async function onJudgeVerdictBody(
 	step: Step,
 	outcome: { ok: boolean; result?: string; error?: string; sessionId?: string },
 	cfg: HubConfig,
@@ -8542,7 +8890,7 @@ async function beginRecovery(
 		"warning",
 	);
 
-	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort);
+	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, workflow.recoveryEffort, workflow.recoveryRunner);
 	if (!hook) {
 		await settleRecoveryGaveUp(recovery.id, "the recovery hook could not be prepared (the workflow's hook is not on this machine)", log);
 		return;
@@ -8570,6 +8918,16 @@ async function beginRecovery(
 	const preflightUrl = capabilities.has(CAPABILITY_PREFLIGHT)
 		? `${brokerOrigin}/api/recoveries/${recovery.id}/preflight?token=${recovery.callbackToken}`
 		: null;
+	// The recovery runs in its own agent's image: an image that is not on this machine is built here first, as a step's is
+	// (dispatchStep). A failed build gives the recovery up before anything is sent.
+	const recoveryImage = hookRuntime(hook.hookUrl).sandbox?.image ?? null;
+	if (recoveryImage !== null) {
+		const ready = await ensureSandboxImage(recoveryImage, log);
+		if (!ready.ok) {
+			await settleRecoveryGaveUp(recovery.id, `the recovery could not be dispatched (${ready.error})`, log);
+			return;
+		}
+	}
 	// The request is about to be sent: the held row says so before it (a stop after it leaves the row as sent).
 	if (heldRow !== null) patchHeldReplay(heldRow, { recoveryRelaunchSent: true });
 	try {
@@ -8673,6 +9031,121 @@ export function recordRecoveryChange(recoveryId: string, change: string): void {
 	appendRecoveryChange(recoveryId, change);
 }
 
+/** Keeps a failed step's attempt before its reopen clears the reason and the answer (failed-attempt.ts, contract B4). */
+function rememberFailedAttempt(step: Step, workflow: Workflow, forceCarry: boolean): void {
+	if (step.kind === "command" || step.kind === "context") return;
+	setStepFailedAttempt(step.id, failedAttemptOf(step, workflow, { forceCarry, previous: step.failedAttempt }));
+}
+
+/**
+ * Keeps the attempt a step is about to lose when a judge rejects it for good: the write that fails the step clears its
+ * answer (a step without a recovery is written with no result), so the answer is kept here, with the reason
+ * (contract B4). Called before that write.
+ */
+function keepFailedAttemptAtFailure(stepId: string, reason: string): void {
+	const step = getStep(stepId);
+	if (!step || step.kind === "command" || step.kind === "context") return;
+	const workflow = getWorkflow(step.workflowId);
+	if (!workflow) return;
+	setStepFailedAttempt(stepId, failedAttemptOf(step, workflow, { forceCarry: false, previous: step.failedAttempt, reason }));
+}
+
+/**
+ * Retries a failed step with another agent (contract B4, the route answers the values as the create route does).
+ *
+ * Scope "step": the step is reopened as a standalone step with the agent, model and effort given, inherited
+ * permissions and sandbox, and no subagent; its criteria and images stay. The workflow keeps its agent and its
+ * conversation; the standalone output reaches the next agent step once, as standalone outputs always do.
+ *
+ * Scope "workflow": the workflow's agent changes first (contract B1, at rest: the step is failed), then the step is
+ * reopened on the new agent, and its following steps go on in the new conversation, which the handoff starts.
+ *
+ * Either way the attempt is kept for its run (failed-attempt.ts), and the workflow goes on with its selected steps, as
+ * Start does. Every refusal is checked before anything changes: a refused retry leaves the step failed.
+ */
+export async function retryStepWithAgent(
+	workflowId: string,
+	stepId: string,
+	scope: "step" | "workflow",
+	input: AgentChangeInput,
+	cfg: HubConfig,
+	log: Logger,
+): Promise<{ step: Step; workflow: Workflow; applied: boolean | null }> {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	const step = getStep(stepId);
+	if (!step || step.workflowId !== workflowId) throw new WorkflowError("unknown step");
+	refuseArchived(workflow);
+	refuseScheduledArmed(workflow);
+	refuseQuotaWait(workflow);
+	refuseRecovering(workflow, "operator");
+	refuseContextStep(step);
+	if (scope === "step" && step.kind === "command") {
+		throw new WorkflowError('a command step has no agent of its own to retry with: retry it with scope "workflow"');
+	}
+	if (step.status !== "failed") throw new WorkflowError("only a failed step can be reopened");
+	// Start refuses a failed workflow: another failed step keeps the workflow failed, so the retry is refused now.
+	if (listSteps(workflowId).some((s) => s.id !== stepId && s.status === "failed" && s.kind !== "context")) {
+		throw new WorkflowError("workflow is failed — use restart instead");
+	}
+	// The start that follows refuses a completed, failed or waiting workflow whose badge reconcileStatus keeps (a pinned
+	// status, a hold, a step at its manual-review gate). Refused here, before the agent changes (scope "workflow") or the
+	// step is reopened: all or nothing, with Start's own messages. An unpinned badge is re-derived after the reopen, as usual.
+	if (reconcileKeepsStatus(workflow)) refuseStartStatus(workflow);
+	let applied: boolean | null = null;
+	if (scope === "workflow") {
+		if (agentChangeBlocker(workflow) !== null) {
+			throw new WorkflowError("the workflow has work in flight: retry the step once that work has ended");
+		}
+		// The change of agent (B1): its own refusals (the current agent, the values) answer first, and nothing has changed.
+		applied = requestWorkflowAgent(workflowId, { runner: input.runner, model: input.model, effort: input.effort, recoveryModel: null, recoveryEffort: null }, log, cfg).applied;
+		if (!applied) throw new WorkflowError("the agent could not be changed now");
+	}
+	rememberFailedAttempt(step, getWorkflow(workflowId) ?? workflow, scope === "step");
+	atomically(() => {
+		if (!reopenStepRow(stepId)) throw new WorkflowError("only a failed step can be reopened");
+		if (scope === "step") {
+			if (step.kind !== "standalone") updateStepKind(stepId, "standalone", null, null);
+			updateStepConfig(stepId, {
+				acceptanceCriteria: step.acceptanceCriteria,
+				manualReview: step.manualReview,
+				useSubagent: false,
+				maxRetries: step.maxRetries,
+				retryIntervalSeconds: step.retryIntervalSeconds,
+			});
+			updateStepStandalone(stepId, {
+				standaloneRunner: input.runner,
+				standaloneModel: input.model,
+				standalonePermissionMode: null,
+				standaloneSandbox: null,
+				standaloneEffort: input.effort,
+			});
+			setStepSession(stepId, null);
+		}
+		// A retry from here on runs the step on the new agent, in a session of its own: the session belongs to the agent it
+		// ran with, and a standalone step is pinned to the agent it runs with (its permission and sandbox stay its own).
+		if (scope === "workflow") {
+			setStepSession(stepId, null);
+			if (step.kind === "standalone") {
+				updateStepStandalone(stepId, {
+					standaloneRunner: input.runner,
+					standaloneModel: input.model,
+					standalonePermissionMode: step.standalonePermissionMode,
+					standaloneSandbox: step.standaloneSandbox,
+					standaloneEffort: input.effort,
+				});
+			}
+		}
+	});
+	log(`step ${stepId} reopened to retry with ${input.runner} (${scope === "step" ? "this step only" : "from here on"})`);
+	reconcileStatus(workflowId, log);
+	writeStatusMd(workflowId);
+	// The workflow goes on with its selected steps (and this one), as Start does.
+	const ids = listSteps(workflowId).filter((s) => s.selected || s.id === stepId).map((s) => s.id);
+	const updated = await startWorkflow(workflowId, cfg, log, ids);
+	return { step: getStep(stepId) ?? step, workflow: updated, applied };
+}
+
 /**
  * Reopens a failed step: back to `pending` with `retryCount` 0, keeping
  * `recoveryCount` (unlike the manual status override, which keeps the retries
@@ -8689,6 +9162,8 @@ export function reopenStep(workflowId: string, stepId: string, log: Logger, opti
 	if (!step || step.workflowId !== workflowId) throw new WorkflowError("unknown step");
 	refuseContextStep(step);
 	if (step.status !== "failed") throw new WorkflowError("only a failed step can be reopened");
+	// Kept before the reopen clears its reason and its answer (B4): the run that carries it is the one that has not seen it.
+	rememberFailedAttempt(step, workflow, false);
 	if (!reopenStepRow(stepId)) throw new WorkflowError("only a failed step can be reopened");
 	log(`step ${stepId} reopened (retries reset, recovery count ${step.recoveryCount} kept)`);
 	const reopened = getStep(stepId) ?? step;
@@ -8717,6 +9192,7 @@ export async function relaunchFromRecovery(
 	const step = getStep(recovery.stepId);
 	if (step?.status === "failed") {
 		const before = step.retryCount;
+		rememberFailedAttempt(step, workflow, false);
 		reopenStepRow(step.id);
 		const line = `step ${stepNumber(step)} status: failed → pending; retryCount: ${before} → 0`;
 		appendRecoveryChange(recoveryId, line);
@@ -8764,6 +9240,15 @@ export function onRecoveryStarted(recoveryId: string): boolean {
  * turn ended without a relaunch, or the run itself failed.
  */
 export async function onRecoveryResult(recoveryId: string, outcome: RunOutcome, log: Logger): Promise<void> {
+	try {
+		await onRecoveryResultBody(recoveryId, outcome, log);
+	} finally {
+		const workflowId = getRecovery(recoveryId)?.workflowId;
+		if (workflowId) settleAgentChange(workflowId, log);
+	}
+}
+
+async function onRecoveryResultBody(recoveryId: string, outcome: RunOutcome, log: Logger): Promise<void> {
 	const recovery = getRecovery(recoveryId);
 	if (!recovery) return;
 	// A recovery a quota wait holds has no run in flight: a late or repeated
@@ -8855,7 +9340,7 @@ export function updateWorkflowRecoveryModel(workflowId: string, model: string | 
 	if (workflow.status === "recovering") throw new WorkflowRecoveringError("a Failure recovery is running — change the recovery model once it ends");
 	if (!hookRuntime(workflow.hookUrl).harness) throw new WorkflowError("this workflow's hook is not on this machine");
 	// The recovery's own effort stays: changing a model never touches it.
-	const hook = upsertRecoveryHook(workflow.hookUrl, model, workflow.recoveryEffort);
+	const hook = upsertRecoveryHook(workflow.hookUrl, model, workflow.recoveryEffort, workflow.recoveryRunner);
 	if (!hook || hookRuntime(hook.hookUrl).model !== model) throw new WorkflowError("could not write the recovery hook");
 	setWorkflowRecoveryModel(workflowId, model);
 	writeStatusMd(workflowId);
@@ -8880,12 +9365,48 @@ export function updateWorkflowRecoveryEffort(workflowId: string, effort: string 
 	if (workflow.status === "recovering") throw new WorkflowRecoveringError("a Failure recovery is running — change the recovery effort once it ends");
 	if (!hookRuntime(workflow.hookUrl).harness) throw new WorkflowError("this workflow's hook is not on this machine");
 	const level = normalizeEffort(effort);
-	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, level);
+	const hook = upsertRecoveryHook(workflow.hookUrl, workflow.recoveryModel, level, workflow.recoveryRunner);
 	if (!hook || hookRuntime(hook.hookUrl).effort !== level) throw new WorkflowError("could not write the recovery hook");
 	setWorkflowRecoveryEffort(workflowId, level);
 	writeStatusMd(workflowId);
 	const updated = getWorkflow(workflowId) ?? workflow;
 	reportEmit("workflow.updated", { workflowId, data: workflowReportMeta(updated) });
+	return updated;
+}
+
+/**
+ * Sets the agent the workflow's Failure recovery runs with (contract B5): its CLI, its model and its effort, in one write
+ * of the recovery hook, refreshed from the workflow's own with that agent (its image and token variables too). A null
+ * runner is the workflow's agent. Refused while a recovery runs, which is never touched. The route checks the values
+ * against the recovery's agent, with the create route's messages.
+ */
+export function updateWorkflowRecoveryAgent(
+	workflowId: string,
+	agent: { runner: string | null; model: string | null; effort: string | null },
+): Workflow {
+	const workflow = getWorkflow(workflowId);
+	if (!workflow) throw new WorkflowError("unknown workflow");
+	if (workflow.status === "recovering") throw new WorkflowRecoveringError("a Failure recovery is running — change the recovery agent once it ends");
+	const runtime = hookRuntime(workflow.hookUrl);
+	if (!runtime.harness) throw new WorkflowError("this workflow's hook is not on this machine");
+	const level = normalizeEffort(agent.effort);
+	const hook = upsertRecoveryHook(workflow.hookUrl, agent.model, level, agent.runner);
+	const written = hook ? hookRuntime(hook.hookUrl) : null;
+	if (!written || written.harness !== (agent.runner ?? runtime.harness) || written.model !== agent.model || written.effort !== level) {
+		throw new WorkflowError("could not write the recovery hook");
+	}
+	setWorkflowRecoveryAgent(workflowId, { runner: agent.runner, model: agent.model, effort: level });
+	// A recovery waiting for quota (its cut run's session belonged to the old agent) continues with the new one, in a new
+	// conversation (B2): its cut session is dropped, here and in its held rows. The steps' sessions stay: their agent did not change.
+	const recoveryWait = getActiveQuotaWait(workflowId);
+	if (recoveryWait && (recoveryWait.replay.recoveryId || recoveryWait.replay.recovery) && recoveryWait.replay.cut?.sessionId) {
+		setQuotaWaitReplay(recoveryWait.id, { ...recoveryWait.replay, cut: { ...recoveryWait.replay.cut, sessionId: null } });
+	}
+	clearHeldCutSessions(workflowId, "recovery");
+	writeStatusMd(workflowId);
+	const updated = getWorkflow(workflowId) ?? workflow;
+	// Through the digest (contract A3): the new recovery agent is reported once, and a later announce does not repeat it.
+	reportWorkflowMeta(workflowId);
 	return updated;
 }
 

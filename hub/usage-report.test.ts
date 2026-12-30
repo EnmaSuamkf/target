@@ -278,7 +278,8 @@ test("usageSnapshot carries the runner id as `agent` for each runner, and omits 
 });
 
 test("reportUsageSnapshot threads the harness the step runs on into the payload", () => {
-	assert.match(read("workflow.ts"), /const \{ runtime \} = stepTarget\(step, workflow\);[\s\S]{0,600}usageSnapshot\(u, runtime\.harness\)/);
+	// The harness is the one of the session's agent (B6): the step's record, else its hook's.
+	assert.match(read("workflow.ts"), /const runtime = conversationRuntimeOf\(step, workflow\);[\s\S]{0,600}usageSnapshot\(u, runtime\.harness\)/);
 });
 
 // --- cost_usd: only a figure the runner itself recorded, never computed here ---

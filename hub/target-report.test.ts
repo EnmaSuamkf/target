@@ -529,11 +529,13 @@ test("workflow.updated carries target_id and milestone_id: on link, on unlink, a
 		"image",
 		"milestone_id",
 		"name",
+		"recovery_agent",
 		"recovery_effort",
 		"recovery_model",
 		"sandbox",
 		"target_id",
 	]);
+	assert.equal(updates[0].data.recovery_agent, null, "the workflow's own agent (contract A3)");
 	assert.equal(updates[0].data.target_id, target.id);
 	assert.equal(updates[0].data.milestone_id, m1.id);
 

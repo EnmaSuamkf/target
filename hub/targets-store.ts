@@ -2275,6 +2275,33 @@ export function heldTurnOfWorkflow(workflowId: string): HeldOperation | null {
 	return row ? rowToHeld(row as Record<string, unknown>) : null;
 }
 
+/**
+ * Drops the cut run's session from the held operations of a workflow (those of one kind, when given). A held run that the
+ * usage limit cut resumes its own session, which belongs to the agent that was cut: a change of that agent ends it, so the
+ * held run goes on in a new conversation (B2). The replay keeps everything else.
+ */
+export function clearHeldCutSessions(workflowId: string, kind?: string): void {
+	ensureTargetsSchema();
+	const rows = open().prepare("SELECT id, kind, replay FROM target_held WHERE workflow_id = ?").all(workflowId) as {
+		id: string;
+		kind: string;
+		replay: string | null;
+	}[];
+	for (const row of rows) {
+		if (kind !== undefined && row.kind !== kind) continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(String(row.replay ?? "null"));
+		} catch {
+			continue;
+		}
+		if (!parsed || typeof parsed !== "object") continue;
+		const replay = parsed as { cut?: { sessionId?: unknown } };
+		if (!replay.cut || !replay.cut.sessionId) continue;
+		setHeldReplay(row.id, { ...replay, cut: { ...replay.cut, sessionId: null } });
+	}
+}
+
 export function heldOperationsOfStep(stepId: string): HeldOperation[] {
 	ensureTargetsSchema();
 	return (

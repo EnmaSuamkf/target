@@ -16,8 +16,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hookRuntime } from "./awb.ts";
-import { getWorkflow, latestStepSession, listWorkflows } from "./db.ts";
+import { getWorkflow, listWorkflows } from "./db.ts";
+import { mainConversationOf } from "./standalone.ts";
 import { codexFile, copilotEventsPath, readTokenUsage, transcriptPath, type TokenUsage } from "./transcript.ts";
 
 /** Finds the workdir whose Claude project folder holds `<sessionId>.jsonl`, by scanning ~/.claude/projects. */
@@ -41,13 +41,13 @@ function findWorkdirForSession(sessionId: string): string | null {
 }
 
 /** Resolves the CLI argument to the session + workdir whose usage we should read. */
-function resolve(arg: string): { sessionId: string; workdir: string; label: string; harness: string | null } | { error: string } {
-	// A workflow id or name → its shared session and the agent's real workdir.
+export function resolve(arg: string): { sessionId: string; workdir: string; label: string; harness: string | null } | { error: string } {
+	// A workflow id or name → its shared session and the agent's real workdir. The session is read with the agent it
+	// belongs to (contract B6), which after a change of agent is not the workflow's current one.
 	const workflow = getWorkflow(arg) ?? listWorkflows().find((w) => w.name === arg || w.agentName === arg);
 	if (workflow) {
-		const sessionId = latestStepSession(workflow.id) ?? workflow.lastSessionId;
+		const { sessionId, runtime } = mainConversationOf(workflow);
 		if (!sessionId) return { error: `workflow '${workflow.name}' has no session yet (no step has finished running)` };
-		const runtime = hookRuntime(workflow.hookUrl);
 		const workdir = runtime.workdir;
 		if (!workdir) return { error: `can't resolve the workdir for workflow '${workflow.name}' (remote or missing hook)` };
 		return { sessionId, workdir, label: `workflow ${workflow.name} · session ${sessionId}`, harness: runtime.harness };

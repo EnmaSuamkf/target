@@ -155,6 +155,30 @@ steps, or code:
   pending step;
 - add a note, reopen the failed step, relaunch, give up.
 
+## The recovery agent
+
+The Failure recovery can run with an agent of its own, next to its model and
+its effort. The field is `recoveryRunner` on the workflow: `null` (the default)
+means the workflow's own agent, as before. It is set with
+`PATCH /api/workflows/:id/recovery-agent` (`{ recoveryRunner, recoveryModel,
+recoveryEffort }`, `client.workflows.manage`), with `recoveryRunner` on the
+create and clone routes, and with the MCP tool `set_recovery_agent`. In the
+create and clone dialogs the first option is **Workflow's agent**.
+
+- The recovery's model and effort are checked against the recovery's agent,
+  with the create route's messages. A model or a level of another agent is a
+  `400` that changes nothing.
+- The recovery runs with that agent's model and effort, with the workflow's
+  permission mode and sandbox. In docker it uses that agent's image and token
+  variable; a custom image stays.
+- When the workflow's agent changes and `recoveryRunner` is `null`, the
+  recovery's model and effort belonged to the old agent: they become those of the
+  same request, or `null`. With a `recoveryRunner` of its own, they stay.
+- A change never touches a recovery that is running (`409`).
+
+The change of the workflow's agent itself is described in
+[runners](runners.md#changing-the-agent).
+
 ## The recovery API
 
 Base: `<hub>/api/recovery/<workflowId>`, with
@@ -239,9 +263,10 @@ background at all, and at the end of every standalone step's prompt. It names th
   - `workflow.plan` snapshots carry per step `recover_on_failure`,
     `max_recoveries`, `recovery_count`, and `recovery_model` and
     `recovery_effort` for the workflow; `workflow.created` / `workflow.updated`
-    carry `recovery_model` and `recovery_effort` (an explicit `null` when it is
-    cleared). A null `recovery_effort` (and a standalone step's null
-    `standalone_effort`) is left out of the persisted report digests, so the
+    carry `recovery_model`, `recovery_effort` and `recovery_agent` (an agent id,
+    or `null` for the workflow's own agent; an explicit `null` when a value is
+    cleared). A null `recovery_effort`, a null `recovery_agent` (and a standalone
+    step's null `standalone_effort`) is left out of the persisted report digests, so the
     upgrade that added them re-announces no workflow.
 - **Notifications.** The notifier that sends the manual-review ping
   (Settings > Notifications) also sends one when a recovery relaunches and one

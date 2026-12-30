@@ -39,7 +39,7 @@ import {
 	type Workflow,
 } from "./db.ts";
 import { getPipeline, pipelineSpec } from "./pipeline-store.ts";
-import { inheritedRuntime, standaloneEscalation, standaloneRuntime, stepSession, stepTarget } from "./standalone.ts";
+import { conversationRuntimeOf, inheritedRuntime, standaloneEscalation, standaloneRuntime, stepSession } from "./standalone.ts";
 import { sessionTranscriptFile, transcriptPath } from "./transcript.ts";
 import { recordHubNote } from "./step-notes.ts";
 import {
@@ -157,7 +157,7 @@ const TRANSCRIPT_CHARS = 8_000;
  */
 function transcriptExcerpt(step: Step, workflow: Workflow): string | null {
 	try {
-		const { runtime } = stepTarget(step, workflow);
+		const runtime = conversationRuntimeOf(step, workflow);
 		const sessionId = stepSession(step, workflow);
 		if (!sessionId || !runtime.workdir) return null;
 		const file =

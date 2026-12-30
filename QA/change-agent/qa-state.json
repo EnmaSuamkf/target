@@ -1,0 +1,142 @@
+{
+  "workflow": "3279ac7f-f81b-4da9-a4d1-bdea0bcdacd2",
+  "updatedAt": "2026-12-30",
+  "status": "passed",
+  "branch": "feat/change-agent",
+  "commit": "6190798 plus the uncommitted fixes below",
+  "blocker": null,
+  "planned": 17,
+  "executed": 17,
+  "passed": 17,
+  "lastWholeRun": {
+    "generatedAt": "2026-12-30T02:04:55.648Z",
+    "attempt": 3,
+    "build": "step 8b, newer than every file of hub/ui/src",
+    "result": "16 of 16"
+  },
+  "cases": {
+    "C1": {
+      "result": "pass",
+      "checks": 5
+    },
+    "C2": {
+      "result": "pass",
+      "checks": 3
+    },
+    "C3": {
+      "result": "pass",
+      "checks": 4
+    },
+    "C4": {
+      "result": "pass",
+      "checks": 2
+    },
+    "C5": {
+      "result": "pass",
+      "checks": 7
+    },
+    "C6": {
+      "result": "pass",
+      "checks": 7
+    },
+    "C7": {
+      "result": "pass",
+      "checks": 3
+    },
+    "C8": {
+      "result": "pass",
+      "checks": 3
+    },
+    "C9": {
+      "result": "pass",
+      "checks": 4
+    },
+    "C10": {
+      "result": "pass",
+      "checks": 5
+    },
+    "C11": {
+      "result": "pass",
+      "checks": 2
+    },
+    "C12": {
+      "result": "pass",
+      "checks": 8
+    },
+    "C13": {
+      "result": "pass",
+      "checks": 8
+    },
+    "C14": {
+      "result": "pass",
+      "checks": 3
+    },
+    "C15": {
+      "result": "pass",
+      "checks": 2,
+      "sizes": {
+        "390x844": {
+          "result": "pass"
+        },
+        "1440x900": {
+          "result": "pass"
+        }
+      },
+      "detail": "Third attempt, on the build of step 8b. No page defect found. Screenshots looked at, at both sizes."
+    },
+    "C16": {
+      "result": "pass",
+      "checks": 2,
+      "sizes": {
+        "390x844": {
+          "result": "pass"
+        },
+        "1440x900": {
+          "result": "pass"
+        }
+      },
+      "detail": "Third attempt, on the build of step 8b. The layout defect of the retry panel that the first attempt found is fixed. Screenshots looked at, at both sizes."
+    },
+    "C17": {
+      "result": "pass",
+      "runsUsed": {
+        "first attempt of this step": 5,
+        "second attempt of this step": 8
+      },
+      "parts": {
+        "change while the step runs, the word, the same conversation": "pass (first attempt)",
+        "failed step retried with Only this step": "pass (second attempt)"
+      },
+      "detail": "Run on 8993 at commit 6190798, before the build. The two fixes do not change what it proves: one is only the layout of the retry panel (C16 checks it), the other is the judge of a step whose session a change of agent ended (C6 checks it). Screenshots: 1 to 3 of the first part, 4 to 7 of the second; they are in the report."
+    }
+  },
+  "fixesInCode": [
+    {
+      "file": "hub/runner.ts",
+      "test": "hub/agent-change.test.ts",
+      "what": "After a quota wait and a change of agent, the judge that runs in a session of its own got only the saved result, without the step's task, when its permission mode or sandbox cannot read the results folder. It now gets the task and the result in every mode.",
+      "seenBy": "C6"
+    },
+    {
+      "file": "hub/ui/src/components/RetryWithAgent.tsx, hub/ui/src/components/AgentFact.module.css",
+      "test": "hub/ui-workflow-agent.test.ts",
+      "what": "The open panel of Retry with another agent was one more cell of the step's row of buttons: it stretched the buttons beside it to its height, and at 390 px it was squeezed with its texts cut under Edit. The panel now takes a full line, and its button does too on a phone.",
+      "seenBy": "C16"
+    }
+  ],
+  "changesInTheScript": [
+    "lib/browser.mjs: closes only its own browser session (the wrapper's stop closes every session of the machine)",
+    "lib/stack.mjs: the fake judge can be held by its own directive",
+    "lib/cases-a.mjs: C3 checks the whole hook after the restart and one single run; C4 checks the context's image and the resource set before the note",
+    "lib/cases-b.mjs: C6 checks the held judge's task, result and criterion, a held recovery, and a new agent that is over its own limit",
+    "lib/cases-c.mjs: C8 checks that the current agent is refused and nothing changes; C11 checks the conversation's agent and usage before and after the change",
+    "lib/cases-d.mjs: C12 checks that a change that waited is reported when it is applied, once and in order",
+    "lib/cases-page.mjs: C15 and C16 rewritten (sign-in, reloads, keyboard only, what the page sends, older hub, both retries, dialogs, Target page) and a layout check of the whole step row: overlaps, stretched buttons, texts wider than their box"
+  ],
+  "alsoUncommitted": [
+    "hub/ui-agent-effort.test.ts and hub/ui-failure-recovery.test.ts: one assertion each, corrected before this QA (test step after the review) to follow the line that commit 6190798 changed in WorkflowModelFact.tsx. The next push must carry them."
+  ],
+  "next": [
+    "Nothing is open. Repeat a case only when a later change can affect it."
+  ]
+}

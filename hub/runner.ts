@@ -55,9 +55,14 @@ import {
 	markReportsDelivered,
 	markStepQueued,
 	rotateStepCallbackToken,
+	setFailedAttemptCarried,
+	setHandoffRun,
+	setStepRanWith,
 	setStepSession,
 	takeStepInterrupted,
 } from "./db.ts";
+import { failedAttemptBlock, runCarriesFailedAttempt } from "./failed-attempt.ts";
+import { buildHandoff, hasFinishedWork } from "./handoff.ts";
 import { listWorkflowTcpSelections } from "./tcp-store.ts";
 import { listWorkflowResourceSelections } from "./rci-store.ts";
 import { tcpCatalogPreamble } from "./tcp-catalog.ts";
@@ -512,6 +517,12 @@ export function composeStepInput(
 		 * NEW conversation continuing it: the task gets USAGE_LIMIT_NOTE.
 		 */
 		usageLimitCut?: boolean;
+		/**
+		 * The handoff (handoff.ts) already carries the workflow's results pointer, so the prompt leaves its own out.
+		 */
+		skipPriorResults?: boolean;
+		/** The failed attempt this run carries (failed-attempt.ts), placed before the step's own description. */
+		failedAttempt?: string | null;
 	} = {},
 ): string {
 	// The hub-owned context step: the background, and nothing else. Deliberately
@@ -548,8 +559,11 @@ export function composeStepInput(
 		listFieldAttachments(workflow.id, step.id, "description"),
 	);
 	if ((options.mode ?? "exec") === "judge") {
+		// A judge in a session of its own has not seen the step: it reads its task and the saved result. That is a
+		// standalone step's judge, and the judge of a step whose session an agent change ended (B2, `ownSessionJudge`).
+		// It comes before `judgeCannotReadResults`: that preamble has the result only, for a judge that saw the task.
 		const lead =
-			standalone && options.freshSession
+			options.freshSession && (standalone || step.ownSessionJudge)
 				? judgedStepPreamble(step, workflow, descriptionImages)
 				: options.judgeCannotReadResults
 					? recordedResultPreamble(step, workflow)
@@ -584,7 +598,11 @@ export function composeStepInput(
 	// EVERY exec prompt, not just the ones after a compaction: by the time the
 	// hub notices a boundary the agent has already lost the history, so the
 	// pointer has to have been given while the conversation was still intact.
-	const priorResults = standalone ? standaloneResultsNote(workflow.agentName) : stepResultsNote(workflow.agentName);
+	const priorResults = options.skipPriorResults
+		? ""
+		: standalone
+			? standaloneResultsNote(workflow.agentName)
+			: stepResultsNote(workflow.agentName);
 	if (options.branchTask) {
 		// The pipeline report above is the context; the task is the work. Nothing is
 		// judged, so there is no criterion note, and the agent works inline.
@@ -595,7 +613,7 @@ export function composeStepInput(
 	// Neither instruction fits a standalone step: there is no shared thread to keep
 	// light, and no conversation its work has to stay visible in.
 	const delegation = standalone ? "" : subagentInstruction(step.useSubagent);
-	return `${preamble}${tcpBlock}${resourcesBlock}${reportsBlock}${step.description}${descriptionImages}${criteriaNote(
+	return `${preamble}${tcpBlock}${resourcesBlock}${reportsBlock}${options.failedAttempt ?? ""}${step.description}${descriptionImages}${criteriaNote(
 		step.acceptanceCriteria,
 		acceptanceImages,
 	)}${priorResults}${delegation}${
@@ -645,6 +663,38 @@ function branchLead(branch: "on_success" | "on_failure"): string {
  * injects the handful of tools and resources the operator picked, never a
  * 200-tool import.
  */
+/**
+ * The background a conversation's first turn carries, as a first step gets it (handoff.ts, part 1): the context text
+ * with its attachments and its previous-run reference, the memory pointer, and, when the workflow has any, the tool
+ * and resource catalogs. The same pieces `composeStepInput` puts in front of a first step.
+ */
+function firstTurnBackground(workflow: Workflow, withCatalogs: boolean, tcpExecuteUrl: string, hubOrigin: string): string {
+	const pointer = memoryPointerLine(hubOrigin);
+	const preamble =
+		contextPreamble(
+			workflow.conversationContext,
+			listFieldAttachments(workflow.id, null, "context"),
+			false,
+			workflow.previousRunBlock,
+			pointer,
+		) || `${pointer}\n\n---\n\n`;
+	const tcp = withCatalogs ? tcpCatalogPreamble(workflow.id, tcpExecuteUrl) : "";
+	const resources = withCatalogs ? resourcesCatalogPreamble(workflow.id) : "";
+	return `${preamble}${tcp}${resources}`;
+}
+
+/**
+ * Whether the handoff of an agent change is owed to a dispatch (contract B3): the workflow has one due, it has finished
+ * work, and the run that carried it (if one did) has ended without giving back a session. A run that carried it and
+ * gave back a session delivered it for good: the conversation has a session, so the dispatch is not a first prompt.
+ */
+function handoffOwed(workflow: Workflow, steps: readonly Step[]): boolean {
+	if (workflow.handoffFrom === null || !hasFinishedWork(steps)) return false;
+	if (workflow.handoffRun === null) return true;
+	const carried = steps.find((step) => step.id === workflow.handoffRun);
+	return carried === undefined || (carried.status !== "running" && carried.status !== "queued");
+}
+
 export function shouldInjectAttachmentCatalog(
 	step: Step,
 	workflow: Workflow,
@@ -693,6 +743,23 @@ export type DispatchOutcome =
 	| "held";
 
 /**
+ * Told when a launch that did NOT reach the broker is over (deferred by the quota gate, held by a
+ * paused Target, or called off): the workflow may now be at rest, so an agent change that waited for
+ * the launch can be applied (workflow.ts, `setLaunchWindowClosedListener`). Asynchronously, once the
+ * launch's own bookkeeping has ended, so the listener sees the launch as over.
+ */
+let launchWindowClosedListener: ((workflowId: string) => void) | null = null;
+
+export function setLaunchWindowClosedListener(listener: ((workflowId: string) => void) | null): void {
+	launchWindowClosedListener = listener;
+}
+
+function closeLaunchWindow(workflowId: string): void {
+	const listener = launchWindowClosedListener;
+	if (listener) setImmediate(() => listener(workflowId));
+}
+
+/**
  * Dispatches one workflow step to its workflow's awb hook. It resumes
  * `workflow.lastSessionId` whenever the workflow has one — the whole workflow,
  * whether driven by the sequential engine or the on-demand ▶ button, shares
@@ -731,6 +798,18 @@ export type DispatchOutcome =
  * (`launchPastGuard`) until it returns, so the pause detail lists it while it prepares (an image build,
  * a capability check) and before its request is recorded.
  */
+/** The workflows whose dispatch is under way: from the first step of a launch to the broker's answer (or the refusal). */
+const dispatchesInFlight = new Map<string, number>();
+
+/**
+ * Whether a dispatch of this workflow's steps is under way. An agent change waits for it: the run it sends is one the
+ * change would split from its handoff and its session (workflow.ts, agentChangeBlocker). A launch that starts, from any
+ * path (the engine, a ▶ run, a retry, a judge, a branch), is counted while its dispatch runs.
+ */
+export function dispatchInFlight(workflowId: string): boolean {
+	return (dispatchesInFlight.get(workflowId) ?? 0) > 0;
+}
+
 export async function dispatchStep(
 	step: Step,
 	workflow: Workflow,
@@ -738,13 +817,36 @@ export async function dispatchStep(
 	log: Logger,
 	options: Parameters<typeof dispatchStepPastGuard>[4] = {},
 ): Promise<DispatchOutcome> {
-	if (holdIfTargetPaused(step, workflow, options, log)) return "held";
-	const endLaunch = beginLaunchPastGuard(step.id);
+	dispatchesInFlight.set(workflow.id, (dispatchesInFlight.get(workflow.id) ?? 0) + 1);
 	try {
-		return await dispatchStepPastGuard(step, workflow, cfg, log, options);
+		return await dispatchStepBody(step, workflow, cfg, log, options);
+	} finally {
+		const left = (dispatchesInFlight.get(workflow.id) ?? 1) - 1;
+		if (left > 0) dispatchesInFlight.set(workflow.id, left);
+		else dispatchesInFlight.delete(workflow.id);
+	}
+}
+
+async function dispatchStepBody(
+	step: Step,
+	workflow: Workflow,
+	cfg: HubConfig,
+	log: Logger,
+	options: Parameters<typeof dispatchStepPastGuard>[4] = {},
+): Promise<DispatchOutcome> {
+	if (holdIfTargetPaused(step, workflow, options, log)) {
+		closeLaunchWindow(workflow.id);
+		return "held";
+	}
+	const endLaunch = beginLaunchPastGuard(step.id);
+	let outcome: DispatchOutcome;
+	try {
+		outcome = await dispatchStepPastGuard(step, workflow, cfg, log, options);
 	} finally {
 		endLaunch();
 	}
+	if (outcome !== "dispatched") closeLaunchWindow(workflow.id);
+	return outcome;
 }
 
 async function dispatchStepPastGuard(
@@ -1002,12 +1104,32 @@ async function dispatchStepPastGuard(
 	// below, only once the hook accepts the prompt.
 	const reports =
 		mode === "exec" && step.kind !== "context" && !standalone && !continueCut ? listUndeliveredReports(workflow.id) : [];
+	// The handoff (contract B3): the first prompt of a conversation that starts after an agent change carries the
+	// workflow's background, its index of finished steps, the last three results, the results folder, then the step's
+	// own prompt. Never for a standalone step, a judge, or the context step.
+	const handoffText =
+		mode === "exec" && step.kind !== "context" && !standalone && freshConversation && handoffOwed(observed, listSteps(workflow.id))
+			? buildHandoff({
+					workflow: observed,
+					steps: listSteps(workflow.id),
+					background: firstTurnBackground(observed, injectAttachments, tcpExecuteUrl, agentHubOrigin),
+					carriedReports: new Set(reports.map((r) => r.stepId)),
+				})
+			: null;
+	// The failed attempt of a reopened step (B4): carried by an agent step's or a standalone step's run that has not seen it,
+	// and never by a judge, a branch agent or a continued cut run.
+	const failedText =
+		mode === "exec" && step.kind !== "context" && step.kind !== "command" && !options.branchTask && !continueCut &&
+		runCarriesFailedAttempt(step, target.runtime.harness)
+			? failedAttemptBlock(step)
+			: null;
+	const catalogsHere = handoffText === null && injectAttachments;
 	const input = continueCut
-		? usageLimitContinueInput(
-				injectAttachments ? tcpCatalogPreamble(workflow.id, tcpExecuteUrl) : "",
-				injectAttachments ? resourcesCatalogPreamble(workflow.id) : "",
-			)
-		: composeStepInput(step, observed, {
+		? `${handoffText ?? ""}${usageLimitContinueInput(
+				catalogsHere ? tcpCatalogPreamble(workflow.id, tcpExecuteUrl) : "",
+				catalogsHere ? resourcesCatalogPreamble(workflow.id) : "",
+			)}`
+		: `${handoffText ?? ""}${composeStepInput(step, observed, {
 		mode,
 		pipelineReports: reports.map((r) => r.report),
 		standaloneReports: reports.some((r) => r.kind === "standalone"),
@@ -1018,9 +1140,9 @@ async function dispatchStepPastGuard(
 		// mid-run, long after that step settled, so it is the only mechanism in play
 		// and re-arming the step instead would need `advance()` to learn about
 		// compaction, which happens here, after `advance()` has already chosen.
-		injectContext,
-		injectTcp: injectAttachments,
-		injectResources: injectAttachments,
+		injectContext: handoffText === null && injectContext,
+		injectTcp: catalogsHere,
+		injectResources: catalogsHere,
 		afterCompaction,
 		retryReason: options.retryReason,
 		timedOut: options.timedOut,
@@ -1032,7 +1154,9 @@ async function dispatchStepPastGuard(
 		// Only bypassPermissions on the host can read TARGET_HOME/steps, outside the workdir.
 		judgeCannotReadResults: mode === "judge" && (target.runtime.permissionMode !== "bypassPermissions" || sandboxed),
 		usageLimitCut: cut !== null,
-	});
+		skipPriorResults: handoffText !== null,
+		failedAttempt: failedText,
+	})}`;
 	// A contained workflow can only run if its image exists on this machine. The
 	// broker's `docker run` would otherwise try to PULL it, and the default
 	// images are built here and published nowhere, so that ends in `pull access
@@ -1073,6 +1197,8 @@ async function dispatchStepPastGuard(
 			deliveredReports: reports.map((r) => r.stepId),
 			interrupted,
 			compaction: afterCompaction ? { before: observed.compactionHandledAt, after: observed.lastCompactionAt } : null,
+			handoff: handoffText !== null ? { before: observed.handoffRun } : null,
+			failedAttempt: failedText !== null ? { before: false } : null,
 		},
 		preflight,
 		dispatchedAt: new Date().toISOString(),
@@ -1134,6 +1260,21 @@ async function dispatchStepPastGuard(
 			// Only now does the agent have them: a rejected or unreachable dispatch
 			// leaves the reports undelivered, so the retry carries them again.
 			if (reports.length > 0) markReportsDelivered(reports.map((r) => r.stepId));
+			// The handoff is delivered once the broker has taken it (B3, the same mark as the reports): a run that gives
+			// back no session owes it again (workflow.ts, recordSession). The run's agent is recorded too (B6, ranWith).
+			if (handoffText !== null) setHandoffRun(workflow.id, step.id);
+			// The failed attempt is carried once the broker has taken the run that carries it (B4).
+			if (failedText !== null) setFailedAttemptCarried(step.id, true);
+			// The agent that did the work is the step's record: a judge (which may be a different agent, after a change) does
+			// not overwrite it. A judge's own session is on the step row (completeStep); the work's agent is what the
+			// handoff index and the failed attempt name.
+			if (mode !== "judge") {
+				setStepRanWith(step.id, {
+					runner: target.runtime.harness,
+					model: target.runtime.model,
+					effort: target.runtime.effort,
+				});
+			}
 			// The re-injected context is only "delivered" once the broker has taken
 			// the input. A rejected or unreachable dispatch leaves the marker armed,
 			// so the retry carries the preamble instead of silently dropping it.

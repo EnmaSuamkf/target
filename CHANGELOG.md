@@ -11,6 +11,22 @@ The current version is reported by every instance to the central server (see
 
 ### Added
 
+- **Change the agent of a workflow.** A workflow's agent (with its model and its
+  effort) can change in the middle of its work: `PATCH /api/workflows/:id/agent`,
+  `DELETE` to cancel a pending change, the Agent control on the workflow page and
+  the MCP tool `set_workflow_agent`. A change applies at once when nothing is in
+  flight; otherwise it waits for the next step, and the page says so. The new
+  agent starts a new conversation with a handoff (the workflow's context, an index
+  of the finished steps, the last three results); an earlier conversation is never
+  resumed. A failed step can run again with another agent: **Only this step** or
+  **From here on** (`POST .../steps/:stepId/retry-agent`, `retry_step_with_agent`).
+  The Failure recovery has an agent of its own (`recoveryRunner`,
+  `PATCH .../recovery-agent`, `set_recovery_agent`), and each step records the
+  agent that ran it (`ranWith`). The report carries the change as
+  `workflow.agent_changed`, and `recovery_agent` in `workflow.created`,
+  `workflow.updated` and `workflow.plan` (contract rows A1 to A3). The skills move
+  to version 22: create-workflow, build-workflow and target ask for the recovery's
+  agent first as "Workflow's agent".
 - **Pause and Resume Target.** `POST /api/targets/:id/pause` pauses a whole Target:
   nothing new starts in its planner or its linked workflows, what is running
   finishes and its result is saved, and what would have come next is held

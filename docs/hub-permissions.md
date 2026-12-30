@@ -134,6 +134,9 @@ TCP/RCI stays allowed.
 | `PATCH`/`PUT` | `/api/workflows/:id/tcps` | `client.workflows.manage` |
 | `PATCH`/`PUT` | `/api/workflows/:id/resourcesets` | `client.workflows.manage` |
 | `PATCH`/`PUT` | `/api/workflows/:id/context` | `client.workflows.manage` |
+| `PATCH`/`PUT` | `/api/workflows/:id/agent` | `client.workflows.manage` (the agent, its model and its effort together) |
+| `DELETE` | `/api/workflows/:id/agent` | `client.workflows.manage` (cancels the pending change) |
+| `PATCH`/`PUT` | `/api/workflows/:id/recovery-agent` | `client.workflows.manage` (the Failure recovery's agent) |
 | `POST` | `/api/workflows/:id/attachments` | `client.workflows.manage` when `field` is `context`; otherwise `client.workflows.steps.edit` |
 | `DELETE` | `/api/attachments/:id` | same rule as the attachment's field |
 | `POST` | `/api/workflows/:id/open-terminal` | `client.workflows.execute` |
@@ -150,6 +153,7 @@ TCP/RCI stays allowed.
 | `POST` | `/api/workflows/:id/steps/:stepId/abort` | `client.workflows.execute` |
 | `POST` | `/api/workflows/:id/steps/:stepId/open-terminal` | `client.workflows.execute` |
 | `POST` | `/api/workflows/:id/steps/:stepId/status` | `client.workflows.manage` |
+| `POST` | `/api/workflows/:id/steps/:stepId/retry-agent` | `client.workflows.steps.edit` and `client.workflows.execute`; scope `"workflow"` also `client.workflows.manage` |
 | `POST` | `/api/workflows/:id/steps/:stepId/move` | `client.workflows.manage` |
 | `POST` | `/api/workflows/:id/status` | `client.workflows.manage` |
 | `PUT`/`PATCH` | `/api/workflows/:id/selection` | `client.workflows.manage` |
