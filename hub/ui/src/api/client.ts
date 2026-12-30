@@ -1313,6 +1313,68 @@ export async function updateWorkflowRecoveryEffort(workflowId: string, recoveryE
 	return data.workflow;
 }
 
+/** The body of PATCH /api/workflows/:id/agent: the new agent, its model and its effort, null = its CLI default (contract B1). */
+export interface WorkflowAgentInput {
+	runner: string;
+	model: string | null;
+	effort: string | null;
+}
+
+/**
+ * Changes the workflow's agent with its model and effort in ONE request. `applied` is true when it took effect at
+ * once; false when the change waits for the work in flight to end (`workflow.agentChange`).
+ */
+export async function setWorkflowAgent(workflowId: string, input: WorkflowAgentInput): Promise<{ workflow: Workflow; applied: boolean }> {
+	return request<{ workflow: Workflow; applied: boolean }>(`/api/workflows/${workflowId}/agent`, {
+		method: "PATCH",
+		admin: true,
+		body: json(input),
+	});
+}
+
+/** Cancels the change of agent waiting for the work in flight (DELETE .../agent). 409 when none is pending. */
+export async function cancelWorkflowAgent(workflowId: string): Promise<Workflow> {
+	const data = await request<{ workflow: Workflow }>(`/api/workflows/${workflowId}/agent`, { method: "DELETE", admin: true });
+	return data.workflow;
+}
+
+/** The body of POST .../steps/:stepId/retry-agent (contract B4). */
+export interface RetryStepWithAgentInput {
+	scope: "step" | "workflow";
+	runner: string;
+	model: string | null;
+	effort: string | null;
+}
+
+/** Retries a failed step with another agent: only this step, or from here on. */
+export async function retryStepWithAgent(
+	workflowId: string,
+	stepId: string,
+	input: RetryStepWithAgentInput,
+): Promise<{ step: Step; workflow: Workflow; applied: boolean | null }> {
+	return request<{ step: Step; workflow: Workflow; applied: boolean | null }>(
+		`/api/workflows/${workflowId}/steps/${stepId}/retry-agent`,
+		{ method: "POST", admin: true, body: json(input) },
+	);
+}
+
+/** The body of PATCH /api/workflows/:id/recovery-agent (contract B5): null runner = the workflow's own agent. */
+export interface RecoveryAgentInput {
+	recoveryRunner: string | null;
+	recoveryModel: string | null;
+	recoveryEffort: string | null;
+}
+
+/** Sets the agent the Failure recovery runs with, with its model and effort, in one request. */
+export async function updateWorkflowRecoveryAgent(workflowId: string, input: RecoveryAgentInput): Promise<Workflow> {
+	const data = await request<{ workflow: Workflow }>(`/api/workflows/${workflowId}/recovery-agent`, {
+		method: "PATCH",
+		admin: true,
+		body: json(input),
+	});
+	return data.workflow;
+}
+
 /** The workflow's Failure recovery history, oldest first. */
 export async function listRecoveries(workflowId: string): Promise<Recovery[]> {
 	const data = await request<{ recoveries: Recovery[] }>(`/api/workflows/${workflowId}/recoveries`, { admin: true });

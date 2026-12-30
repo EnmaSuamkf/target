@@ -221,6 +221,27 @@ While one runs, the session panel, the context meter and the workflow's **Open
 conversation** stay on the main conversation; the step's own conversation is on
 its card (`GET /api/workflows/:id/steps/:stepId/conversation`).
 
+## Retrying a failed step with another agent
+
+A failed step can run again with another agent, chosen by the operator each
+time (see [runners](runners.md#changing-the-agent)). With the scope **Only this
+step** (`scope: "step"`), a failed agent step or a failed standalone step is
+reopened as a standalone step: it runs once, on the chosen agent, model and
+effort, with its permissions and sandbox inherited and no subagent. The workflow
+keeps its agent and its conversation, so the next agent step resumes that
+conversation and gets this step's output once, like any standalone output. A
+command step has no agent of its own, so it cannot take this scope: the answer
+is a `400` that says to use scope `"workflow"`.
+
+The new run's prompt carries the failed attempt once: the agent that made it,
+its last answer (the first 8 KiB, with the path of the file that holds all of
+it), and the reason it was rejected, between BEGIN and END lines and redacted. A
+run of the same agent does not get it again, because that conversation saw it.
+
+A refused retry changes nothing: the step stays failed with its kind, and the
+workflow keeps its agent. Permissions: `client.workflows.steps.edit` and
+`client.workflows.execute`.
+
 ## Privileges
 
 A standalone step can ask for **more than its workflow has**. The operator chose

@@ -12,7 +12,7 @@ description: >-
   and pauses or resumes it. Use when the user types /target, asks to "crear un
   target", "perseguir un objetivo", or to reach a goal across several
   milestones.
-TARGET_SKILL_VERSION: "21"
+TARGET_SKILL_VERSION: "22"
 managedBy: target
 ---
 
@@ -107,10 +107,10 @@ has no Targets yet: say so and stop. Then, in parallel: `read_memory` (rule 1),
    (Agent settings, Roles → templates and pipelines). Ask only for what is
    different for this Target. Example: "claude sonnet for dev, codex for the
    PR review, no Docker, never touch the payments module".
-5. **Planner agent, model, effort and permission mode.** Recommend the
+5. **Planner agent, model, effort, Recovery agent and permission mode.** The Recovery agent's first option is **Workflow's agent**, then the installed runners. Recommend the
    strongest model the memory allows: the planner decides, it does not type
    code. Only runners with `installed: true` and models from their
-   `models[]`. Example: claude, `claude-opus-5-5`, recovery model the same.
+   `models[]`. Example: claude, `claude-opus-5-5`, Recovery agent **Workflow's agent** (the first option; another installed runner only when the operator asks), recovery model the same.
    **Right after the model, its effort**: `CLI default` or one of that
    runner's `efforts[]` from `list_runners`, in that order (recommend what the
    memory says, otherwise a high level such as `high` or `xhigh`: planning is
@@ -148,7 +148,7 @@ yes. Create nothing before it.
 2. `add_milestone` for each title, in order, with `targetId` and `title`; only
    milestone 1 gets `description`. `createdBy: "operator"`.
 3. `create_workflow` for the planner: `name` "<Target name> · planner", the
-   chosen `runner`, `model` and `recoveryModel` (= the planner model),
+   chosen `runner`, `model` and `recoveryModel` (= the planner model), `recoveryRunner` only when the operator chose another Recovery agent,
    `effort` and `recoveryEffort` (the chosen level; both left out for CLI
    default or an agent without levels), `workdir`
    = the first working directory, `sandbox` and `permissionMode` from the

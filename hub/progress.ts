@@ -36,7 +36,7 @@ import * as path from "node:path";
 import { awbDir } from "./awb.ts";
 import type { HubConfig } from "./config.ts";
 import type { Step, Workflow } from "./db.ts";
-import { stepSession, stepTarget } from "./standalone.ts";
+import { conversationRuntimeOf, stepSession, stepTarget } from "./standalone.ts";
 import { codexFile, claudeProjectDir, copilotEventsPath } from "./transcript.ts";
 
 /** Which artifact a progress signal came from — persisted and shown, so a timeout can be diagnosed after the fact. */
@@ -242,7 +242,9 @@ export function probeStepProgress(
 
 	// The hook this step runs on, which for a standalone step is its own: its run
 	// logs and its free-code sessions are filed under that name.
-	const { runtime, hookName } = stepTarget(step, workflow);
+	const { hookName } = stepTarget(step, workflow);
+	// The agent the step's session belongs to (B6): the transcripts of that session are written by it.
+	const runtime = conversationRuntimeOf(step, workflow);
 	const sessionId = stepSession(step, workflow);
 	// free-code is detected by its session-id shape too, so a workflow whose hook
 	// is gone (harness unknown) still resolves the right artifacts.

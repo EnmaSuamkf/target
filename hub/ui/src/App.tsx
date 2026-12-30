@@ -66,6 +66,15 @@ import { HandledError, asCopilotTokenRequired } from "./lib/copilotToken.ts";
 import { downloadJson, jsonFilename } from "./lib/download.ts";
 import { asPrivilegeRefusal, type PrivilegeRefusal } from "./lib/standalone.ts";
 import { mergeWorkflowList } from "./lib/workflowList.ts";
+import {
+	agentChangeBody,
+	appliedAgentLine,
+	failureText,
+	pendingAgentLine,
+	recoveryAgentBody,
+	type AgentDraft,
+	type RetryScope,
+} from "./lib/agent.ts";
 import { QUOTA_RESUMED_TOAST, recheckOutcomeFromError, recheckOutcomeFromResult, type QuotaRecheckOutcome } from "./lib/quotaWait.ts";
 import {
 	tcpToolChangeAction,
@@ -1730,6 +1739,65 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 		});
 	};
 
+	// The agent controls (contract B1, B4, B5). Each answers with the text to show next to its own control, or null when
+	// the hub took it: a refused request keeps the form as it is, so nothing typed is lost.
+	const handleSetWorkflowAgent = async (draft: AgentDraft): Promise<string | null> => {
+		if (!selectedWorkflow) return null;
+		try {
+			const answer = await api.setWorkflowAgent(selectedWorkflow.id, agentChangeBody(draft));
+			setWorkflows((current) => current.map((w) => (w.id === answer.workflow.id ? answer.workflow : w)));
+			toast.success(
+				answer.workflow.agentChange ? pendingAgentLine(answer.workflow.agentChange) : appliedAgentLine(draft.runner),
+			);
+			return null;
+		} catch (err) {
+			return failureText(err, "Could not change the agent.");
+		}
+	};
+
+	const handleCancelWorkflowAgent = async (): Promise<string | null> => {
+		if (!selectedWorkflow) return null;
+		try {
+			const workflow = await api.cancelWorkflowAgent(selectedWorkflow.id);
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success("The pending change of agent was cancelled.");
+			return null;
+		} catch (err) {
+			return failureText(err, "Could not cancel the change of agent.");
+		}
+	};
+
+	const handleSaveRecoveryAgent = async (draft: AgentDraft): Promise<string | null> => {
+		if (!selectedWorkflow) return null;
+		try {
+			const workflow = await api.updateWorkflowRecoveryAgent(selectedWorkflow.id, recoveryAgentBody(draft));
+			setWorkflows((current) => current.map((w) => (w.id === workflow.id ? workflow : w)));
+			toast.success(draft.runner === "" ? "Recovery agent is the workflow's agent." : "Recovery agent saved.");
+			return null;
+		} catch (err) {
+			return failureText(err, "Could not save the recovery agent.");
+		}
+	};
+
+	const handleRetryStepWithAgent = async (
+		stepId: string,
+		scope: RetryScope,
+		body: api.RetryStepWithAgentInput,
+	): Promise<string | null> => {
+		if (!selectedWorkflow) return null;
+		try {
+			const answer = await api.retryStepWithAgent(selectedWorkflow.id, stepId, body);
+			setWorkflows((current) => current.map((w) => (w.id === answer.workflow.id ? answer.workflow : w)));
+			toast.success(
+				scope === "step" ? "The step runs again, with that agent." : "The workflow changed to that agent; the step runs on it.",
+			);
+			await refreshCurrent();
+			return null;
+		} catch (err) {
+			return failureText(err, "Could not retry the step.");
+		}
+	};
+
 	const handleSaveWorkflowRecoveryEffort = async (effort: string): Promise<boolean> => {
 		if (!selectedWorkflow) return false;
 		return await act("Could not save the recovery effort", async () => {
@@ -1861,6 +1929,10 @@ function Shell({ account, onLogout }: { account: Account; onLogout: () => void }
 								onSaveRecoveryModel={handleSaveWorkflowRecoveryModel}
 								onSaveEffort={handleSaveWorkflowEffort}
 								onSaveRecoveryEffort={handleSaveWorkflowRecoveryEffort}
+								onSetWorkflowAgent={handleSetWorkflowAgent}
+								onCancelWorkflowAgent={handleCancelWorkflowAgent}
+								onSaveRecoveryAgent={handleSaveRecoveryAgent}
+								onRetryStepWithAgent={handleRetryStepWithAgent}
 								onAttachImages={handleAttachImages}
 								onRemoveAttachment={(id) => void handleRemoveAttachment(id)}
 								onOpenTerminal={handleOpenTerminal}

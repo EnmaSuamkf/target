@@ -19,6 +19,9 @@ import { BranchAgentFields, CommandStepFields } from "./CommandStepFields.tsx";
 import { ExpandableTextarea } from "../components/ExpandableTextarea.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { StandaloneMark } from "../components/StandaloneMark.tsx";
+import { RetryWithAgent } from "../components/RetryWithAgent.tsx";
+import { stepHasRanWith, type RetryScope } from "../lib/agent.ts";
+import type { RetryStepWithAgentInput } from "../api/client.ts";
 import { StepKindToggle, type StepFormKind } from "../components/StepKindToggle.tsx";
 import { StepNotes } from "../components/StepNotes.tsx";
 import { Switch } from "../components/Switch.tsx";
@@ -145,6 +148,8 @@ export function StepItem({
 	workflowRecovering = false,
 	quotaWaitStepId = null,
 	quotaWaitPaused = false,
+	agentLine = null,
+	retryWithAgent,
 	busy,
 }: {
 	step: Step;
@@ -181,6 +186,19 @@ export function StepItem({
 	onRemoveNote?: (stepId: string, noteId: string) => Promise<void>;
 	/** Opens another workflow — used when a queued step is blocked on a shared workdir. */
 	onSelectWorkflow?: ((workflowId: string) => void) | undefined;
+	/**
+	 * The agent this step's last run used, when more than one agent worked on the workflow (lib/agent.ts's
+	 * `stepAgentsShown`): shown beside the step's title. Null: nothing is shown.
+	 */
+	agentLine?: string | null;
+	/**
+	 * "Retry with another agent" on a failed step: the retry panel is drawn only for a step that carries `ranWith` (a hub
+	 * with the agent controls). `permissionFor` gives the reason a scope is not allowed, or null; `onRetry` sends it.
+	 */
+	retryWithAgent?: {
+		permissionFor: (scope: RetryScope) => string | null;
+		onRetry: (scope: RetryScope, body: RetryStepWithAgentInput) => Promise<string | null>;
+	};
 	/** The workflow is archived: the hub refuses to run its steps (409 `archived`) until it's unarchived. */
 	archived?: boolean;
 	/** The workflow is a schedule's armed instance: it runs automatically, and the hub refuses a manual run (409 `scheduled_armed`). */
@@ -391,6 +409,11 @@ export function StepItem({
 						title="Runs a pipeline on this machine. No agent turn, no tokens."
 					>
 						⌘ Command
+					</span>
+				)}
+				{agentLine && (
+					<span className="hint" title="The agent this step's last run used" data-step-agent>
+						{agentLine}
 					</span>
 				)}
 				{isStandalone && (
@@ -793,6 +816,19 @@ export function StepItem({
 					>
 						Retry
 					</button>
+				)}
+				{failed && !isContext && !scheduledArmed && retryWithAgent && stepHasRanWith(step) && (
+					<RetryWithAgent
+						step={step}
+						permissionFor={(scope) =>
+							archived
+								? "This workflow is archived: unarchive it to retry this step."
+								: workflowRecovering
+									? "A Failure recovery is running on this workflow. Retry once it ends."
+									: retryWithAgent.permissionFor(scope)
+						}
+						onRetry={retryWithAgent.onRetry}
+					/>
 				)}
 				{abortable && !queued && (
 					<button

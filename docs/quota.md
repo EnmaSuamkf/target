@@ -1106,6 +1106,7 @@ launch is: one over the usage limit becomes a quota wait and counts as released.
 | Archive | a `quota_wait` workflow can be archived: the wait is cleared without launching and the badge says what the steps add up to |
 | Edit, remove or force the status of the deferred step; untick it (any launch: the engine's, a ▶ run's, a recovery's) | cleared without launching; the engine continues as after Resume. An edit that leaves a deferred judge's or branch agent's completed work valid (same work, same agent: e.g. retry settings, criteria, the branch task) continues that phase through the gate — it runs once or waits again — and never re-runs the work or the pipeline |
 | Force the workflow's status | `paused` keeps the wait (paused); any other status clears it |
+| Change the agent (`PATCH /api/workflows/:id/agent`, or a retry from here on) | the wait ends and the work it held goes on once with the new agent: a first attempt or a retry in a new conversation, a judge in its own session reading the saved result, a recovery with the recovery's agent. A new agent over its own limit is an ordinary new wait. A workflow the operator paused stays paused and uses the new agent when resumed |
 | Continue a manual review, schedules | unaffected: a quota wait never approves, skips or re-opens a review |
 
 A cleared wait queues `workflow.quota_wait` with state `cleared` and outcome

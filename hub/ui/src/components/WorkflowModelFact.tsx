@@ -14,8 +14,8 @@ import {
 import styles from "./WorkflowModelFact.module.css";
 
 /**
- * The editable "Model" fact on the workflow detail. The runner is fixed at
- * create; only the model changes, from the next spawn on. Options are CLI
+ * The editable "Model" fact on the workflow detail. The agent is changed with the
+ * Agent control (contract B9); this changes only the model, from the next spawn on. Options are CLI
  * default + the models Settings has enabled for this workflow's agent, plus the
  * id the workflow already has even if Settings has since disabled it
  * (grandfathered).

@@ -674,6 +674,12 @@ and `codex` take `low`, `medium`, `high`, `xhigh`, `max`; `copilot` takes
 `free-code` take none, because their effort goes inside the model id (Cursor:
 `claude-opus-4-8[effort=high]`, added as a custom model). See
 [runners](runners.md#choosing-the-reasoning-effort) for the flag each one gets.
+The planner's agent changes the same way as any workflow's: the Agent control on
+its page, `PATCH /api/workflows/:id/agent` or the MCP tool `set_workflow_agent`.
+A change made while the planner's step runs is applied at the next step, and the
+Target page shows the planner's current agent. A held launch of a paused Target
+goes out with the new agent when the Target is resumed (see
+[runners](runners.md#changing-the-agent)).
 It is never in a milestone. It
 plans: it creates the workflows of the next milestone (with the
 `build-workflow` skill in autonomous mode, every workflow created with
@@ -856,7 +862,8 @@ The code is `hub/target-report.ts`.
 | `target.snapshot` | `null` | the Target as the dashboard shows it (below) | its snapshot differs from the last one queued |
 | `target.log` | `null` | `{ target_id, milestone_id (or null), kind, message, created_at }` | once per `target_log` row |
 | `target.removed` | `null` | `{ target_id }` | the Target is deleted |
-| `workflow.updated` | the workflow | the existing metadata plus `target_id` and `milestone_id` | as before, and when the workflow joins, moves to or leaves a milestone |
+| `workflow.updated` | the workflow | the existing metadata plus `target_id`, `milestone_id` and `recovery_agent` (an agent id, or `null` for the workflow's own agent) | as before, and when the workflow joins, moves to or leaves a milestone, or when its agent is applied |
+| `workflow.agent_changed` | the workflow | `{ from, to, model, effort, step_id, step_number }` (no `agent` key; `step_id` and `step_number` are the first step that runs with the new agent, both `null` when none is pending) | once per applied change, right after `workflow.updated`; never for a pending or cancelled change, nor for a retry of one step |
 
 `session_id` is `null` on the three `target.*` events.
 

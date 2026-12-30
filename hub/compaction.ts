@@ -64,10 +64,18 @@ export function boundaryFor(workdir: string | null, sessionId: string | null, ha
  * seen before — `recordCompaction` answers that question in SQL, so re-reading
  * the same transcript every two seconds doesn't produce a log line every two
  * seconds.
+ *
+ * `harness` is the agent `sessionId` belongs to (contract B6): a conversation an earlier agent ran is read with that
+ * agent. Defaults to the workflow's hook's, which is the agent of the session a dispatch resumes.
  */
-export function observeCompaction(workflow: Workflow, sessionId: string | null, log?: Logger): Workflow {
+export function observeCompaction(
+	workflow: Workflow,
+	sessionId: string | null,
+	log?: Logger,
+	harness: string | null = hookRuntime(workflow.hookUrl).harness,
+): Workflow {
 	const runtime = hookRuntime(workflow.hookUrl);
-	const at = boundaryFor(runtime.workdir, sessionId, runtime.harness);
+	const at = boundaryFor(runtime.workdir, sessionId, harness);
 	if (!at) return workflow;
 	if (!recordCompaction(workflow.id, at)) return workflow;
 	log?.(

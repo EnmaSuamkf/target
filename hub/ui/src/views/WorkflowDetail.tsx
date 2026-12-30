@@ -18,6 +18,17 @@ import type {
 	Workflow,
 } from "../api/types.ts";
 import { OVERRIDABLE_WORKFLOW_STATUSES, startActionFor } from "../api/types.ts";
+import type { RetryStepWithAgentInput } from "../api/client.ts";
+import { AgentFact } from "../components/AgentFact.tsx";
+import {
+	missingPermissionText,
+	stepAgentLine,
+	stepAgentsShown,
+	type AgentDraft,
+	type RetryScope,
+	workflowHasAgentChange,
+	workflowHasRecoveryAgent,
+} from "../lib/agent.ts";
 import { ArchivedBadge, Badge, ScheduleBadge } from "../components/Badge.tsx";
 import { MissedOnceActions } from "../components/MissedOnceActions.tsx";
 import { CollapsibleSection } from "../components/CollapsibleSection.tsx";
@@ -170,6 +181,10 @@ export function WorkflowDetail({
 	onSaveRecoveryModel,
 	onSaveEffort,
 	onSaveRecoveryEffort,
+	onSetWorkflowAgent,
+	onCancelWorkflowAgent,
+	onSaveRecoveryAgent,
+	onRetryStepWithAgent,
 	onAbortRecovery,
 	onRecheckQuotaWait,
 	onAttachImages,
@@ -240,6 +255,17 @@ export function WorkflowDetail({
 	onSaveEffort: (effort: string) => Promise<boolean>;
 	/** Saves Failure recovery's effort (empty string = CLI default) through the recovery-effort route. */
 	onSaveRecoveryEffort: (effort: string) => Promise<boolean>;
+	/**
+	 * Changes the workflow's agent with its model and effort in one request. Resolves null when the hub took it (applied
+	 * now, or waiting for the work in flight), else the text to show next to the control.
+	 */
+	onSetWorkflowAgent: (draft: AgentDraft) => Promise<string | null>;
+	/** Cancels the change waiting for the work in flight. Resolves null when cancelled, else the text to show. */
+	onCancelWorkflowAgent: () => Promise<string | null>;
+	/** Saves the Failure recovery's agent, model and effort. Resolves null when saved, else the text to show. */
+	onSaveRecoveryAgent: (draft: AgentDraft) => Promise<string | null>;
+	/** Retries a failed step with another agent (scope "step" or "workflow"). Resolves null when accepted, else the text. */
+	onRetryStepWithAgent: (stepId: string, scope: RetryScope, body: RetryStepWithAgentInput) => Promise<string | null>;
 	/** Stops the running Failure recovery; the hub settles it as gave up. */
 	onAbortRecovery: () => void;
 	/**
@@ -449,6 +475,16 @@ export function WorkflowDetail({
 	const canExecute = can("client.workflows.execute");
 	const canPause = can("client.workflows.execute", "client.workflows.manage");
 	const canManage = can("client.workflows.manage");
+	// The reasons the agent controls are off for a missing permission (contract B4, B5). Null = allowed.
+	const agentReason = canManage ? null : requires("client.workflows.manage");
+	const retryPermissionFor = (scope: RetryScope): string | null =>
+		missingPermissionText([
+			...(can("client.workflows.steps.edit") ? [] : ["client.workflows.steps.edit"]),
+			...(canExecute ? [] : ["client.workflows.execute"]),
+			...(scope === "workflow" && !canManage ? ["client.workflows.manage"] : []),
+		]);
+	// Which agent each step ran with: shown only when more than one agent worked on the workflow (B9).
+	const agentsShown = stepAgentsShown(steps);
 	const sandboxText =
 		workflow.sandbox === "docker" ? `docker · ${workflow.image ?? "default image"}` : "this machine";
 	const canCreate = can("client.workflows.create");
@@ -703,6 +739,33 @@ export function WorkflowDetail({
 					onSave={onSaveRecoveryModel}
 					onSaveEffort={onSaveRecoveryEffort}
 				/>
+
+				{/* The Agent: its agent, model and effort, saved together. Drawn only on a hub that says so (`agentChange`). */}
+				{workflowHasAgentChange(workflow) && (
+					<AgentFact
+						className={styles.modelBlock}
+						workflow={workflow}
+						locked={steps.some((step) => step.status === "running" || step.status === "queued")}
+						permission={agentReason}
+						onSave={onSetWorkflowAgent}
+						onCancel={onCancelWorkflowAgent}
+					/>
+				)}
+
+				{/* The Failure recovery's agent, with its model and effort. Drawn only on a hub that says so (`recoveryRunner`). */}
+				{workflowHasRecoveryAgent(workflow) && (
+					<AgentFact
+						className={styles.modelBlock}
+						kind="recovery"
+						workflow={workflow}
+						locked={
+							workflow.status === "recovering" ||
+							steps.some((step) => step.status === "running" || step.status === "queued")
+						}
+						permission={agentReason}
+						onSave={onSaveRecoveryAgent}
+					/>
+				)}
 
 				{workflow.sandbox === "docker" && (
 					<CollapsibleSection
@@ -1174,6 +1237,11 @@ export function WorkflowDetail({
 									<StepItem
 										key={step.id}
 										step={step}
+										agentLine={agentsShown ? stepAgentLine(step.ranWith) : null}
+										retryWithAgent={{
+											permissionFor: retryPermissionFor,
+											onRetry: (scope, body) => onRetryStepWithAgent(step.id, scope, body),
+										}}
 										workflow={standaloneWorkflow}
 										selected={selection.has(step.id)}
 										onToggleSelected={toggleStep}

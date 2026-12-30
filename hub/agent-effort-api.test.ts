@@ -151,6 +151,15 @@ test("GET /api/runners returns the efforts of row E4 for every agent, with and w
 	}
 });
 
+test("GET /api/runners says this hub can change a workflow's agent (workflowAgents), with or without ?models=1", async () => {
+	// The page and the create dialog draw the agent controls only on a hub that says so (hub/ui/src/lib/agent.ts).
+	for (const url of ["/api/runners", "/api/runners?models=1"]) {
+		const { status, json } = await api("GET", url);
+		assert.equal(status, 200, url);
+		assert.equal(json.workflowAgents, true, `${url}: the hub says it has the agent controls`);
+	}
+});
+
 // --- POST /api/workflows -----------------------------------------------------------------
 
 test("create stores effort on the hook and recoveryEffort in the database, and returns both; without them both are null", async () => {

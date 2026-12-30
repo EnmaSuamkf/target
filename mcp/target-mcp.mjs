@@ -195,6 +195,43 @@ function effortValue(a) {
 }
 
 /**
+ * The body of set_workflow_agent (contract B1): the new agent, and with it its model and effort (null or empty = the
+ * CLI default). The recovery fields are sent only when given: the hub ignores them while the Failure recovery has an
+ * agent of its own.
+ */
+function agentChangeBody(a) {
+	const body = { runner: pickString(a, "runner", true) };
+	if ("model" in a) body.model = modelValue(a);
+	if ("effort" in a) body.effort = effortValue(a);
+	if ("recoveryModel" in a) body.recoveryModel = modelValue({ model: a.recoveryModel });
+	if ("recoveryEffort" in a) body.recoveryEffort = effortValue({ effort: a.recoveryEffort });
+	return body;
+}
+
+/**
+ * The body of set_recovery_agent (contract B5): the agent the Failure recovery runs with (null = the workflow's own
+ * agent), with its model and its effort (null = that agent's CLI default).
+ */
+function recoveryAgentBody(a) {
+	const runner = a.recoveryRunner === undefined || a.recoveryRunner === null ? "" : String(a.recoveryRunner).trim();
+	return {
+		recoveryRunner: runner === "" ? null : runner,
+		recoveryModel: modelValue({ model: a.recoveryModel }),
+		recoveryEffort: effortValue({ effort: a.recoveryEffort }),
+	};
+}
+
+/** The body of retry_step_with_agent (contract B4): the scope, the agent, and its model and effort. */
+function retryAgentBody(a) {
+	return {
+		scope: pickString(a, "scope", true),
+		runner: pickString(a, "runner", true),
+		model: modelValue(a),
+		effort: effortValue(a),
+	};
+}
+
+/**
  * The model body shared by set_workflow_model and set_recovery_model: a model
  * id, or null/"" for the CLI default (the hub routes read "" and null alike).
  */
@@ -214,6 +251,9 @@ function createWorkflowBody(a) {
 	if (model) body.model = model;
 	const recoveryModel = pickString(a, "recoveryModel");
 	if (recoveryModel) body.recoveryModel = recoveryModel;
+	// The agent the Failure recovery runs with (contract B5); omitted = the workflow's own agent.
+	const recoveryRunner = pickString(a, "recoveryRunner");
+	if (recoveryRunner) body.recoveryRunner = recoveryRunner;
 	const effort = pickString(a, "effort");
 	if (effort) body.effort = effort;
 	const recoveryEffort = pickString(a, "recoveryEffort");
@@ -250,6 +290,8 @@ function cloneWorkflowBody(a) {
 		model: a.model !== undefined ? String(a.model) : undefined,
 		// Omitted = inherit the source's recovery model; empty = the CLI default.
 		recoveryModel: a.recoveryModel !== undefined ? (a.recoveryModel === null ? "" : String(a.recoveryModel)) : undefined,
+		// Omitted = inherit the source's recovery agent; empty or null = the clone's own agent (contract B5).
+		recoveryRunner: a.recoveryRunner !== undefined ? (a.recoveryRunner === null ? "" : String(a.recoveryRunner)) : undefined,
 		...cloneEffortFields(a),
 		permissionMode: a.permissionMode !== undefined ? String(a.permissionMode) : undefined,
 		acceptBypassRisk: a.acceptBypassRisk === true ? true : undefined,
@@ -554,6 +596,12 @@ const TOOLS = [
 					type: "string",
 					description: "Model id enabled for the runner (see list_runners models[]); omit for the CLI default",
 				},
+				recoveryRunner: {
+					type: "string",
+					enum: RUNNERS,
+					description:
+						"Agent the Failure recovery runs with, with its own model and effort (recoveryModel, recoveryEffort). Omit for the workflow's own agent. The recovery uses the workflow's permission mode and sandbox; in docker, this agent's default image and token variables. set_recovery_agent changes it later.",
+				},
 				recoveryModel: {
 					type: "string",
 					description:
@@ -608,6 +656,12 @@ const TOOLS = [
 					type: "string",
 					description: "Model id enabled for the clone's runner; empty = CLI default; omit to inherit the source's (same runner only)",
 				},
+				recoveryRunner: {
+					type: ["string", "null"],
+					enum: [...RUNNERS, null],
+					description:
+						"Agent the Failure recovery runs with, for the clone: empty or null = the clone's own agent; omit to inherit the source's. Its recoveryModel and recoveryEffort must be those of this agent.",
+				},
 				recoveryModel: {
 					type: ["string", "null"],
 					description:
@@ -644,6 +698,7 @@ const TOOLS = [
 			// they were given.
 			const body = omitUndefined({
 				recoveryModel: a.recoveryModel !== undefined ? (a.recoveryModel === null ? "" : String(a.recoveryModel)) : undefined,
+				recoveryRunner: a.recoveryRunner !== undefined ? (a.recoveryRunner === null ? "" : String(a.recoveryRunner)) : undefined,
 				...cloneEffortFields(a),
 				acceptBypassRisk: a.acceptBypassRisk === true ? true : undefined,
 				milestoneId: a.milestoneId ? String(a.milestoneId) : undefined,
@@ -1167,6 +1222,79 @@ const TOOLS = [
 		},
 		run: async (a) =>
 			hubJson("PATCH", `/api/workflows/${enc(a.workflowId)}/recovery-model`, { recoveryModel: modelValue(a) }),
+	},
+	{
+		name: "set_workflow_agent",
+		description: `Change the agent the workflow runs with (claude, codex, cursor, copilot or free-code), with its model and its effort together (PATCH /api/workflows/:id/agent). Applied at once when nothing of the workflow is in flight. While a step runs, is judged or waits for a retry, a pipeline runs or a Failure recovery runs, the change is stored and applied when that work has ended (applied: false): the step that runs ends with the old agent, its judge and its retries included, and the next step starts with the new one. The new agent starts a NEW conversation with a handoff (the finished work, not the old conversation); an agent that already worked is not resumed either. The Failure recovery's model and effort follow the change unless it has an agent of its own. A null model or effort is the new agent's CLI default. Use it only when the operator asked for this change.`,
+		inputSchema: {
+			type: "object",
+			properties: {
+				workflowId: { type: "string" },
+				runner: { type: "string", enum: RUNNERS, description: "The agent the workflow changes to" },
+				model: { type: ["string", "null"], description: "A model id enabled for the new agent (see list_runners models[]); null or omit for its CLI default" },
+				effort: { type: ["string", "null"], description: `A reasoning-effort level of the new agent: ${EFFORT_LEVELS_HINT}; null or omit for its CLI default` },
+				recoveryModel: {
+					type: ["string", "null"],
+					description: "The Failure recovery's model for the new agent; read only while the recovery has no agent of its own. Null or omit for the CLI default",
+				},
+				recoveryEffort: {
+					type: ["string", "null"],
+					description: `The Failure recovery's effort for the new agent: ${EFFORT_LEVELS_HINT}; read only while the recovery has no agent of its own`,
+				},
+			},
+			required: ["workflowId", "runner"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("PATCH", `/api/workflows/${enc(a.workflowId)}/agent`, agentChangeBody(a)),
+	},
+	{
+		name: "cancel_workflow_agent_change",
+		description:
+			"Cancel the change of agent that waits for the workflow's work to end (DELETE /api/workflows/:id/agent). Nothing of the workflow changes. The hub answers 409 no_agent_change when no change is pending. Use it only when the operator asked for the cancellation.",
+		inputSchema: {
+			type: "object",
+			properties: { workflowId: { type: "string" } },
+			required: ["workflowId"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("DELETE", `/api/workflows/${enc(a.workflowId)}/agent`),
+	},
+	{
+		name: "retry_step_with_agent",
+		description:
+			'Retry a failed step with another agent (POST /api/workflows/:id/steps/:stepId/retry-agent). scope "step": only this step is reopened, as a standalone step on this agent, model and effort (its permissions and sandbox inherited, no subagent); the workflow keeps its agent and its conversation, and the next agent step resumes that conversation with the output. scope "workflow": the workflow changes to this agent (the change follows set_workflow_agent: it waits while work is in flight), and this step and the steps after it run on it, in a new conversation with a handoff. Either way the step\'s prompt carries its failed attempt: its answer and the reason it was rejected. Refused for a step that is not failed, a command step with scope "step", and an invalid value; a refusal changes nothing. Use it only when the operator asked for the retry.',
+		inputSchema: {
+			type: "object",
+			properties: {
+				workflowId: { type: "string" },
+				stepId: { type: "string" },
+				scope: { type: "string", enum: ["step", "workflow"], description: '"step": this step only; "workflow": from here on, the workflow changes to this agent' },
+				runner: { type: "string", enum: RUNNERS, description: "The agent that retries the step" },
+				model: { type: ["string", "null"], description: "A model id enabled for that agent; null or omit for its CLI default" },
+				effort: { type: ["string", "null"], description: `A reasoning-effort level of that agent: ${EFFORT_LEVELS_HINT}; null or omit for its CLI default` },
+			},
+			required: ["workflowId", "stepId", "scope", "runner"],
+			additionalProperties: false,
+		},
+		run: async (a) =>
+			hubJson("POST", `/api/workflows/${enc(a.workflowId)}/steps/${enc(a.stepId)}/retry-agent`, retryAgentBody(a)),
+	},
+	{
+		name: "set_recovery_agent",
+		description:
+			"Set the agent the workflow's Failure recovery runs with, with its own model and effort (PATCH /api/workflows/:id/recovery-agent). recoveryRunner: claude, codex, cursor, copilot or free-code; null = the workflow's own agent (its recoveryModel and recoveryEffort then belong to the workflow's agent). The recovery runs with the workflow's permission mode and sandbox, and in docker with this agent's default image and token variables. The model and the level must be those of this agent (a value of another agent is refused with the create route's message, and nothing changes). Refused while a Failure recovery runs, like set_recovery_model. Use it only when the operator asked for it.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				workflowId: { type: "string" },
+				recoveryRunner: { type: ["string", "null"], enum: [...RUNNERS, null], description: "The Failure recovery's agent; null = the workflow's own agent" },
+				recoveryModel: { type: ["string", "null"], description: "A model id enabled for that agent; null or omit for its CLI default" },
+				recoveryEffort: { type: ["string", "null"], description: `A reasoning-effort level of that agent: ${EFFORT_LEVELS_HINT}; null or omit for its CLI default` },
+			},
+			required: ["workflowId", "recoveryRunner"],
+			additionalProperties: false,
+		},
+		run: async (a) => hubJson("PATCH", `/api/workflows/${enc(a.workflowId)}/recovery-agent`, recoveryAgentBody(a)),
 	},
 	{
 		name: "set_workflow_effort",

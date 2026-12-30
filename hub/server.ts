@@ -11,7 +11,7 @@
  *   POST   /api/auth/password/reset                   → recovery-token password reset (open, per-IP throttled)
  *   GET    /api/permissions                           → owner-role mode for the UI (admin token; no permission required)
  *   GET    /api/workflows                             → list (with progress %, without conversationContext: see /:id); ?archived=exclude|include|only (default exclude; else 400)
- *   GET    /api/runners                               → which agent CLIs (claude/free-code/cursor/copilot) are installed on this host, for the create form; ?models=1 also attaches each agent's enabled models[]; every agent always carries efforts[], its reasoning-effort levels in order (empty for cursor and free-code, which take the effort in the model id), with or without ?models=1
+ *   GET    /api/runners                               → which agent CLIs (claude/free-code/cursor/copilot) are installed on this host, for the create form; ?models=1 also attaches each agent's enabled models[]; every agent always carries efforts[], its reasoning-effort levels in order (empty for cursor and free-code, which take the effort in the model id), with or without ?models=1; and workflowAgents: true on a hub that can change a workflow's agent (the page and the create dialog draw those controls only with it)
  *   POST   /api/workflows                             → create (admin token) — makes the awb hook too; optional templateId seeds its steps; optional milestoneId links it; optional effort (on the hook) and recoveryEffort, each a level of the runner
  *   GET    /api/workflows/:id                          → detail + steps
  *   GET    /api/workflows/:id/session-info                → harness + session id + token usage of the current/last session
@@ -19,6 +19,9 @@
  *   DELETE /api/workflows/:id                          → remove: deletes its awb hook + .md file + DB rows (admin token)
  *   POST   /api/workflows/:id/clone                    → copy it (steps included) into a new "Clone - <name>" workflow with its own agent (admin token); never in a milestone unless milestoneId is sent
  *   PATCH  /api/workflows/:id/name                     → rename it (admin token)
+ *   PATCH  /api/workflows/:id/agent                    → change the agent: {runner, model, effort, recoveryModel, recoveryEffort}, only runner required (admin token). Answer {workflow, applied}: applied true at rest; with work in flight the change is stored as the workflow's agentChange and applied when that work has ended (applied false). A second PATCH replaces it. 400 for the current agent or a refused value (the create route's messages); 403 without client.workflows.manage
+ *   DELETE /api/workflows/:id/agent                    → cancel the pending agent change (admin token); 409 no_agent_change when none is pending
+ *   POST   /api/workflows/:id/steps/:stepId/retry-agent → retry a FAILED step with another agent: {scope: "step" | "workflow", runner, model, effort} (client.workflows.steps.edit and client.workflows.execute; scope "workflow" also client.workflows.manage). Scope "step": the step is reopened as a standalone step with that agent, model and effort (inherited permissions and sandbox, no subagent) and runs; the workflow keeps its agent and session, and its next agent step gets the output once. Scope "workflow": the workflow's agent changes (B1, at rest) and the step is reopened and runs on it, with its handoff. Either way the failed attempt (its agent, its last answer cut at 8 KiB with the path of its file, the reason) goes into the prompt once, when the run has not seen it; the workflow goes on with its selected steps, as Start does. Answers as the reopen route: 200 {step, workflow, applied}; 400 for a command step with scope "step" (it names scope "workflow"), a step that is not failed, an invalid agent, model or effort, or an invalid scope; 403 without the permission; a refused retry changes nothing
  *   PATCH  /api/workflows/:id/model                    → set (or clear with "") the model this workflow's hook spawns with (admin token)
  *   PATCH  /api/workflows/:id/effort                   → set (or clear with null/"") the reasoning effort this workflow's hook spawns with: {effort} (admin token; refused while a step runs, like the model)
  *   PATCH  /api/workflows/:id/docker-mounts            → replace this workflow's extra docker bind mounts (admin token)
@@ -60,7 +63,8 @@
  *   POST   /api/steps/:id/result                       → awb's result callback (?token=<per-step token>); {notStarted:true} is a no-op
  *   POST   /api/steps/:id/preflight                    → awb's pre-start check of a queued run (?token=<per-step token>): {proceed:true} or {proceed:false, reason:"quota_wait"}
  *   PATCH  /api/workflows/:id/recovery-model           → set (or clear with null/"") the Failure recovery model; creates/updates the <agentName>-recovery hook (admin token)
- *   PATCH  /api/workflows/:id/recovery-effort          → set (or clear with null/"") the Failure recovery's reasoning effort: {recoveryEffort}; creates/updates the <agentName>-recovery hook; null = the CLI default, never the workflow's effort (admin token)
+ *   PATCH  /api/workflows/:id/recovery-agent            → set the Failure recovery's agent: {recoveryRunner, recoveryModel, recoveryEffort}; null runner = the workflow's agent; the model and level are checked against the recovery's agent (create route messages); refused while a recovery runs (admin token)
+ *   PATCH  /api/workflows/:id/recovery-effort         → set (or clear with null/"") the Failure recovery's reasoning effort: {recoveryEffort}; creates/updates the <agentName>-recovery hook; null = the CLI default, never the workflow's effort (admin token)
  *   GET    /api/workflows/:id/recoveries               → Failure recovery history (admin token)
  *   POST   /api/workflows/:id/recovery/abort           → stop a running Failure recovery; it settles as gave up (admin token)
  *   POST   /api/workflows/:id/quota-wait/recheck       → recheck its quota wait now (refresh, every applicable window): 200 {resumed, quotaWait}; 409 {error:"no_quota_wait"} without one (execute, like resume)
@@ -222,7 +226,6 @@ import {
 	getWorkflow,
 	insertTemplate,
 	getTemplate,
-	latestStepSession,
 	listSteps,
 	listTemplates,
 	listWorkflows,
@@ -374,7 +377,7 @@ import {
 	copilotTokenStatus,
 	ghInstalled,
 } from "./copilot-token.ts";
-import { inheritedRuntime, standaloneRuntime, stepTarget } from "./standalone.ts";
+import { conversationRuntimeOf, effectiveRecoveryRunner, inheritedRuntime, mainConversationOf, standaloneRuntime } from "./standalone.ts";
 import { standaloneOutputDelivered } from "./standalone-report.ts";
 import { canReadTokenUsage, readTokenUsage, sessionTranscriptFile } from "./transcript.ts";
 import {
@@ -422,8 +425,14 @@ import {
 	updateWorkflowDockerMounts,
 	updateWorkflowEffort,
 	updateWorkflowModel,
+	updateWorkflowRecoveryAgent,
 	updateWorkflowRecoveryEffort,
 	updateWorkflowRecoveryModel,
+	retryStepWithAgent,
+	requestWorkflowAgent,
+	cancelWorkflowAgent,
+	WorkflowNoAgentChangeError,
+	type AgentChangeInput,
 	reopenStep,
 	abortRecovery,
 	relaunchFromRecovery,
@@ -932,6 +941,18 @@ function publicWorkflow(workflow: Workflow, links?: Map<string, WorkflowTargetLi
 		recoveryModel: workflow.recoveryModel,
 		// Failure recovery's reasoning effort; null = the CLI's default, never the workflow's effort.
 		recoveryEffort: workflow.recoveryEffort,
+		// The agent the Failure recovery runs with (B5): null = the workflow's own agent.
+		recoveryRunner: workflow.recoveryRunner,
+		// The agent change waiting for the workflow's work to end (B1), or null: the agent it names, its model and
+		// its effort (null = the CLI's default), and when it was asked for.
+		agentChange: workflow.agentChange
+			? {
+					runner: workflow.agentChange.runner,
+					model: workflow.agentChange.model,
+					effort: workflow.agentChange.effort,
+					requestedAt: workflow.agentChange.requestedAt,
+				}
+			: null,
 		// Usage protection: the launch a quota wait holds right now (contract row
 		// G3, without its replay internals), or null. Also while paused.
 		quotaWait: publicQuotaWait(getActiveQuotaWait(workflow.id)),
@@ -1074,6 +1095,8 @@ function publicStep(step: Step, cfg: HubConfig): Record<string, unknown> {
 		outputDelivered: standaloneOutputDelivered(step),
 		error: step.error,
 		sessionId: step.sessionId,
+		// The agent, model and effort of the step's last run (B6): null before its first run.
+		ranWith: step.ranWith,
 		createdAt: step.createdAt,
 		startedAt: step.startedAt,
 		queuedAt: step.queuedAt,
@@ -1515,6 +1538,10 @@ function sendWorkflowError(res: http.ServerResponse, err: unknown): void {
 		sendJson(res, 400, { error: err.message, code: "accept_bypass_risk_required" });
 		return;
 	}
+	if (err instanceof WorkflowNoAgentChangeError) {
+		sendJson(res, 409, { error: "no_agent_change", message: err.message });
+		return;
+	}
 	sendJson(res, err instanceof WorkflowError ? 400 : 500, { error: String((err as Error).message ?? err) });
 }
 
@@ -1719,6 +1746,138 @@ function modelRejection(runner: string, model: string): string | null {
 }
 
 /**
+ * Reads the body of `PATCH /api/workflows/:id/agent` (contract B1) into the change it asks for, or the 400
+ * message for a value of the wrong type or an agent that does not exist. Only `runner` is required; an
+ * absent or null model or effort is the new agent's CLI default. The model, the effort and the rest that
+ * depend on the agent are checked by `agentChangeProblem`.
+ */
+function agentChangeInputOf(body: Record<string, unknown>, ownRecoveryAgent = false): AgentChangeInput | string {
+	if (typeof body.runner !== "string" || body.runner === "") {
+		return `runner is required (allowed: ${PUBLISHABLE_RUNNERS.join(", ")})`;
+	}
+	if (!PUBLISHABLE_RUNNERS.includes(body.runner as PublishableRunner)) {
+		return `invalid runner (allowed: ${PUBLISHABLE_RUNNERS.join(", ")})`;
+	}
+	const runner = body.runner;
+	// The texts of the create route (POST /api/workflows), word for word.
+	if (body.model !== undefined && body.model !== null && typeof body.model !== "string") {
+		return "invalid model (expected a model id string)";
+	}
+	// With a Failure recovery agent of its own (B5) the recovery's model and effort are not read from this request: they stay.
+	if (!ownRecoveryAgent && body.recoveryModel !== undefined && body.recoveryModel !== null && typeof body.recoveryModel !== "string") {
+		return "invalid recoveryModel (expected a model id string)";
+	}
+	const effortError = effortProblem(runner, body.effort, "effort");
+	if (effortError) return effortError;
+	const recoveryEffortError = ownRecoveryAgent ? null : effortProblem(runner, body.recoveryEffort, "recoveryEffort");
+	if (recoveryEffortError) return recoveryEffortError;
+	const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+	return {
+		runner,
+		model: text(body.model),
+		effort: normalizeEffort(body.effort),
+		recoveryModel: ownRecoveryAgent ? null : text(body.recoveryModel),
+		recoveryEffort: ownRecoveryAgent ? null : normalizeEffort(body.recoveryEffort),
+	};
+}
+
+/**
+ * Why an agent change to `input` is refused, or null when it is allowed (contract B1). The values are checked
+ * as the create route checks them, with the same messages: the agent must be installed here (unless the
+ * workflow runs in docker, whose image ships it), a docker workflow needs docker, a copilot one in docker needs
+ * its GitHub token, and the model must be enabled for the agent (for the recovery too, B5).
+ */
+async function agentChangeProblem(
+	input: AgentChangeInput,
+	sandbox: PublishableSandbox,
+): Promise<{ error: string } | { token: SandboxTokenProblem } | null> {
+	if (sandbox === "docker" && !(await dockerAvailableNow())) {
+		return {
+			error:
+				"docker is not available on this host (no docker on PATH, or the daemon isn't running), so a docker workflow's steps could not run. Start Docker and retry, or create this workflow on the host sandbox.",
+		};
+	}
+	const tokenProblem = sandboxTokenProblem(input.runner, sandbox);
+	if (tokenProblem) return { token: tokenProblem };
+	if (sandbox !== "docker" && !(await runnerInstalledNow(input.runner as PublishableRunner))) {
+		return {
+			error: `runner '${input.runner}' is not installed on this host (install it or use sandbox: docker with an image that ships it)`,
+		};
+	}
+	if (input.model) {
+		if (!validModelId(input.model)) return { error: "invalid model id" };
+		const rejection = modelRejection(input.runner, input.model);
+		if (rejection) return { error: rejection };
+	}
+	if (input.recoveryModel) {
+		if (!validModelId(input.recoveryModel)) return { error: "invalid recoveryModel id" };
+		const rejection = modelRejection(input.runner, input.recoveryModel);
+		if (rejection) return { error: `recoveryModel: ${rejection}` };
+	}
+	return null;
+}
+
+/** The body of `PATCH /api/workflows/:id/recovery-agent` (contract B5): the Failure recovery's agent, model and effort. */
+interface RecoveryAgentInput {
+	/** The CLI the recovery runs with; null = the workflow's own agent. */
+	runner: PublishableRunner | null;
+	model: string | null;
+	/** The effort as sent: checked against the recovery's agent by `recoveryAgentProblem`. */
+	effortRaw: unknown;
+}
+
+/**
+ * Reads the body of the recovery-agent route into the agent it asks for, or the 400 message for a value of the wrong
+ * type or an agent that does not exist. Every field is optional: an absent or null model or effort is the CLI default.
+ */
+function recoveryAgentInputOf(body: Record<string, unknown>): RecoveryAgentInput | string {
+	const raw = body.recoveryRunner;
+	const hasRunner = raw !== undefined && raw !== null && raw !== "";
+	if (hasRunner && (typeof raw !== "string" || !PUBLISHABLE_RUNNERS.includes(raw as PublishableRunner))) {
+		return `invalid recoveryRunner (allowed: ${PUBLISHABLE_RUNNERS.join(", ")})`;
+	}
+	// The texts of the create route (POST /api/workflows), word for word.
+	if (body.recoveryModel !== undefined && body.recoveryModel !== null && typeof body.recoveryModel !== "string") {
+		return "invalid recoveryModel (expected a model id string)";
+	}
+	const model = typeof body.recoveryModel === "string" && body.recoveryModel.trim() !== "" ? body.recoveryModel.trim() : null;
+	return { runner: hasRunner ? (raw as PublishableRunner) : null, model, effortRaw: body.recoveryEffort };
+}
+
+/**
+ * Why a Failure recovery agent is refused, or null when it is allowed (contract B5). The values are checked against the
+ * agent the recovery runs with, as the create route checks them: the level must be one of that agent's; in docker the
+ * agent's token must be there; on the host it must be installed; the model must be enabled for it. Same messages as the
+ * create route's `recoveryModel` and `recoveryEffort`.
+ */
+async function recoveryAgentProblem(
+	input: RecoveryAgentInput,
+	sandbox: PublishableSandbox,
+	workflowAgent: string | null,
+): Promise<{ error: string } | { token: SandboxTokenProblem } | null> {
+	const agent = input.runner ?? workflowAgent ?? "claude";
+	const effortError = effortProblem(agent, input.effortRaw, "recoveryEffort");
+	if (effortError) return { error: effortError };
+	if (sandbox === "docker" && !(await dockerAvailableNow())) {
+		return {
+			error:
+				"docker is not available on this host (no docker on PATH, or the daemon isn't running), so a docker workflow's steps could not run. Start Docker and retry, or create this workflow on the host sandbox.",
+		};
+	}
+	const tokenProblem = sandboxTokenProblem(agent, sandbox);
+	if (tokenProblem) return { token: tokenProblem };
+	if (sandbox !== "docker" && !(await runnerInstalledNow(agent as PublishableRunner))) {
+		return { error: `runner '${agent}' is not installed on this host (install it or use sandbox: docker with an image that ships it)` };
+	}
+	if (input.model) {
+		if (!validModelId(input.model)) return { error: "invalid recoveryModel id" };
+		const rejection = modelRejection(agent, input.model);
+		if (rejection) return { error: `recoveryModel: ${rejection}` };
+	}
+	return null;
+}
+
+/**
  * Reads the runtime fields of a clone body into `CloneOverrides`, answering the
  * request itself and returning null when one of them is refused.
  *
@@ -1805,6 +1964,19 @@ async function parseCloneOverrides(body: Record<string, unknown>, res: http.Serv
 	// The reasoning efforts, by the same three-valued rule: empty/null = CLI
 	// default, absent = inherit the source's (while the agent is the same). Whether
 	// the level is one of the clone's runner's is checked by the route.
+	// Failure recovery's own agent (B5), by the same rule: empty/null = the clone's own agent, absent = inherit the source's.
+	if ("recoveryRunner" in body) {
+		if (body.recoveryRunner !== null && typeof body.recoveryRunner !== "string") {
+			sendJson(res, 400, { error: `invalid recoveryRunner (allowed: ${PUBLISHABLE_RUNNERS.join(", ")})` });
+			return null;
+		}
+		const raw = typeof body.recoveryRunner === "string" ? body.recoveryRunner.trim() : "";
+		if (raw !== "" && !PUBLISHABLE_RUNNERS.includes(raw as PublishableRunner)) {
+			sendJson(res, 400, { error: `invalid recoveryRunner (allowed: ${PUBLISHABLE_RUNNERS.join(", ")})` });
+			return null;
+		}
+		overrides.recoveryRunner = raw === "" ? null : (raw as PublishableRunner);
+	}
 	for (const field of ["effort", "recoveryEffort"] as const) {
 		if (!(field in body)) continue;
 		const typeProblem = effortTypeProblem(body[field], field);
@@ -4843,7 +5015,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			efforts: [...runnerEfforts(runner.id)],
 			...(modelsByRunner ? { models: modelsByRunner[runner.id] ?? [] } : {}),
 		}));
-		sendJson(res, 200, { runners, sandboxes: availableSandboxes() });
+		// `workflowAgents`: this hub knows a workflow's agent can change, the Failure recovery's own agent and a step's record
+		// of the agent that ran it (contracts B1 to B6). The page and the create dialog draw those controls only with it.
+		sendJson(res, 200, { runners, sandboxes: availableSandboxes(), workflowAgents: true });
 		return;
 	}
 
@@ -5114,6 +5288,15 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						return;
 					}
 				}
+				// Optional: the agent the Failure recovery runs with (B5). Absent or empty = the workflow's own agent.
+				let recoveryRunner: PublishableRunner | undefined;
+				if (body.recoveryRunner !== undefined && body.recoveryRunner !== null && body.recoveryRunner !== "") {
+					if (typeof body.recoveryRunner !== "string" || !PUBLISHABLE_RUNNERS.includes(body.recoveryRunner as PublishableRunner)) {
+						sendJson(res, 400, { error: `invalid recoveryRunner (allowed: ${PUBLISHABLE_RUNNERS.join(", ")})` });
+						return;
+					}
+					recoveryRunner = body.recoveryRunner as PublishableRunner;
+				}
 				// Optional: the Failure recovery model. Same rules as `model`, checked
 				// against the final runner just before creation.
 				let recoveryModel: string | undefined;
@@ -5242,6 +5425,14 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					sendTokenRequired(res, tokenProblem);
 					return;
 				}
+				// Failure recovery's own agent (B5) runs in this sandbox too: a copilot one in docker needs its token as well.
+				if (recoveryRunner && recoveryRunner !== (runner ?? "claude")) {
+					const recoveryTokenProblem = sandboxTokenProblem(recoveryRunner, sandbox);
+					if (recoveryTokenProblem) {
+						sendTokenRequired(res, recoveryTokenProblem);
+						return;
+					}
+				}
 				// Host sandbox: the runner's CLI has to actually be installed on THIS
 				// machine, because the broker — which runs here in phase 1 — later
 				// execs that binary directly; a runner not on PATH is doomed to fail at
@@ -5257,6 +5448,14 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					if (!installed) {
 						sendJson(res, 400, {
 							error: `runner '${effectiveRunner}' is not installed on this host (install it or use sandbox: docker with an image that ships it)`,
+						});
+						return;
+					}
+				}
+				if (recoveryRunner && recoveryRunner !== effectiveRunner && (sandbox ?? "host") !== "docker") {
+					if (!(await runnerInstalledNow(recoveryRunner))) {
+						sendJson(res, 400, {
+							error: `runner '${recoveryRunner}' is not installed on this host (install it or use sandbox: docker with an image that ships it)`,
 						});
 						return;
 					}
@@ -5302,8 +5501,11 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						return;
 					}
 				}
+				// The Failure recovery runs with its own agent when it names one, else with the workflow's (B5): its model and
+				// its effort are checked against that agent.
+				const effectiveRecovery = recoveryRunner ?? runner ?? "claude";
 				if (recoveryModel) {
-					const rejection = modelRejection(runner ?? "claude", recoveryModel);
+					const rejection = modelRejection(effectiveRecovery, recoveryModel);
 					if (rejection) {
 						sendJson(res, 400, { error: `recoveryModel: ${rejection}` });
 						return;
@@ -5313,7 +5515,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					["effort", effort],
 					["recoveryEffort", recoveryEffort],
 				] as const) {
-					const problem = effortProblem(runner ?? "claude", level, field);
+					const problem = effortProblem(field === "recoveryEffort" ? effectiveRecovery : (runner ?? "claude"), level, field);
 					if (problem) {
 						sendJson(res, 400, { error: problem });
 						return;
@@ -5340,6 +5542,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 						...(dockerMounts !== undefined ? { dockerMounts } : {}),
 						conversationContext,
 						adoptedSessionId,
+						...(recoveryRunner ? { recoveryRunner } : {}),
 						...(recoveryModel ? { recoveryModel } : {}),
 						...(effort ? { effort } : {}),
 						...(recoveryEffort ? { recoveryEffort } : {}),
@@ -5465,10 +5668,15 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					return;
 				}
 			}
+			// The clone's runner as cloneWorkflow resolves it, and the agent its Failure recovery runs with (B5): the clone's
+			// own when it names one, else the clone's agent. The recovery's model and effort are checked against that agent.
+			const cloneSource = getWorkflow(workflowId)!;
+			const cloneSourceHarness = hookRuntime(cloneSource.hookUrl).harness;
+			const cloneSourceRunner = PUBLISHABLE_RUNNERS.includes(cloneSourceHarness as PublishableRunner) ? (cloneSourceHarness as string) : "claude";
+			const cloneRunnerOf = overrides.runner === undefined ? cloneSourceRunner : (overrides.runner ?? "claude");
+			const cloneRecoveryAgent = (overrides.recoveryRunner === undefined ? cloneSource.recoveryRunner : overrides.recoveryRunner) ?? cloneRunnerOf;
 			if (overrides.recoveryModel) {
-				const sourceHarness = hookRuntime(getWorkflow(workflowId)!.hookUrl).harness;
-				const sourceRunner = PUBLISHABLE_RUNNERS.includes(sourceHarness as PublishableRunner) ? sourceHarness : "claude";
-				const rejection = modelRejection(overrides.runner ?? sourceRunner ?? "claude", overrides.recoveryModel);
+				const rejection = modelRejection(cloneRecoveryAgent, overrides.recoveryModel);
 				if (rejection) {
 					sendJson(res, 400, { error: `recoveryModel: ${rejection}` });
 					return;
@@ -5483,7 +5691,7 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				const sourceHarness = hookRuntime(getWorkflow(workflowId)!.hookUrl).harness;
 				const sourceRunner = PUBLISHABLE_RUNNERS.includes(sourceHarness as PublishableRunner) ? sourceHarness : "claude";
 				const cloneRunner = overrides.runner === undefined ? sourceRunner : (overrides.runner ?? "claude");
-				const problem = effortProblem(cloneRunner, overrides[field], field);
+				const problem = effortProblem(field === "recoveryEffort" ? cloneRecoveryAgent : cloneRunner, overrides[field], field);
 				if (problem) {
 					sendJson(res, 400, { error: problem });
 					return;
@@ -5527,6 +5735,73 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 				sendWorkflowError(res, err);
 			}
 		});
+		return;
+	}
+
+	// --- /api/workflows/:id/agent ---
+	//
+	// Changes the agent of an existing workflow (contract B1): the CLI its steps run with, with its model and its
+	// effort, and the Failure recovery's model and effort (B5). Written at rest at once (`applied: true`); with work
+	// in flight it is stored (`applied: false`, the workflow's `agentChange`) and applied when that work has ended,
+	// before anything else is launched. The same permission as the model route. A DELETE cancels the pending change.
+
+	if (workflowId && parts[3] === "agent" && !parts[4] && (req.method === "PATCH" || req.method === "PUT")) {
+		if (!requirePermission(cfg, req, res, "client.workflows.manage")) {
+			return;
+		}
+		const existing = getWorkflow(workflowId);
+		if (!existing) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
+			const parsed = agentChangeInputOf(body, existing.recoveryRunner !== null);
+			if (typeof parsed === "string") {
+				sendJson(res, 400, { error: parsed });
+				return;
+			}
+			const runs = hookRuntime(existing.hookUrl).harness;
+			if (parsed.runner === runs) {
+				sendJson(res, 400, {
+					error: `the workflow already runs ${runs}: change its model and effort with their own controls`,
+				});
+				return;
+			}
+			const sandbox: PublishableSandbox = hookRuntime(existing.hookUrl).sandbox ? "docker" : "host";
+			const problem = await agentChangeProblem(parsed, sandbox);
+			if (problem) {
+				if ("token" in problem) sendTokenRequired(res, problem.token);
+				else sendJson(res, 400, { error: problem.error });
+				return;
+			}
+			try {
+				const answer = requestWorkflowAgent(workflowId, parsed, log, cfg);
+				sendJson(res, 200, { workflow: publicWorkflow(answer.workflow), applied: answer.applied });
+			} catch (err) {
+				sendWorkflowError(res, err);
+			}
+		});
+		return;
+	}
+
+	// --- DELETE /api/workflows/:id/agent ---
+	//
+	// Cancels the pending agent change: nothing of the workflow changes. 409 `no_agent_change` when none is pending.
+
+	if (workflowId && parts[3] === "agent" && !parts[4] && req.method === "DELETE") {
+		if (!requirePermission(cfg, req, res, "client.workflows.manage")) {
+			return;
+		}
+		if (!getWorkflow(workflowId)) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		try {
+			const workflow = cancelWorkflowAgent(workflowId, log);
+			sendJson(res, 200, { workflow: publicWorkflow(workflow) });
+		} catch (err) {
+			sendWorkflowError(res, err);
+		}
 		return;
 	}
 
@@ -5605,8 +5880,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 					sendJson(res, 400, { error: "invalid model id" });
 					return;
 				}
-				const runtime = hookRuntime(existing.hookUrl);
-				const runner = PUBLISHABLE_RUNNERS.includes(runtime.harness as PublishableRunner) ? (runtime.harness as string) : "claude";
+				// The model is checked against the agent the recovery runs with (B5): its own, or the workflow's.
+				const recoveryAgent = effectiveRecoveryRunner(existing);
+				const runner = PUBLISHABLE_RUNNERS.includes(recoveryAgent as PublishableRunner) ? (recoveryAgent as string) : "claude";
 				const rejection = model === existing.recoveryModel ? null : modelRejection(runner, model);
 				if (rejection) {
 					sendJson(res, 400, { error: rejection });
@@ -5662,6 +5938,50 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		return;
 	}
 
+	// --- /api/workflows/:id/recovery-agent ---
+	//
+	// Sets the agent the workflow's Failure recovery runs with (contract B5): its CLI, its model and its effort, in one
+	// write of its recovery hook. A null or empty runner is the workflow's own agent. Checked as the create route checks
+	// them, against the recovery's agent (see recoveryAgentProblem). Refused while a recovery runs, which is not touched.
+	// Same permission as the other recovery routes (client.workflows.manage).
+
+	if (workflowId && parts[3] === "recovery-agent" && !parts[4] && (req.method === "PATCH" || req.method === "PUT")) {
+		if (!requirePermission(cfg, req, res, "client.workflows.manage")) {
+			return;
+		}
+		const existing = getWorkflow(workflowId);
+		if (!existing) {
+			sendJson(res, 404, { error: "unknown_workflow" });
+			return;
+		}
+		readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
+			const parsed = recoveryAgentInputOf(body);
+			if (typeof parsed === "string") {
+				sendJson(res, 400, { error: parsed });
+				return;
+			}
+			const sandbox: PublishableSandbox = hookRuntime(existing.hookUrl).sandbox ? "docker" : "host";
+			const problem = await recoveryAgentProblem(parsed, sandbox, hookRuntime(existing.hookUrl).harness);
+			if (problem) {
+				if ("token" in problem) sendTokenRequired(res, problem.token);
+				else sendJson(res, 400, { error: problem.error });
+				return;
+			}
+			try {
+				const workflow = updateWorkflowRecoveryAgent(workflowId, {
+					runner: parsed.runner,
+					model: parsed.model,
+					effort: normalizeEffort(parsed.effortRaw),
+				});
+				log(`workflow ${workflowId} recovery agent set to ${parsed.runner ?? "the workflow's agent"}`);
+				sendJson(res, 200, { workflow: publicWorkflow(workflow) });
+			} catch (err) {
+				sendWorkflowError(res, err);
+			}
+		});
+		return;
+	}
+
 	// --- /api/workflows/:id/recovery-effort ---
 	//
 	// Sets (or clears with null / "") the reasoning effort the workflow's Failure
@@ -5680,8 +6000,9 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			return;
 		}
 		readJsonBody(req, res, cfg.maxInputBytes, (body) => {
-			const runtime = hookRuntime(existing.hookUrl);
-			const runner = PUBLISHABLE_RUNNERS.includes(runtime.harness as PublishableRunner) ? (runtime.harness as string) : "claude";
+			// The level is checked against the agent the recovery runs with (B5): its own, or the workflow's.
+			const recoveryAgent = effectiveRecoveryRunner(existing);
+			const runner = PUBLISHABLE_RUNNERS.includes(recoveryAgent as PublishableRunner) ? (recoveryAgent as string) : "claude";
 			const problem = effortProblem(runner, body.recoveryEffort, "recoveryEffort");
 			if (problem) {
 				sendJson(res, 400, { error: problem });
@@ -5764,6 +6085,57 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 		} catch (err) {
 			sendWorkflowError(res, err);
 		}
+		return;
+	}
+
+	// --- /api/workflows/:id/steps/:stepId/retry-agent ---
+	//
+	// Retries a failed step with another agent (contract B4; the header documents the answers). The values are checked as
+	// the agent route checks them (`agentChangeInputOf`, `agentChangeProblem`), before anything changes.
+
+	if (workflowId && parts[3] === "steps" && parts[4] && parts[5] === "retry-agent" && !parts[6] && req.method === "POST") {
+		if (!requirePermission(cfg, req, res, "client.workflows.steps.edit")) {
+			return;
+		}
+		if (!requirePermission(cfg, req, res, "client.workflows.execute")) {
+			return;
+		}
+		const stepId = parts[4];
+		readJsonBody(req, res, cfg.maxInputBytes, async (body) => {
+			const scope = body.scope;
+			if (scope !== "step" && scope !== "workflow") {
+				sendJson(res, 400, { error: 'invalid scope (allowed: "step", "workflow")' });
+				return;
+			}
+			if (scope === "workflow" && !requirePermission(cfg, req, res, "client.workflows.manage")) {
+				return;
+			}
+			const parsed = agentChangeInputOf(body);
+			if (typeof parsed === "string") {
+				sendJson(res, 400, { error: parsed });
+				return;
+			}
+			const existing = getWorkflow(workflowId);
+			const step = getStep(stepId);
+			if (!existing || !step || step.workflowId !== workflowId) {
+				sendJson(res, 404, { error: "unknown_step" });
+				return;
+			}
+			const sandbox: PublishableSandbox = hookRuntime(existing.hookUrl).sandbox ? "docker" : "host";
+			const problem = await agentChangeProblem(parsed, sandbox);
+			if (problem) {
+				if ("token" in problem) sendTokenRequired(res, problem.token);
+				else sendJson(res, 400, { error: problem.error });
+				return;
+			}
+			try {
+				const answer = await retryStepWithAgent(workflowId, stepId, scope, parsed, cfg, log);
+				log(`workflow ${workflowId} step ${stepId} retried with ${parsed.runner} (scope ${scope})`);
+				sendJson(res, 200, { step: publicStep(answer.step, cfg), workflow: publicWorkflow(answer.workflow), applied: answer.applied });
+			} catch (err) {
+				sendRunError(res, err);
+			}
+		});
 		return;
 	}
 
@@ -6032,14 +6404,14 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 404, { error: "unknown_workflow" });
 			return;
 		}
-		const runtime = hookRuntime(workflow.hookUrl);
-		const sessionId = latestStepSession(workflowId) ?? workflow.lastSessionId;
+		// The session the conversation view reads, with the agent it belongs to (B6).
+		const { sessionId, runtime } = mainConversationOf(workflow);
 		// The UI polls this route, so it's also where a compaction gets noticed
 		// without waiting for another step to be dispatched — an operator watching
 		// a long-running workflow should see the boundary the moment it lands, not
 		// on the next dispatch. `observeCompaction` only writes when the boundary is
 		// newer than the stored one, so polling this doesn't write on every poll.
-		const observed = observeCompaction(workflow, sessionId, log);
+		const observed = observeCompaction(workflow, sessionId, log, runtime.harness);
 		sendJson(res, 200, {
 			sessionId,
 			harness: runtime.harness,
@@ -6078,8 +6450,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 404, { error: "unknown_workflow" });
 			return;
 		}
-		const runtime = hookRuntime(workflow.hookUrl);
-		const sessionId = latestStepSession(workflowId) ?? workflow.lastSessionId;
+		// The session the terminal resumes, with the agent it belongs to (B6): its CLI resumes it.
+		const { sessionId, runtime } = mainConversationOf(workflow);
 		if (!sessionId) {
 			sendJson(res, 400, { error: "no_session_yet" });
 			return;
@@ -6416,7 +6788,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			return;
 		}
 		// The hook this step runs on: its own, for a standalone step.
-		const { runtime } = stepTarget(step, workflow);
+		// The agent the step's session belongs to (B6): its CLI reads and resumes it.
+		const runtime = conversationRuntimeOf(step, workflow);
 		if (!runtime.workdir) {
 			sendJson(res, 400, { error: "unknown_workdir" });
 			return;
@@ -6464,7 +6837,8 @@ function handleRequest(cfg: HubConfig, log: Logger, req: http.IncomingMessage, r
 			sendJson(res, 404, { error: "unknown_step" });
 			return;
 		}
-		const { runtime } = stepTarget(step, workflow);
+		// The agent the step's session belongs to (B6): its CLI reads and resumes it.
+		const runtime = conversationRuntimeOf(step, workflow);
 		const sessionId = step.sessionId;
 		const file = sessionId ? sessionTranscriptFile(runtime.workdir, sessionId, runtime.harness) : null;
 		sendJson(res, 200, {

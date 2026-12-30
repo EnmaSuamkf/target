@@ -74,8 +74,9 @@ that assumed Claude's session/transcript conventions.
   last `model_change` record (`hub/models.ts`, e.g. kimi-k3 → 1,048,576), and
   there are no subagent transcripts to fold in. See
   [`context-meter.md`](context-meter.md).
-- **The runner is fixed at creation** — it's baked into the hook's
-  `consumers` — so switching runtime means creating a new workflow.
+- **The agent can change after creation** — it is the hook's `consumers`, and
+  the Agent control or `PATCH /api/workflows/:id/agent` writes it; see
+  [Changing the agent](#changing-the-agent).
 - **Only installed agents are offered.** The create form probes each runner
   with `<cli> --version` (`GET /api/runners`) and offers just the ones that
   answer; an uninstalled CLI is never selectable, not even as a disabled
@@ -103,8 +104,8 @@ Every runner has the same two layers:
   `target create`, `model` on the MCP `create_workflow`); a clone starts from the
   source's model while the agent stays the same.
 
-**Changing it after create.** The runner is fixed at creation, but the model is
-not: use the Model control on the workflow page, or
+**Changing it after create.** The model changes on its own, with the Model control
+on the workflow page, or
 `PATCH /api/workflows/:id/model` with `{ "model": "<id>" }` (`""` returns to the
 CLI default). It applies from the next spawn, is refused while a step is
 running, and warns when the workflow already has a session, because some CLIs
@@ -247,11 +248,111 @@ adapter. What differs from the other runners:
   `npm start`; see the README and
   [`copilot-docker-token-report.md`](copilot-docker-token-report.md). Image:
   `target-agent-copilot:latest`, from `Dockerfile.copilot`.
-- **The runner is fixed at creation**, as for the others, and **only runners
+- **The agent can be changed after creation**, as for the others, and **only runners
   that are installed and that the broker can run are offered**: the hub probes
   `<cli> --version` and also checks that the awb checkout ships
   `adapters/spawn-runner/<runner>.ts`, because a broker without the adapter
   accepts the event and the step hangs until its timeout.
+
+## Changing the agent
+
+A workflow's agent can change after it is created, in the middle of its work.
+The **Agent** control on the workflow page saves the agent, its model and its
+effort together; the same change is `PATCH /api/workflows/:id/agent` with
+`{ "runner", "model", "effort", "recoveryModel", "recoveryEffort" }` (only
+`runner` is required; an absent or `null` model or effort is the new agent's
+CLI default), and the MCP tool `set_workflow_agent`. It needs
+`client.workflows.manage`. The answer is `{ workflow, applied }`.
+
+**When it applies.** At rest, the change applies at once (`applied: true`): a
+draft, a step waiting for its manual review, a workflow paused by the operator
+(or by its Target), a failed or completed workflow, and a workflow in a quota
+wait (the wait ends; see [quota](quota.md#the-operator)). While work is in
+flight, it is stored (`applied: false`, and the workflow's `agentChange` is
+`{ runner, model, effort, requestedAt }`), and it is applied when that work has
+ended, before anything else launches. Work in flight is a step that is running
+or queued, its judge, a retry waiting for its interval, a pipeline or a command
+step's agent, or a Failure recovery. The step in flight ends with the old agent,
+its judge and its retries included; the next step starts with the new one. The
+page says "Changes to <agent> at the next step", with **Cancel**
+(`DELETE /api/workflows/:id/agent`; `409 no_agent_change` when none is pending).
+A second change replaces the pending one, and a pending change survives a hub
+restart.
+
+**What is checked, and what stays.** The values are checked as on create: an
+agent that is not installed, a model that is not enabled for it, a level it does
+not have, a sandbox or permission mode it cannot run with, and copilot in docker
+without its token are refused with the create route's message, and a refused
+change changes nothing. The current agent is refused too (`400`): its model and
+effort have their own controls. The name, folder, permission mode, sandbox and
+docker mounts stay. In docker the default image and the token variable become
+those of the new agent; a custom image stays.
+
+**A new conversation.** The new agent never resumes the earlier agent's
+conversation. Going back to an agent that already worked (claude, then codex,
+then claude) starts a new conversation again. A restart after a change starts
+from zero on the current agent: the context, no handoff, and never the adopted
+conversation. A clone and a scheduled run take the workflow's current agent,
+never a change that is still pending.
+
+**The handoff** (contract B3). When the workflow has finished steps, the first
+prompt of the new conversation carries, in this order:
+
+1. the workflow's full conversation context, with its resources and images, as a
+   first step gets it;
+2. a note that another agent (its name) worked on this workflow before, that its
+   conversation cannot be seen, and that its changes are in the folder, so the
+   real state must be checked before building on it;
+3. an index with one line per finished step: number, title, status, agent, and
+   the path of its result file;
+4. the results of the last three finished steps, newest first, between BEGIN and
+   END lines, redacted, within 16 KiB together; a result that is cut says that it
+   is cut and names the file with the whole of it;
+5. the path of the results folder;
+6. the step's own prompt.
+
+It goes exactly once per conversation. It is marked delivered only when the
+broker accepts the run that carries it, so a refused launch, a broker that does
+not answer, a quota deferral, or a hub restart before the broker accepted it
+sends it again; a run that the broker accepts but that gives back no session
+owes it again too. A standalone step, a judge and a recovery never carry it. A
+workflow with no finished step starts as any new workflow, with no handoff.
+
+**What the handoff does not bring.** The new agent does not see the old
+conversation: its reasoning and its tool history are gone. It knows what the
+handoff says and what is in the folder. Each step records the agent that ran it
+(`ranWith`: `{ runner, model, effort }` of its last run, `null` before the first
+run); when more than one agent worked on the workflow the page shows it on each
+step. The conversation, tokens, compaction and progress of a step are read with
+the agent that ran it, even after the change.
+
+### Retrying a failed step with another agent
+
+A failed step can run again on an agent the operator chooses each time, with
+**Retry with another agent** on the step, `POST /api/workflows/:id/steps/:stepId/retry-agent`
+(`{ "scope", "runner", "model", "effort" }`), or the MCP tool
+`retry_step_with_agent`. The scopes:
+
+- **Only this step** (`"step"`): the step is reopened as a standalone step on
+  that agent, model and effort, with its permissions and sandbox inherited and
+  no subagent, and it runs once. The workflow keeps its agent and its
+  conversation; the next agent step resumes that conversation and gets this
+  step's output once. A command step has no agent of its own: this scope is a
+  `400` for it, which names scope `"workflow"`.
+- **From here on** (`"workflow"`): the workflow changes to that agent, as above,
+  and the step runs on it, with the steps after it.
+
+Either way the workflow goes on with its selected steps, as Start does. Every
+refusal changes nothing: the step stays failed, and the workflow keeps its
+agent. The permissions are `client.workflows.steps.edit` and
+`client.workflows.execute`, and `client.workflows.manage` for the "From here on"
+scope.
+
+The reopened step's prompt adds the failed attempt once: the agent that made it,
+its last answer (the first 8 KiB, with the path of the whole answer), and why it
+was rejected, between BEGIN and END lines, redacted. A run of the agent that made
+the attempt has seen it, so it does not get the block again. See
+[standalone steps](standalone-steps.md#retrying-a-failed-step-with-another-agent).
 
 ## Status
 

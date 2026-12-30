@@ -1334,6 +1334,97 @@ export function setHookEffort(hookUrl: string, effort: string | null): boolean {
 	}
 }
 
+/** What a workflow's agent is written as: the CLI that spawns, its model and its effort (null = the CLI's default). */
+export interface HookAgent {
+	runner: string;
+	model: string | null;
+	effort: string | null;
+}
+
+/** The CLI a hook spawns, read from its `consumers` the way `hookRuntime` reads it. */
+function spawnRunnerOf(hook: Record<string, unknown>): string | null {
+	const consumers = Array.isArray(hook.consumers) ? (hook.consumers as unknown[]) : [];
+	for (const consumer of consumers) {
+		if (typeof consumer === "string" && consumer.startsWith("spawn:")) return consumer.slice("spawn:".length);
+	}
+	return null;
+}
+
+/** The default docker image of `runner`, or null for a runner this hub does not know. */
+function defaultImageOf(runner: string | null): string | null {
+	return runner && runner in DEFAULT_SANDBOX_IMAGES ? DEFAULT_SANDBOX_IMAGES[runner as PublishableRunner] : null;
+}
+
+/**
+ * Moves a hook (or a copy of one) onto the CLI `to` (contracts B1 and B5), in place: its `consumers` spawn `to`; a docker
+ * sandbox keeps its resource limits, mounts and the rest, its image follows `to` only while it is the default image of
+ * `from` (a custom image stays), and its token variables become those of `to`. `from` is the CLI the hook spawned before.
+ */
+function retargetHookAgent(hook: Record<string, unknown>, from: string | null, to: string): void {
+	const consumers = Array.isArray(hook.consumers) ? (hook.consumers as unknown[]) : [];
+	const next: unknown[] = [];
+	let placed = false;
+	for (const consumer of consumers) {
+		if (typeof consumer === "string" && consumer.startsWith("spawn:")) {
+			if (!placed) next.push(`spawn:${to}`);
+			placed = true;
+		} else {
+			next.push(consumer);
+		}
+	}
+	if (!placed) next.unshift(`spawn:${to}`);
+	hook.consumers = next;
+	const block = hook.sandbox as { kind?: unknown; image?: unknown; env?: unknown } | undefined;
+	if (block && block.kind === "docker") {
+		const oldDefault = defaultImageOf(from);
+		const newDefault = defaultImageOf(to);
+		if (newDefault && typeof block.image === "string" && block.image === oldDefault) block.image = newDefault;
+		const tokenNames = new Set(Object.values(SANDBOX_TOKEN_ENV).flat());
+		const kept = Array.isArray(block.env)
+			? (block.env as unknown[]).filter((entry): entry is string => typeof entry === "string" && !tokenNames.has(entry.split("=")[0]!))
+			: [];
+		const env = [...kept, ...sandboxEnvEntries(to)];
+		if (env.length > 0) block.env = env;
+		else delete block.env;
+	}
+}
+
+/**
+ * Writes a workflow's new agent onto its hook (contract B1): the CLI that
+ * spawns, its model and its effort. A docker hook keeps its resource limits and
+ * its mounts; its image follows the agent only while it is the old agent's
+ * default (a custom image stays), and its token variables become the new
+ * agent's. Its Failure recovery hook, when there is one or it carries a model or
+ * an effort, is refreshed from the workflow's hook with `recovery` in the same
+ * write: hooks.json is written ONCE, so the agent, its model and its effort are
+ * all in force or none is. Returns false when the hook is not on this machine or
+ * hooks.json cannot be written. Never throws.
+ */
+export function setWorkflowHookAgent(
+	hookUrl: string,
+	agent: HookAgent,
+	recovery: { runner: string | null; model: string | null; effort: string | null },
+): boolean {
+	try {
+		const info = inspectLocalHook(hookUrl);
+		if (!info.local || !info.found || !info.name) return false;
+		const cfg = loadAwbConfig();
+		const source = cfg.hooks[info.name];
+		if (!source) return false;
+		retargetHookAgent(source, spawnRunnerOf(source), agent.runner);
+		if (agent.model) source.model = agent.model;
+		else delete source.model;
+		applyCopyEffort(source, agent.effort);
+		const name = recoveryHookName(info.name);
+		if (cfg.hooks[name] !== undefined || recovery.model || recovery.effort || recovery.runner) {
+			cfg.hooks[name] = recoveryCopyOf(source, recovery.model, recovery.effort, recovery.runner);
+		}
+		return writeAwbConfig(cfg);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Writes `effort` onto a COPY of a hook (the recovery and standalone hooks,
  * below), or removes the one the copy carried over from its source: a copy
@@ -1358,12 +1449,36 @@ export function recoveryHookName(hookName: string): string {
 export const RECOVERY_PROMPT_TEMPLATE = "{{payload}}";
 
 /**
+ * The contents of a Failure recovery hook: a copy of the workflow's hook, with the recovery's prompt template, model and
+ * effort. `runner` is the recovery's own agent (contract B5), or null for the workflow's: then the copy runs the
+ * workflow's CLI, and otherwise it is moved onto `runner` (its image and token variables with it), so nothing of the
+ * workflow's agent is kept by accident.
+ */
+function recoveryCopyOf(
+	source: Record<string, unknown>,
+	model: string | null,
+	effort: string | null,
+	runner: string | null,
+): Record<string, unknown> {
+	const copy = JSON.parse(JSON.stringify(source)) as Record<string, unknown>;
+	copy.promptTemplate = RECOVERY_PROMPT_TEMPLATE;
+	const workflowRunner = spawnRunnerOf(source);
+	if (runner && runner !== workflowRunner) retargetHookAgent(copy, workflowRunner, runner);
+	if (model) copy.model = model;
+	else delete copy.model;
+	applyCopyEffort(copy, effort);
+	return copy;
+}
+
+/**
  * Creates or refreshes the Failure recovery hook of the workflow whose hook is
  * `hookUrl`: `<name>-recovery`, a COPY of the workflow's hook (same runner,
  * workdir, permission mode, sandbox block with its image, mounts and env, same
  * secret) whose only differences are `model` (= `model`, or none for the CLI
  * default) and the prompt template. Copied afresh every time, so a mount or a
- * token the workflow's hook gained since is carried over too.
+ * token the workflow's hook gained since is carried over too. `runner` is the
+ * recovery's own agent (B5), null for the workflow's: then the copy is moved onto
+ * that CLI, with its image and token variables.
  *
  * Returns the recovery hook's URL and secret, or null when the workflow's hook
  * is not on this machine's broker (a remote hook is not ours to copy) or
@@ -1373,6 +1488,7 @@ export function upsertRecoveryHook(
 	hookUrl: string,
 	model: string | null,
 	effort: string | null,
+	runner: string | null = null,
 ): { hookUrl: string; secret: string; name: string } | null {
 	try {
 		const info = inspectLocalHook(hookUrl);
@@ -1381,11 +1497,7 @@ export function upsertRecoveryHook(
 		const source = cfg.hooks[info.name];
 		if (!source) return null;
 		const name = recoveryHookName(info.name);
-		const copy = JSON.parse(JSON.stringify(source)) as Record<string, unknown>;
-		copy.promptTemplate = RECOVERY_PROMPT_TEMPLATE;
-		if (model) copy.model = model;
-		else delete copy.model;
-		applyCopyEffort(copy, effort);
+		const copy = recoveryCopyOf(source, model, effort, runner);
 		const current = cfg.hooks[name];
 		if (!current || JSON.stringify(current) !== JSON.stringify(copy)) {
 			cfg.hooks[name] = copy;
@@ -1553,7 +1665,11 @@ export function replaceHookMounts(hookUrl: string, mounts: string[]): boolean {
 function writeAwbConfig(cfg: AwbConfig): boolean {
 	const file = awbConfigFile();
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+	// Written beside the file and renamed over it: the broker re-reads hooks.json on every event, so it
+	// sees the old file or the new one, never half of a write, and a crash mid-write keeps the old one.
+	const temp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+	fs.writeFileSync(temp, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+	fs.renameSync(temp, file);
 	fs.chmodSync(file, 0o600);
 	return true;
 }
