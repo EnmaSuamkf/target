@@ -97,6 +97,8 @@ async function click(label, scope = "body") {
 const textOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? el.textContent.trim() : null; })()`);
 const existsIn = (selector) => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`);
 const valueOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? el.value : null; })()`);
+/** The card's rows as the page draws them: each row's key, its label, its value, its whole text and its Change button. */
+const rowsOf = () => evaluate(`[...document.querySelectorAll("[data-agent-row]")].map((row) => ({ key: row.dataset.agentRow, label: row.children[0].textContent.trim(), value: row.children[1].textContent.trim(), text: row.textContent.trim(), change: row.querySelector("button")?.getAttribute("aria-label") ?? null }))`);
 const disabledOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? el.disabled === true : null; })()`);
 const optionsOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? [...el.options].map((o) => o.textContent.trim()) : null; })()`);
 /** The text of the hints inside a block (its explanations), joined. */
@@ -236,12 +238,15 @@ async function startOlderHub(hubUrl, used) {
 }
 
 /**
- * C15: the workflow's page: the Agent at rest and while a step runs, its lists, cursor, the recovery's agent and its lock, the
- * pending change with its Cancel, a reload, a draft that a refresh leaves alone, the keyboard, and an older hub.
+ * C15: the workflow's page: the card with its three rows and one Change button each; the Agent's editor inline at 1440 px
+ * and as a bottom sheet at 390 px, with Escape and the focus; its lists and cursor; a change saved in one request; the
+ * recovery's editor and its lock; the pending change with its Cancel; a reload; a draft that a refresh leaves alone; the
+ * keyboard; and an older hub, which draws no card.
  */
 async function c15Page(pair, size, folder) {
 	await clearErrors();
 	const tag = size.name;
+	const sheet = size.width < 640;
 	const wf = await createWorkflow(pair, `c15-${tag}`);
 	const idle = await addStep(pair, wf, "QA-CA-C15 idle first: answer in one word");
 	await startSteps(pair, wf, [idle]);
@@ -250,20 +255,51 @@ async function c15Page(pair, size, folder) {
 	const model = `#agent-${wf.id}-model`;
 	const effort = `#agent-${wf.id}-effort`;
 	const recoverySelect = `#recovery-agent-${wf.id}-select`;
+	const changeAgent = `[data-agent-row="agent"] button[aria-label="Change agent"]`;
+	const changeRecovery = `[data-agent-row="recovery"] button[aria-label="Change failure recovery"]`;
 	await openWorkflow(pair, wf, size);
 
-	// At rest: what the control says and offers.
-	await until("C15: the Agent control is drawn", `!!document.querySelector("${AGENT}")`, 60_000);
-	await until("C15: the hub's agents are listed", `document.querySelector("${select}").options.length > 1`, 30_000);
-	same(await optionsOf(select), ["Choose an agent", ...AGENT_LABELS], "C15: the agents of the hub's list, in its order");
-	same(await valueOf(select), "claude", "C15: the control starts on the workflow's agent");
-	check(/new agent starts a new conversation with a handoff/.test(String(await textOf(`${AGENT} [data-agent-sentence]`))), "C15: the sentence about the new conversation and its handoff");
-	check(/Choose another agent/.test(String(await textOf(`${AGENT} [data-agent-reason]`))), "C15: Save says why it is off");
-	same(await evaluate(`[...document.querySelectorAll('${AGENT} select, ${RECOVERY} select')].filter((el) => !document.querySelector('label[for="' + el.id + '"]')).map((el) => el.id)`), [], "C15: every select has its label");
+	// At rest: the card has its three rows, each with one Change button, and nothing is open.
+	await until("C15: the Agent card is drawn", `!!document.querySelector("${AGENT}")`, 60_000);
+	const rows = await rowsOf();
+	same(rows.map((row) => [row.key, row.label]), [["agent", "Agent"], ["modelEffort", "Model and effort"], ["recovery", "Failure recovery"]], "C15: the card has its three rows, in order");
+	same(rows.map((row) => row.change), ["Change agent", "Change model and effort", "Change failure recovery"], "C15: each row has one Change button, named for its row");
+	same(rows[0].value, "Claude Code", "C15: the Agent row names the workflow's agent");
+	check(rows[2].value.startsWith("Workflow's agent"), `C15: the Failure recovery row says Workflow's agent when none is set: ${short(rows[2].value)}`);
+	same(await existsIn(`${AGENT} select`), false, "C15: nothing is open at rest");
+	await layout(AGENT, "C15 at rest");
+	await shotOf(folder, `c15-${tag}-1-at-rest`, AGENT);
+
+	// The Agent's editor: inline under the rows from 640 px, a bottom sheet below. Its layout is checked where it is drawn.
+	await click("Change agent", AGENT);
+	await until("C15: the Agent editor is open with its agents", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 30_000);
+	const editorScope = sheet ? '[role="dialog"]' : `${AGENT} [data-editor="agent"]`;
+	if (sheet) {
+		same(await existsIn('[data-editor="agent"]'), false, "C15 at 390: the editor is the sheet, with no inline copy");
+		check(await evaluate(`(() => { const r = document.querySelector('[role="dialog"]').getBoundingClientRect(); return r.bottom >= window.innerHeight - 2 && r.left <= 1 && r.right >= window.innerWidth - 1; })()`), "C15 at 390: the sheet sits at the foot of the window, full width");
+	} else {
+		same(await existsIn('[role="dialog"]'), false, "C15 at 1440: the editor is inline, with no sheet");
+		check(await evaluate(`(() => { const ed = document.querySelector('[data-editor="agent"]').getBoundingClientRect(); const last = [...document.querySelectorAll('[data-agent-row]')].pop().getBoundingClientRect(); return ed.top >= last.bottom - 1; })()`), "C15 at 1440: the editor opens under the rows");
+	}
+	same(await optionsOf(select), AGENT_LABELS, "C15: the agents of the hub's list, in its order");
+	same(await valueOf(select), "claude", "C15: the editor starts on the workflow's agent");
+	check(/Choose another agent/.test(String(await textOf(`${editorScope} [data-agent-reason]`))), "C15: Save says why it is off");
+	same(await disabledOf(`${editorScope} button[data-agent-save]`), true, "C15: and Save is off while the agent is the current one");
+	same(await evaluate(`document.activeElement && document.activeElement.id`), select.slice(1), "C15: focus moves into the editor when it opens");
+	same(await evaluate(`[...document.querySelectorAll('${AGENT} select')].filter((el) => !document.querySelector('label[for="' + el.id + '"]')).map((el) => el.id)`), [], "C15: every select has its label");
+	await layout(editorScope, "C15 the Agent's editor, at rest");
+
+	// Escape closes the editor, and the focus goes back to the Change button that opened it.
+	await press("Escape");
+	await until("C15: Escape closes the editor", `!document.querySelector("${select}")`, 30_000);
+	same(await evaluate(`document.activeElement && document.activeElement.getAttribute("aria-label")`), "Change agent", "C15: the focus goes back to the Agent's Change button");
+	await click("Change agent", AGENT);
+	await until("C15: the editor opens again", `!!document.querySelector("${select}")`, 30_000);
 
 	// The lists follow the agent. cursor: no level list (it says where its effort goes) and no codex model. codex: its levels
 	// after the CLI default, and its model once the models are listed. A level cursor does not have is cleared.
 	await choose(select, "codex");
+	check(/new agent starts a new conversation with a handoff/.test(String(await textOf(`${editorScope} [data-agent-sentence]`))), "C15: the sentence about the new conversation and its handoff, once the agent changes");
 	same(await optionsOf(effort), CODEX_EFFORT_OPTIONS, "C15: codex's levels are listed, after the CLI default");
 	await choose(effort, "low");
 	await choose(select, "cursor");
@@ -272,23 +308,26 @@ async function c15Page(pair, size, folder) {
 	await listModels(AGENT, "List models for the agent");
 	const cursorModels = await optionsOf(model);
 	check(cursorModels && !cursorModels.some((o) => o.includes(CODEX_MODEL)), `C15: cursor's model list does not have codex's model: ${short(cursorModels)}`);
-	await shotOf(folder, `c15-${tag}-1-cursor`, AGENT);
+	await shotOf(folder, `c15-${tag}-2-cursor`, editorScope);
 	await choose(select, "codex");
 	same(await valueOf(effort), "", "C15: the level that cursor does not have was cleared");
 	const codexModels = await optionsOf(model);
 	check(codexModels && codexModels.some((o) => o.includes(CODEX_MODEL)), `C15: codex's model list has codex's model: ${short(codexModels)}`);
 
-	// Agent, model and effort are saved in one go: one request with the three, applied at once.
+	// Agent, model and effort are saved in one go: one request with the three, applied at once. Save says the new agent.
 	await choose(model, CODEX_MODEL);
 	await choose(effort, "high");
-	await layout(AGENT, "C15 at rest");
-	await shotOf(folder, `c15-${tag}-2-at-rest`, AGENT);
-	await click("Save agent", AGENT);
+	same(await textOf(`${editorScope} button[data-agent-save]`), "Switch to OpenAI Codex", "C15: Save names the agent it switches to");
+	await layout(editorScope, "C15 the Agent's editor, with the change");
+	await click("Switch to OpenAI Codex", editorScope);
 	const saved = await untilHub(pair, wf, "C15: the hub runs codex after Save", (w) => w.harness === "codex");
 	same([saved.model, saved.effort, saved.agentChange], [CODEX_MODEL, "high", null], "C15: the hub has the three, and nothing waits");
 	same(sorted(await sentBy("PATCH", "/agent")), sorted([{ method: "PATCH", path: `/api/workflows/${wf.id}/agent`, body: CODEX }]), "C15: one request, with the agent, its model and its effort");
+	await until("C15: the card shows the new agent", `/OpenAI Codex/.test(document.querySelector('[data-agent-row="agent"]')?.textContent ?? "")`, 30_000);
 
-	// The recovery's agent: "Workflow's agent" first, then the same agents; saved with its own button.
+	// The recovery's agent: "Workflow's agent" first, then the same agents; saved with its own button, and locked while a step runs.
+	await click("Change failure recovery", AGENT);
+	await until("C15: the recovery's editor is open", `!!document.querySelector("${recoverySelect}")`, 30_000);
 	same(await optionsOf(recoverySelect), ["Workflow's agent", ...AGENT_LABELS], "C15: the recovery's agent starts with Workflow's agent");
 	await choose(recoverySelect, "claude");
 	await choose(`#recovery-agent-${wf.id}-effort`, "high");
@@ -296,26 +335,33 @@ async function c15Page(pair, size, folder) {
 	await click("Save recovery agent", RECOVERY);
 	const recovery = await untilHub(pair, wf, "C15: the recovery's agent is saved", (w) => w.recoveryRunner === "claude");
 	same([recovery.recoveryEffort, recovery.harness], ["high", "codex"], "C15: its level is saved with it, and the workflow keeps its agent");
+	await click("Change failure recovery", AGENT);
 	await until("C15: the recovery's control has nothing left to save", `/Nothing to save/.test(document.querySelector('${RECOVERY} [data-agent-reason]')?.textContent ?? "")`);
 	await shotOf(folder, `c15-${tag}-3-recovery`, RECOVERY);
+	await click("Cancel", RECOVERY);
+	await until("C15: Cancel closes the recovery's editor", `!document.querySelector("${RECOVERY}")`, 30_000);
 
 	// While a step runs (the page stays open: its refresh shows it): the Agent can be used and says when it is applied; the
-	// recovery's agent is locked, with the reason, as Recovery model is.
+	// recovery's row is locked, with the reason in it, as Model and effort is.
 	const held = await addStep(pair, wf, `QA-CA-C15 held [[QA-FAKE id=c15-held-${tag} hold]]`);
 	const after = await addStep(pair, wf, "QA-CA-C15 after the change: answer in one word");
 	await startSteps(pair, wf, [held]);
 	await waitHeldCount(pair, `c15-held-${tag}`, 1, "C15: the second step runs");
-	await until("C15: the open page shows the running step", `!!document.querySelector('${AGENT} [data-agent-work]')`, 30_000);
+	await until("C15: the open page shows the running step", `!!document.querySelector('${AGENT} [data-agent-row="recovery"]')`, 30_000);
+	same(await disabledOf(changeRecovery), true, "C15: the recovery's Change is off while a step runs");
+	check(/Locked while a step or a recovery runs/.test(String((await rowsOf())[2].text)), "C15: the recovery's row says why it is locked");
+	same(await disabledOf(`[data-agent-row="modelEffort"] button`), true, "C15: the model and effort are locked while a step runs");
+	await click("Change agent", AGENT);
+	await until("C15: the Agent's editor says the change waits for the next step", `!!document.querySelector('${AGENT} [data-agent-work]')`, 30_000);
 	check(/applied at the next step/.test(String(await textOf(`${AGENT} [data-agent-work]`))), "C15: it says that the change will be applied at the next step");
-	same(await disabledOf(recoverySelect), true, "C15: the recovery's agent is locked while a step runs");
-	check(/once it finishes/.test(String(await textOf(`${RECOVERY} [data-agent-reason]`))), "C15: the recovery's lock says why");
+	same(await disabledOf(`${AGENT} button[data-agent-save]`), true, "C15: Save is off until the agent is changed");
 
 	// A form that is being filled in stays as it is through the page's refreshes (every 2 seconds).
 	await choose(select, "cursor");
 	await wait(5000);
 	same(await valueOf(select), "cursor", "C15: a refresh leaves the draft alone");
 	await choose(select, "claude");
-	await click("Save agent", AGENT);
+	await click("Switch to Claude Code", AGENT);
 	await until("C15: the pending line", `!!document.querySelector("[data-pending-agent]")`, 30_000);
 	same(await textOf("[data-pending-agent]"), "Changes to claude at the next step", "C15: the pending line");
 	same((await detailOf(pair, wf)).workflow.agentChange?.runner, "claude", "C15: the hub has the change waiting");
@@ -331,33 +377,43 @@ async function c15Page(pair, size, folder) {
 	const cancelled = (await detailOf(pair, wf)).workflow;
 	same([cancelled.agentChange, cancelled.harness], [null, "codex"], "C15: the cancelled change changed nothing");
 
-	// Asked for again and not cancelled: it is applied when the step ends, with the page open, and the control follows it.
-	await until("C15: the agents are listed after the reload", `document.querySelector("${select}").options.length > 1`, 30_000);
+	// Asked for again and not cancelled: it is applied when the step ends, with the page open, and the card follows it.
+	await click("Change agent", AGENT);
+	await until("C15: the agents are listed after the reload", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 30_000);
 	await choose(select, "claude");
-	await click("Save agent", AGENT);
+	await click("Switch to Claude Code", AGENT);
 	await until("C15: the change waits again", `!!document.querySelector("[data-pending-agent]")`, 30_000);
 	release(pair, `c15-held-${tag}`);
 	await waitDone(pair, wf, [held], "C15: the second step ends");
-	await until("C15: the open page shows the applied change", `!document.querySelector("[data-pending-agent]") && !document.querySelector('${AGENT} [data-agent-work]') && document.querySelector("${select}").value === "claude"`, 30_000);
+	await until("C15: the open page shows the applied change", `!document.querySelector("[data-pending-agent]") && !document.querySelector('${AGENT} [data-agent-work]') && /Claude Code/.test(document.querySelector('[data-agent-row="agent"]')?.textContent ?? "")`, 30_000);
 	same((await detailOf(pair, wf)).workflow.harness, "claude", "C15: the change was applied when the step ended");
 	await startSteps(pair, wf, [after]);
 	await waitDone(pair, wf, [after], "C15: the step after the change");
 	same(callsOf(pair, wf).filter((c) => c.text.includes("QA-CA-C15 after the change: answer")).map((c) => c.as), ["claude"], "C15: the next step ran on the agent chosen on the page");
 
-	// The keyboard only: Tab reaches the agent, a key moves the choice, Tab reaches Save and Enter applies it. No script focuses anything.
+	// The keyboard only: Tab reaches the row's Change button, Enter opens the editor with the focus in it, a key moves the
+	// choice, Escape closes it and gives the focus back, and Tab then Enter on Save applies the choice. No script focuses anything.
 	await openWorkflow(pair, wf, size);
-	await until("C15: the agents are listed for the keyboard", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 60_000);
-	await tabTo(select, "the agent");
+	await until("C15: the card is drawn for the keyboard", `!!document.querySelector("${changeAgent}")`, 60_000);
+	await tabTo(changeAgent, "the Change button of the agent");
+	await press("Enter");
+	await until("C15: Enter opens the Agent's editor", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 60_000);
+	same(await evaluate(`document.activeElement && document.activeElement.id`), select.slice(1), "C15: the focus is in the editor when it opens");
+	await press("Escape");
+	await until("C15: Escape closes it", `!document.querySelector("${select}")`, 30_000);
+	same(await evaluate(`document.activeElement && document.activeElement.getAttribute("aria-label")`), "Change agent", "C15: and the focus is back on its Change button");
+	await press("Enter");
+	await until("C15: Enter opens it again", `!!document.querySelector("${select}")`, 30_000);
 	await press("End");
 	same(await valueOf(select), "codex", "C15: a key moves the agent to the last one of the list");
-	await tabTo(`${AGENT} button[aria-label="Save agent"]`, "Save");
+	await tabTo(`${AGENT} button[data-agent-save]`, "Save");
 	await shotOf(folder, `c15-${tag}-5-keyboard`, AGENT);
 	await press("Enter");
 	await untilHub(pair, wf, "C15: Enter on Save applies the keyboard's choice", (w) => w.harness === "codex");
 	await noErrors("C15");
 
 	// An older hub (none of the new keys, through the proxy), on a workflow with everything the controls would show: two agents
-	// and a failed step. No control, no error, the controls from before are there, and nothing new is sent.
+	// and a failed step. No card, no error, the model blocks from before are there, and nothing new is sent.
 	const failing = await addStep(pair, wf, `QA-CA-C15 failing [[QA-FAKE id=c15-fail-${tag} fail=1]]`);
 	await startSteps(pair, wf, [failing]);
 	await waitStep(pair, wf, failing, ["failed"], "C15: a failed step for the older hub", 120_000);
@@ -483,7 +539,8 @@ async function c16Page(pair, size, folder) {
 	await click("Retry with another agent: from here on", row2);
 	await untilTrue("C16: the retry from here on ends", async () => (await stepOf(pair, agentWf, second)).status === "done", 120_000);
 	same((await detailOf(pair, agentWf)).workflow.harness, "codex", "C16: the workflow changed to codex");
-	await until("C16: the page shows the new agent and which one ran each step", `document.querySelector("#agent-${agentWf.id}-select")?.value === "codex" && document.querySelector('${row2} [data-step-agent]')?.textContent.trim() === "OpenAI Codex"`, 30_000);
+	await until("C16: the page shows the new agent and which one ran each step", `/OpenAI Codex/.test(document.querySelector('[data-agent-row="agent"]')?.textContent ?? "") && document.querySelector('${row2} [data-step-agent]')?.textContent.trim() === "OpenAI Codex"`, 30_000);
+	check((await rowsOf())[2].value.startsWith("OpenAI Codex"), "C16: the card's Failure recovery row shows the recovery agent the workflow was made with");
 	same(await evaluate(`[...document.querySelectorAll("li[data-step-id]")].map((li) => li.querySelector("[data-step-agent]")?.textContent.trim() ?? null).filter(Boolean)`), [CLAUDE_STEP_LINE, CODEX_STEP_LINE, "OpenAI Codex"], "C16: each step shows its own agent");
 	await noErrors("C16 the retries");
 

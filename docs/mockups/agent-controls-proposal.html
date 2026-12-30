@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent controls · proposal (UI only)</title>
+<style>
+  :root {
+    --gray-50: #f8fafc; --gray-100: #f1f5f9; --gray-200: #e2e8f0; --gray-300: #cbd5e1;
+    --gray-400: #94a3b8; --gray-500: #64748b; --gray-600: #475569; --gray-700: #334155;
+    --gray-900: #0f172a;
+    --accent-50: #eef2ff; --accent-200: #c7d2fe; --accent-600: #4f46e5; --accent-700: #4338ca;
+    --warn-50: #fffbeb; --warn-200: #fde68a; --warn-700: #b45309; --warn-900: #92400e;
+    --radius: 8px; --radius-lg: 14px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans); background: var(--gray-50); color: var(--gray-900); }
+  :focus-visible { outline: 3px solid var(--accent-200); outline-offset: 2px; }
+  button, select { font: inherit; }
+
+  /* Page header with the state switch */
+  .top { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: flex-end;
+         padding: 20px 24px; background: #fff; border-bottom: 1px solid var(--gray-200); }
+  .top h1 { margin: 0 0 4px; font-size: 20px; }
+  .top p { margin: 0; color: var(--gray-500); font-size: 13px; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { min-height: 36px; padding: 0 12px; border: 1px solid var(--gray-300); background: #fff;
+                   border-radius: var(--radius); color: var(--gray-700); font-size: 13px; cursor: pointer; }
+  .states button[aria-pressed="true"] { background: var(--accent-600); border-color: var(--accent-600); color: #fff; }
+
+  /* Two frames: desktop panel and phone */
+  .stage { display: flex; flex-wrap: wrap; gap: 32px; padding: 24px; align-items: flex-start; }
+  .frame { min-width: 0; max-width: 100%; }
+  .frame h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+              letter-spacing: .06em; color: var(--gray-500); }
+  .desk { width: 560px; max-width: 100%; }
+  .phone-wrap { width: 390px; max-width: 100%; }
+  .phone { position: relative; width: 390px; max-width: 100%; height: 680px; overflow: hidden;
+           border: 10px solid var(--gray-900); border-radius: 36px; background: var(--gray-50); }
+  .screen { height: 100%; overflow: auto; padding: 14px 12px; }
+
+  /* The card: one place for the three agent settings */
+  .card { background: #fff; border: 1px solid var(--gray-200); border-radius: var(--radius-lg);
+          box-shadow: 0 1px 3px rgba(15, 23, 42, .06), 0 1px 2px rgba(15, 23, 42, .04); }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+               padding: 14px 16px; border-bottom: 1px solid var(--gray-200); }
+  .card-head h3 { margin: 0; font-size: 15px; }
+  .chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--gray-200);
+          background: var(--gray-100); color: var(--gray-700); }
+  .chip--run { background: var(--warn-50); border-color: var(--warn-200); color: var(--warn-700); }
+
+  .row { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 2px;
+         padding: 14px 16px; border-bottom: 1px solid var(--gray-100); }
+  .row .k { grid-column: 1; grid-row: 1; font-size: 12px; font-weight: 600; color: var(--gray-500); }
+  .row .v { grid-column: 1; grid-row: 2; font-size: 14px; font-weight: 600; color: var(--gray-900); }
+  .row .v code { font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--gray-700); }
+  .row .h { grid-column: 1; grid-row: 3; font-size: 12px; color: var(--gray-500); }
+  .row .h.locked { color: var(--warn-700); }
+  .row button { grid-column: 2; grid-row: 2 / span 2; align-self: center; min-height: 36px; padding: 0 14px;
+                border: 1px solid var(--gray-300); background: #fff; border-radius: var(--radius);
+                color: var(--gray-900); font-size: 13px; cursor: pointer; }
+  .row button:hover:not(:disabled) { background: var(--gray-50); }
+  .row button:disabled { color: var(--gray-400); background: var(--gray-50); cursor: not-allowed; }
+
+  .pending { margin: 12px 16px 0; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center;
+             gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--warn-900);
+             background: var(--warn-50); border: 1px solid var(--warn-200); border-radius: 10px; }
+  .flash { margin: 12px 16px 0; font-size: 13px; color: var(--gray-700); }
+
+  /* The editor: one per row, same parts everywhere */
+  .editor { padding: 16px; display: grid; gap: 14px; border-top: 1px solid var(--gray-200); }
+  .editor h4 { margin: 0; font-size: 14px; }
+  .options { display: grid; gap: 8px; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px 12px; cursor: pointer;
+         border: 1px solid var(--gray-200); border-radius: 10px; }
+  .opt.is-on { border-color: var(--accent-200); background: var(--accent-50); }
+  .opt input { margin: 3px 0 0; width: 18px; height: 18px; accent-color: var(--accent-600); flex: none; }
+  .opt b { display: block; font-size: 14px; font-weight: 600; }
+  .opt small { display: block; margin-top: 2px; font-size: 12px; color: var(--gray-500); }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--gray-600); min-width: 0; }
+  .field select { min-height: 40px; padding: 0 10px; border: 1px solid var(--gray-300); border-radius: var(--radius);
+                  background: #fff; color: var(--gray-900); font-size: 14px; font-weight: 400; }
+  .notice { margin: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid; font-size: 13px; line-height: 1.45; }
+  .notice--info { background: var(--accent-50); border-color: var(--accent-200); color: var(--accent-700); }
+  .notice--muted { background: var(--gray-50); border-color: var(--gray-200); color: var(--gray-600); }
+  .notice--warn { background: var(--warn-50); border-color: var(--warn-200); color: var(--warn-900); }
+  .reason { margin: 0; font-size: 12px; color: var(--gray-500); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn { min-height: 40px; padding: 0 16px; border-radius: var(--radius); border: 1px solid var(--gray-300);
+         background: #fff; color: var(--gray-900); font-size: 14px; cursor: pointer; }
+  .btn--primary { background: var(--accent-600); border-color: var(--accent-600); color: #fff; font-weight: 600; }
+  .btn--primary:hover:not(:disabled) { background: var(--accent-700); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn--link { border: 0; background: none; color: var(--accent-700); font-weight: 600; padding: 0 8px; }
+
+  /* Mobile: the editor is a bottom sheet over the card */
+  .sheet-wrap { position: absolute; inset: 0; background: rgba(15, 23, 42, .35); display: flex; align-items: flex-end; }
+  .sheet { width: 100%; max-height: 88%; overflow: auto; background: #fff; border-radius: 18px 18px 0 0;
+           box-shadow: 0 -8px 24px rgba(15, 23, 42, .18); padding-bottom: 8px; }
+  .sheet .grip { width: 40px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--gray-300); }
+  .sheet .editor { border-top: 0; }
+  .sheet .fields { grid-template-columns: 1fr; }
+  .sheet .actions { position: sticky; bottom: 0; background: #fff; padding: 12px 16px;
+                    border-top: 1px solid var(--gray-200); justify-content: stretch; }
+  .sheet .actions .btn { flex: 1; min-height: 44px; white-space: nowrap; }
+  .phone .row button { min-height: 44px; }
+  .phone .opt { min-height: 48px; }
+
+  /* Notes in Spanish */
+  .notes { margin: 8px 24px 32px; padding: 20px 24px; max-width: 980px; background: #fff;
+           border: 1px solid var(--gray-200); border-radius: var(--radius-lg); }
+  .notes h2 { margin: 0 0 10px; font-size: 16px; }
+  .notes ol { margin: 0; padding-left: 20px; color: var(--gray-700); font-size: 14px; line-height: 1.55; }
+  .notes li + li { margin-top: 6px; }
+  .notes p { color: var(--gray-500); font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>Agent controls · proposal</h1>
+    <p>UI only: same data, same routes, same rules. Desktop panel and a 390 px phone.</p>
+  </div>
+  <nav class="states" aria-label="States to preview">
+    <button type="button" data-action="state" data-state="rest" aria-pressed="true">At rest</button>
+    <button type="button" data-action="state" data-state="switch" aria-pressed="false">Switch agent</button>
+    <button type="button" data-action="state" data-state="same" aria-pressed="false">Same agent</button>
+    <button type="button" data-action="state" data-state="running" aria-pressed="false">Step running</button>
+    <button type="button" data-action="state" data-state="model" aria-pressed="false">Model and effort</button>
+    <button type="button" data-action="state" data-state="recovery" aria-pressed="false">Recovery agent</button>
+  </nav>
+</header>
+
+<main class="stage">
+  <section class="frame" aria-labelledby="desk-title">
+    <h2 id="desk-title">Desktop · workflow page</h2>
+    <div class="desk" id="desk"></div>
+  </section>
+
+  <section class="frame" aria-labelledby="phone-title">
+    <h2 id="phone-title">Mobile · 390 px</h2>
+    <div class="phone-wrap">
+      <div class="phone"><div class="screen" id="phone"></div></div>
+    </div>
+  </section>
+</main>
+
+<section class="notes">
+  <h2>What changes from the current page</h2>
+  <ol>
+    <li><b>One card, three rows:</b> Agent, Model and effort, and Failure recovery. Each row shows what is active and one Change button. The separate Save buttons and the two Model/Effort pairs shown at the same time are gone.</li>
+    <li><b>Model and effort sit in one row</b>, for the current agent. Switching agent saves the agent, its model and its effort with one Save. Choosing the agent already in use turns Save off, with the reason, and points to Model and effort.</li>
+    <li><b>The handoff notice appears only when the agent changes</b>, and says what the new agent receives.</li>
+    <li><b>With a step running</b>, Agent stays available and saves a pending change, shown as "Changes to Codex at the next step" with Cancel. Model and effort and Failure recovery are locked, with the reason written in their row.</li>
+    <li><b>Failure recovery is the third row</b>, and its first option is "Workflow's agent". It uses the same editor as Agent.</li>
+    <li><b>On a 390 px phone</b> the card takes the full width. The editor opens as a sheet from the bottom, with 48 px options and Save and Cancel fixed at the foot, 44 px high.</li>
+    <li><b>Keyboard:</b> every option is a radio with its label, focus is visible everywhere, and Escape closes the editor.</li>
+  </ol>
+  <p>The buttons at the top show each state. Change, Save and Cancel work inside the mockup, so the whole flow can be tried. The agent, model and effort lists here are sample data; the page takes them from GET /api/runners.</p>
+</section>
+
+<script>
+  const AGENTS = {
+    claude:  { name: 'Claude Code',    models: ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'], levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    codex:   { name: 'Codex',          models: ['gpt-5.3-codex'], levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    cursor:  { name: 'Cursor Agent',   models: ['claude-opus-4-8[effort=high]'], levels: [] },
+    copilot: { name: 'GitHub Copilot', models: ['gpt-5.3-codex', 'claude-sonnet-5-6'], levels: ['low', 'medium', 'high', 'xhigh'] },
+  };
+
+  const BASE = {
+    current: { agent: 'claude', model: 'claude-haiku-5-5', effort: 'xhigh' },
+    recovery: { agent: null, model: 'claude-opus-5-6', effort: 'xhigh' },
+    running: null,            // name of the step that runs, or null
+    pending: null,            // an agent change waiting for the running step
+    editor: null,             // { kind: 'agent' | 'model' | 'recovery', draft: {...} }
+    flash: null,
+  };
+
+  const PRESETS = {
+    rest: BASE,
+    switch: { ...BASE, editor: { kind: 'agent', draft: { agent: 'codex', model: 'gpt-5.3-codex', effort: 'high' } } },
+    same: { ...BASE, editor: { kind: 'agent', draft: { agent: 'claude', model: 'claude-haiku-5-5', effort: 'xhigh' } } },
+    running: { ...BASE, running: 'Step 5 · Development D2', pending: { agent: 'codex', model: 'gpt-5.3-codex', effort: 'high' } },
+    model: { ...BASE, editor: { kind: 'model', draft: { model: 'claude-opus-5-6', effort: 'high' } } },
+    recovery: { ...BASE, editor: { kind: 'recovery', draft: { agent: '', model: 'claude-opus-5-6', effort: 'xhigh' } } },
+  };
+
+  const desk = document.getElementById('desk');
+  const phone = document.getElementById('phone');
+  let S = clone(PRESETS.rest);
+  let focusVariant = null;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function agentName(id) { return id ? AGENTS[id].name : "Workflow's agent"; }
+  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  function radio(key, name, value, checked, title, sub) {
+    return `<label class="opt${checked ? ' is-on' : ''}">
+      <input type="radio" name="${name}" value="${esc(value)}" data-key="${key}" data-field="${name}" ${checked ? 'checked' : ''}>
+      <span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>`;
+  }
+
+  function select(key, field, label, options, value) {
+    return `<label class="field"><span>${label}</span>
+      <select data-key="${key}" data-field="${field}">
+        ${options.map((o) => `<option value="${esc(o)}"${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+      </select></label>`;
+  }
+
+  // The rows of the card: what is active now, and the one button to change it.
+  function rows() {
+    const cur = S.current;
+    const rec = S.recovery;
+    const locked = !!S.running;
+    return `
+      <div class="row">
+        <span class="k">Agent</span>
+        <span class="v">${esc(AGENTS[cur.agent].name)}</span>
+        <span class="h">Runs every step. A change starts a new conversation with a handoff.</span>
+        <button type="button" data-action="open" data-kind="agent">Change</button>
+      </div>
+      <div class="row">
+        <span class="k">Model and effort</span>
+        <span class="v"><code>${esc(cur.model)}</code> · ${esc(cur.effort || 'CLI default')}</span>
+        <span class="h${locked ? ' locked' : ''}">${locked ? 'Locked while a step runs.' : 'Applies from the next step.'}</span>
+        <button type="button" data-action="open" data-kind="model"${locked ? ' disabled' : ''}>Change</button>
+      </div>
+      <div class="row">
+        <span class="k">Failure recovery</span>
+        <span class="v">${esc(agentName(rec.agent))} · <code>${esc(rec.model)}</code> · ${esc(rec.effort)}</span>
+        <span class="h${locked ? ' locked' : ''}">${locked ? 'Locked while a step runs.' : 'Used when a step fails for good. It relaunches the workflow.'}</span>
+        <button type="button" data-action="open" data-kind="recovery"${locked ? ' disabled' : ''}>Change</button>
+      </div>`;
+  }
+
+  // The editor for the open row. The same parts in the card (desktop) and in the sheet (mobile).
+  function editor(v) {
+    const e = S.editor;
+    if (!e) return '';
+    const d = e.draft;
+
+    if (e.kind === 'agent') {
+      const same = d.agent === S.current.agent;
+      const picked = AGENTS[d.agent];
+      const notice = same
+        ? `<p class="notice notice--muted">This is the current agent. To change only its model or effort, use Model and effort.</p>`
+        : `<p class="notice notice--info">New conversation with a handoff: ${esc(picked.name)} gets the workflow's context and the work done so far, not the ${esc(AGENTS[S.current.agent].name)} conversation.</p>`
+          + (S.running ? `<p class="notice notice--warn">A step is running. The change applies at the next step.</p>` : '')
+          + (d.agent === 'cursor' ? `<p class="notice notice--muted">Cursor Agent has no effort list: its effort goes inside the model id, for example claude-opus-4-8[effort=high].</p>` : '');
+      const options = Object.keys(AGENTS).map((id) =>
+        radio(`${v}:agent:${id}`, 'agent', id, d.agent === id, AGENTS[id].name,
+              id === S.current.agent ? 'Current agent' : (id === 'cursor' ? 'Effort goes in the model id' : 'New conversation, with a handoff'))).join('');
+      const fields = same ? '' : `<div class="fields">
+          ${select(`${v}:model`, 'model', 'Model', picked.models, d.model)}
+          ${picked.levels.length ? select(`${v}:effort`, 'effort', 'Effort', picked.levels, d.effort) : ''}
+        </div>`;
+      const saveLabel = same ? 'Save' : `Switch to ${picked.name}`;
+      return `<div class="editor" data-editor="agent">
+        <h4>Change agent</h4>
+        <div class="options">${options}</div>
+        ${fields}
+        ${notice}
+        <div class="actions">
+          ${same ? '' : ''}
+          <button type="button" class="btn" data-action="close">Cancel</button>
+          <button type="button" class="btn btn--primary" data-action="save"${same ? ' disabled' : ''}>${esc(saveLabel)}</button>
+        </div>
+        ${same ? '<p class="reason">Save is off: the agent is already this one.</p>' : ''}
+      </div>`;
+    }
+
+    if (e.kind === 'model') {
+      const agent = AGENTS[S.current.agent];
+      return `<div class="editor" data-editor="model">
+        <h4>Model and effort · ${esc(agent.name)}</h4>
+        <div class="fields">
+          ${select(`${v}:model`, 'model', 'Model', agent.models, d.model)}
+          ${agent.levels.length ? select(`${v}:effort`, 'effort', 'Effort', agent.levels, d.effort) : ''}
+        </div>
+        <p class="notice notice--muted">Applies from the next step. This workflow already has a session, and some CLIs keep the model of that session when they resume.</p>
+        <div class="actions">
+          <button type="button" class="btn" data-action="close">Cancel</button>
+          <button type="button" class="btn btn--primary" data-action="save">Save model and effort</button>
+        </div>
+      </div>`;
+    }
+
+    // recovery
+    const eff = AGENTS[d.agent] || AGENTS[S.current.agent];
+    const options = [radio(`${v}:recovery:`, 'agent', '', d.agent === '', "Workflow's agent", 'Same agent as the workflow')]
+      .concat(Object.keys(AGENTS).map((id) => radio(`${v}:recovery:${id}`, 'agent', id, d.agent === id, AGENTS[id].name, ''))).join('');
+    return `<div class="editor" data-editor="recovery">
+      <h4>Failure recovery agent</h4>
+      <div class="options">${options}</div>
+      <div class="fields">
+        ${select(`${v}:rmodel`, 'model', 'Model', eff.models, d.model)}
+        ${eff.levels.length ? select(`${v}:reffort`, 'effort', 'Effort', eff.levels, d.effort) : ''}
+      </div>
+      <p class="notice notice--muted">Runs only when a step fails for good, and relaunches the workflow. It uses this workflow's permission mode and sandbox.</p>
+      <div class="actions">
+        <button type="button" class="btn" data-action="close">Cancel</button>
+        <button type="button" class="btn btn--primary" data-action="save">Save recovery agent</button>
+      </div>
+    </div>`;
+  }
+
+  // The card as one frame shows it. In the desktop frame the editor is inside the card; on the phone it is a sheet.
+  function card(v) {
+    const head = `<div class="card-head">
+        <h3>Agent</h3>
+        <span class="chip${S.running ? ' chip--run' : ''}">${S.running ? 'Step running' : 'Idle'}</span>
+      </div>`;
+    const running = S.running ? `<p class="flash" style="margin-top:10px">Running: ${esc(S.running)}</p>` : '';
+    const pending = S.pending
+      ? `<div class="pending" role="status">
+          <span>Changes to ${esc(AGENTS[S.pending.agent].name)} at the next step.</span>
+          <button type="button" class="btn btn--link" data-action="cancel-pending">Cancel</button>
+        </div>` : '';
+    const flash = S.flash ? `<p class="flash" role="status">${esc(S.flash)}</p>` : '';
+    const inline = v === 'desk' ? editor('desk') : '';
+    return `<div class="card">${head}${running}${pending}${flash}${rows()}${inline}</div>`;
+  }
+
+  function sheet() {
+    if (!S.editor) return '';
+    return `<div class="sheet-wrap"><div class="sheet" role="dialog" aria-modal="true" aria-label="Edit">
+      <div class="grip"></div>${editor('phone')}</div></div>`;
+  }
+
+  function render() {
+    const active = document.activeElement;
+    const key = active && active.dataset ? active.dataset.key : null;
+    desk.innerHTML = card('desk');
+    phone.innerHTML = `<div class="screen">${card('phone')}</div>${sheet()}`;
+    if (key) {
+      const el = [...document.querySelectorAll('[data-key]')].find((n) => n.dataset.key === key);
+      if (el) el.focus();
+    }
+    if (focusVariant) {
+      const root = focusVariant === 'phone' ? phone : desk;
+      const first = root.querySelector('[data-editor] input, [data-editor] select, [data-editor] button');
+      if (first) first.focus();
+      focusVariant = null;
+    }
+  }
+
+  function setState(name) {
+    S = clone(PRESETS[name]);
+    document.querySelectorAll('[data-action="state"]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.state === name)));
+    render();
+  }
+
+  function open(kind, variant) {
+    if (kind === 'agent') {
+      const base = S.pending || S.current;
+      S.editor = { kind, draft: { agent: base.agent, model: base.model, effort: base.effort } };
+    } else if (kind === 'model') {
+      S.editor = { kind, draft: { model: S.current.model, effort: S.current.effort } };
+    } else {
+      S.editor = { kind, draft: { agent: S.recovery.agent || '', model: S.recovery.model, effort: S.recovery.effort } };
+    }
+    S.flash = null;
+    focusVariant = variant;
+    render();
+  }
+
+  function save() {
+    const e = S.editor;
+    if (!e) return;
+    if (e.kind === 'agent') {
+      if (e.draft.agent === S.current.agent) return;
+      const name = AGENTS[e.draft.agent].name;
+      if (S.running) {
+        S.pending = { ...e.draft };
+        S.flash = `Changes to ${name} at the next step.`;
+      } else {
+        S.current = { ...e.draft };
+        S.pending = null;
+        S.flash = `Saved. The next step runs on ${name} in a new conversation, with a handoff.`;
+      }
+    } else if (e.kind === 'model') {
+      S.current.model = e.draft.model;
+      S.current.effort = e.draft.effort;
+      S.flash = 'Saved. Applies from the next step.';
+    } else {
+      S.recovery = { agent: e.draft.agent || null, model: e.draft.model, effort: e.draft.effort };
+      S.flash = 'Saved. Failure recovery uses this agent from its next run.';
+    }
+    S.editor = null;
+    render();
+  }
+
+  document.addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-action]');
+    if (!t || t.disabled) return;
+    const variant = ev.target.closest('#phone') ? 'phone' : 'desk';
+    switch (t.dataset.action) {
+      case 'state': return setState(t.dataset.state);
+      case 'open': return open(t.dataset.kind, variant);
+      case 'close': S.editor = null; return render();
+      case 'save': return save();
+      case 'cancel-pending': S.pending = null; S.flash = 'Pending change cancelled. The workflow keeps its agent.'; return render();
+    }
+  });
+
+  document.addEventListener('change', (ev) => {
+    const t = ev.target;
+    if (!t.dataset || !t.dataset.field || !S.editor) return;
+    const d = S.editor.draft;
+    d[t.dataset.field] = t.value;
+    if (t.dataset.field === 'agent') {
+      const next = AGENTS[t.value] || AGENTS[S.current.agent];
+      if (t.value !== '') {
+        d.model = next.models[0];
+        d.effort = next.levels.includes('high') ? 'high' : (next.levels[0] || '');
+      }
+    }
+    focusVariant = null;
+    render();
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && S.editor) { S.editor = null; render(); }
+  });
+
+  render();
+</script>
+</body>
+</html>

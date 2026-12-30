@@ -19,16 +19,16 @@ import type {
 } from "../api/types.ts";
 import { OVERRIDABLE_WORKFLOW_STATUSES, startActionFor } from "../api/types.ts";
 import type { RetryStepWithAgentInput } from "../api/client.ts";
-import { AgentFact } from "../components/AgentFact.tsx";
+import { AgentCard } from "../components/AgentCard.tsx";
 import {
 	missingPermissionText,
 	stepAgentLine,
 	stepAgentsShown,
 	type AgentDraft,
 	type RetryScope,
-	workflowHasAgentChange,
 	workflowHasRecoveryAgent,
 } from "../lib/agent.ts";
+import { agentCardShown } from "../lib/agent-controls.ts";
 import { ArchivedBadge, Badge, ScheduleBadge } from "../components/Badge.tsx";
 import { MissedOnceActions } from "../components/MissedOnceActions.tsx";
 import { CollapsibleSection } from "../components/CollapsibleSection.tsx";
@@ -716,58 +716,50 @@ export function WorkflowDetail({
 					onSave={onSaveTargetLink}
 				/>
 
-				<WorkflowModelFact
-					className={styles.modelBlock}
-					workflow={workflow}
-					locked={steps.some((step) => step.status === "running" || step.status === "queued")}
-					disabled={busy || !canManage}
-					disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
-					onSave={onSaveModel}
-					onSaveEffort={onSaveEffort}
-				/>
-
-				{/* The recovery's model and level are the Failure recovery agent block's, below, on a hub that has it (`recoveryRunner`). */}
-				{!workflowHasRecoveryAgent(workflow) && (
-					<WorkflowModelFact
-						className={styles.modelBlock}
-						kind="recovery"
-						workflow={workflow}
-						locked={
-							workflow.status === "recovering" ||
-							steps.some((step) => step.status === "running" || step.status === "queued")
-						}
-						disabled={busy || !canManage}
-						disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
-						onSave={onSaveRecoveryModel}
-						onSaveEffort={onSaveRecoveryEffort}
-					/>
-				)}
-
-				{/* The Agent: its agent, model and effort, saved together. Drawn only on a hub that says so (`agentChange`). */}
-				{workflowHasAgentChange(workflow) && (
-					<AgentFact
+				{agentCardShown(workflow) ? (
+					<AgentCard
 						className={styles.modelBlock}
 						workflow={workflow}
-						locked={steps.some((step) => step.status === "running" || step.status === "queued")}
+						activity={{
+							stepRunning: steps.some((step) => step.status === "running" || step.status === "queued"),
+							recovering: workflow.status === "recovering",
+						}}
 						permission={agentReason}
-						onSave={onSetWorkflowAgent}
-						onCancel={onCancelWorkflowAgent}
+						busy={busy}
+						onSetAgent={onSetWorkflowAgent}
+						onCancelAgent={onCancelWorkflowAgent}
+						onSaveRecovery={onSaveRecoveryAgent}
+						onSaveModel={onSaveModel}
+						onSaveEffort={onSaveEffort}
 					/>
-				)}
-
-				{/* The Failure recovery's agent, with its model and effort. Drawn only on a hub that says so (`recoveryRunner`). */}
-				{workflowHasRecoveryAgent(workflow) && (
-					<AgentFact
-						className={styles.modelBlock}
-						kind="recovery"
-						workflow={workflow}
-						locked={
-							workflow.status === "recovering" ||
-							steps.some((step) => step.status === "running" || step.status === "queued")
-						}
-						permission={agentReason}
-						onSave={onSaveRecoveryAgent}
-					/>
+				) : (
+					// An older hub has no agent controls: its model and its recovery's model and level are drawn as they were.
+					<>
+						<WorkflowModelFact
+							className={styles.modelBlock}
+							workflow={workflow}
+							locked={steps.some((step) => step.status === "running" || step.status === "queued")}
+							disabled={busy || !canManage}
+							disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
+							onSave={onSaveModel}
+							onSaveEffort={onSaveEffort}
+						/>
+						{!workflowHasRecoveryAgent(workflow) && (
+							<WorkflowModelFact
+								className={styles.modelBlock}
+								kind="recovery"
+								workflow={workflow}
+								locked={
+									workflow.status === "recovering" ||
+									steps.some((step) => step.status === "running" || step.status === "queued")
+								}
+								disabled={busy || !canManage}
+								disabledTitle={canManage ? undefined : requires("client.workflows.manage")}
+								onSave={onSaveRecoveryModel}
+								onSaveEffort={onSaveRecoveryEffort}
+							/>
+						)}
+					</>
 				)}
 
 				{workflow.sandbox === "docker" && (
