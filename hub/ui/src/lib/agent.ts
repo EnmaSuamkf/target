@@ -249,7 +249,7 @@ export function agentControlView(input: {
 
 /** The line that replaces the Agent's status while a change waits (contract B1): the new agent, named as it is. */
 export function pendingAgentLine(change: AgentChange): string {
-	return `Changes to ${change.runner} at the next step`;
+	return `Changes to ${runnerLabel(change.runner)} at the next step`;
 }
 
 /** The line after an answer that applied the change at once. */

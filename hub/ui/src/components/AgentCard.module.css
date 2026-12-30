@@ -154,6 +154,56 @@
 	grid-column: 1 / -1;
 }
 
+/* The agent choices: one radio per agent, its name and a second line (the mockup's options). */
+.options {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.options legend {
+	padding: 0;
+	margin-bottom: var(--space-1);
+}
+
+.option {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	min-height: 40px;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+	min-width: 0;
+}
+
+.optionOn {
+	border-color: var(--accent-200);
+	background: var(--accent-50);
+}
+
+.option input {
+	flex: none;
+	margin: 3px 0 0;
+}
+
+.optionText {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: var(--text-sm);
+}
+
+.optionText small {
+	font-size: var(--text-xs);
+	color: var(--text-subtle);
+}
+
 .label {
 	font-size: var(--text-xs);
 	color: var(--text-subtle);
@@ -174,8 +224,11 @@
 	overflow-wrap: anywhere;
 }
 
+/* The foot of the sheet: it takes the whole width, so Save and Cancel are in line with the fields above them. */
 .footer {
 	display: grid;
+	flex: 1 1 100%;
+	width: 100%;
 	gap: var(--space-2);
 	min-width: 0;
 }
@@ -205,6 +258,10 @@
 
 	.change {
 		min-height: 44px;
+	}
+
+	.option {
+		min-height: 48px;
 	}
 
 	.actions {

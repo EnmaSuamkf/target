@@ -52,7 +52,7 @@ export function activityOf(workflow: Pick<Workflow, "status">): Activity {
 /** The fields of a workflow's answer the card reads. */
 export type AgentCardWorkflow = Pick<
 	Workflow,
-	"harness" | "model" | "effort" | "agentChange" | "recoveryRunner" | "recoveryModel" | "recoveryEffort"
+	"harness" | "model" | "effort" | "agentChange" | "recoveryRunner" | "recoveryModel" | "recoveryEffort" | "lastSessionId"
 >;
 
 /** The three rows of the card, in the order the mockup shows them. */
@@ -73,7 +73,9 @@ const RECOVERY_LOCKED = "Locked while a step or a recovery runs.";
 /** Why the Model and effort editor's Save and fields are off while a step runs. */
 export const MODEL_EFFORT_LOCKED_REASON = "A step is running. Model and effort change once it finishes.";
 /** The note under the Model and effort editor: the change applies from the next step. */
-export const MODEL_EFFORT_NOTICE =
+export const MODEL_EFFORT_NOTICE = "Applies from the next step.";
+/** The same note for a workflow that already has a session: some CLIs keep the session's model when they resume. */
+export const MODEL_EFFORT_SESSION_NOTICE =
 	"Applies from the next step. This workflow already has a session, and some CLIs keep the model of that session when they resume.";
 const NOTHING_TO_SAVE = "Nothing to save.";
 
@@ -187,12 +189,19 @@ export interface PickerOption {
 	label: string;
 }
 
-/** An agent choice as a picker shows it; `text` says "(not installed)" where the agent is not on this host. */
+/** An agent choice as a picker shows it; `text` says "(not installed)" where the agent is not on this host, and `note` is the line beside it. */
 export interface AgentOption {
 	value: string;
 	text: string;
 	installed: boolean;
+	note: string | null;
 }
+
+/** The notes beside the choices of the Agent and the Failure recovery (docs/mockups/agent-controls-proposal.html). */
+export const CURRENT_AGENT_NOTE = "Current agent";
+export const EFFORT_IN_MODEL_ID_NOTE = "Effort goes in the model id";
+export const HANDOFF_NOTE = "New conversation, with a handoff";
+export const WORKFLOW_AGENT_NOTE = "Same agent as the workflow";
 
 /** What sits beside a model picker for an agent: nothing, the line that says its effort goes in the model id, or a picker. */
 export type EffortPanel = { kind: "none" } | { kind: "explain"; text: string } | { kind: "picker"; options: PickerOption[] };
@@ -203,18 +212,38 @@ export interface Gate {
 	reason: string | null;
 }
 
-function toAgentOption(choice: AgentChoice): AgentOption {
-	return { value: choice.value, text: agentChoiceText(choice), installed: choice.installed };
+function toAgentOption(choice: AgentChoice, note: string | null): AgentOption {
+	return { value: choice.value, text: agentChoiceText(choice), installed: choice.installed, note };
+}
+
+/** The note of an agent's choice: the current one; an agent that takes its effort in the model id; any other one is a handoff. */
+function agentNote(value: string, current: string | null, runners: readonly RunnerAvailability[]): string {
+	if (value === current) return CURRENT_AGENT_NOTE;
+	const levels = effortLevels(runners, value);
+	return levels !== null && levels.length === 0 ? EFFORT_IN_MODEL_ID_NOTE : HANDOFF_NOTE;
 }
 
 /** The agents to choose from, in the hub's order, from GET /api/runners. Nothing is listed here. */
-export function agentOptions(runners: readonly RunnerAvailability[]): AgentOption[] {
-	return agentChoices(runners).map(toAgentOption);
+export function agentOptions(runners: readonly RunnerAvailability[], current: string | null = null): AgentOption[] {
+	return agentChoices(runners).map((choice) => toAgentOption(choice, agentNote(choice.value, current, runners)));
 }
 
 /** The Failure recovery's agents: "Workflow's agent" first (value ""), then the agents the hub lists. */
 export function recoveryAgentOptions(runners: readonly RunnerAvailability[]): AgentOption[] {
-	return recoveryAgentChoices(runners).map(toAgentOption);
+	return recoveryAgentChoices(runners).map((choice) => toAgentOption(choice, choice.value === "" ? WORKFLOW_AGENT_NOTE : null));
+}
+
+/** The heading of an editor as the operator reads it: the Model and effort names the agent its models and levels belong to. */
+export function editorTitle(kind: AgentRowKey, harness: string | null | undefined): string {
+	if (kind === "agent") return "Change agent";
+	if (kind === "modelEffort") return `Model and effort · ${agentName(harness)}`;
+	return "Failure recovery agent";
+}
+
+/** The draft an Agent editor opens with: the change waiting for the work in flight when there is one, else the workflow's own. */
+export function openingAgentDraft(workflow: AgentCardWorkflow): AgentDraft {
+	const change = workflow.agentChange;
+	return change ? { runner: change.runner, model: change.model ?? "", effort: change.effort ?? "" } : agentDraftOf(workflow);
 }
 
 /** The models GET /api/runners?models=1 lists for `runner`, in its order; null when not loaded or the agent is unknown. */
@@ -285,6 +314,8 @@ export interface EditorInput {
 
 export interface AgentEditorView {
 	agents: AgentOption[];
+	/** Whether the draft names another agent than the workflow's: the fields and the handoff notice are for that case only. */
+	changed: boolean;
 	/** The models of the agent the draft names; null until the hub lists them. */
 	models: PickerOption[] | null;
 	effort: EffortPanel;
@@ -313,7 +344,8 @@ export function agentEditorView(input: EditorInput & { draft: AgentDraft }): Age
 	});
 	const changed = isAgentChange(draft, current);
 	return {
-		agents: agentOptions(runners),
+		agents: agentOptions(runners, current),
+		changed,
 		models: modelOptions(modelsOf(runners, draft.runner), draft.model),
 		effort: effortPanel(effortLevels(runners, draft.runner), draft.runner, draft.effort),
 		fields: { disabled: view.fieldsReason !== null, reason: view.fieldsReason },
@@ -351,7 +383,7 @@ export function modelEffortEditorView(input: EditorInput & { draft: Pick<AgentDr
 		models: modelOptions(modelsOf(runners, stored.runner), draft.model),
 		effort: effortPanel(effortLevels(runners, stored.runner), stored.runner, draft.effort),
 		fields: { disabled: fieldsReason !== null, reason: fieldsReason },
-		notice: MODEL_EFFORT_NOTICE,
+		notice: workflow.lastSessionId ? MODEL_EFFORT_SESSION_NOTICE : MODEL_EFFORT_NOTICE,
 		save: {
 			label: "Save model and effort",
 			disabled: fieldsReason !== null || unchanged,

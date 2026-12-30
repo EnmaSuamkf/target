@@ -47,10 +47,12 @@ const {
 	MODEL_EFFORT_LOCKED_REASON,
 	MODEL_EFFORT_NOTICE,
 	modelEffortChanges,
+	editorTitle,
 	modelChoices,
 	modelEffortEditorView,
 	modelOptions,
 	modelsOf,
+	openingAgentDraft,
 	recoveryAgentOptions,
 	recoveryAgentRequest,
 	recoveryEditorView,
@@ -205,7 +207,7 @@ test("while a request runs, no Change starts another one", () => {
 test("a change waiting for the work in flight shows its line and a Cancel, and no change shows neither", () => {
 	const waiting = { runner: "codex", model: null, effort: null, requestedAt: "2026-12-30T10:00:00.000Z" };
 	assert.deepEqual(cardWith({ agentChange: waiting }, RUNNING).pending, {
-		line: "Changes to codex at the next step",
+		line: "Changes to OpenAI Codex at the next step",
 		cancel: { disabled: false, reason: null },
 	});
 	assert.deepEqual(cardWith({ agentChange: waiting }, RUNNING, { agent: MANAGE }).pending?.cancel, { disabled: true, reason: MANAGE });
@@ -229,17 +231,17 @@ test("the activity comes from the status: a step runs on running, a recovery on 
 test("the Agent editor lists the agents the hub gives, in its order, and names those not installed here", () => {
 	const view = agentEditorView({ ...editor(), draft: { runner: "claude", model: "claude-haiku-5-5", effort: "xhigh" } });
 	assert.deepEqual(view.agents, [
-		{ value: "claude", text: "Claude Code", installed: true },
-		{ value: "codex", text: "OpenAI Codex", installed: true },
-		{ value: "cursor", text: "Cursor Agent (not installed)", installed: false },
+		{ value: "claude", text: "Claude Code", installed: true, note: "Current agent" },
+		{ value: "codex", text: "OpenAI Codex", installed: true, note: "New conversation, with a handoff" },
+		{ value: "cursor", text: "Cursor Agent (not installed)", installed: false, note: "Effort goes in the model id" },
 	]);
 	// The list is the hub's: an agent it adds is an option too, whatever its name.
 	assert.equal(agentOptions([...RUNNERS, { id: "free-code", installed: true, efforts: [] }]).at(-1)?.value, "free-code");
 	assert.deepEqual(
 		recoveryAgentOptions(RUNNERS).slice(0, 2),
 		[
-			{ value: "", text: "Workflow's agent", installed: true },
-			{ value: "claude", text: "Claude Code", installed: true },
+			{ value: "", text: "Workflow's agent", installed: true, note: "Same agent as the workflow" },
+			{ value: "claude", text: "Claude Code", installed: true, note: null },
 		],
 	);
 });
@@ -488,6 +490,46 @@ test("the runners answer carries the models a list has loaded, and keeps the oth
 	assert.deepEqual(merged.find((r) => r.id === "claude")?.models, RUNNERS[0]?.models, "an agent not listed keeps its own");
 	assert.deepEqual(runnersWithModels(RUNNERS, null), RUNNERS, "nothing listed: the answer as it is");
 	assert.equal(modelsOf(runnersWithModels(RUNNERS, { cursor: [] }), "cursor")?.length, 0, "a listed agent with no model lists none");
+});
+
+test("the notes beside the choices: the current agent, an agent that takes its effort in the model id, a handoff, and Workflow's agent", () => {
+	assert.deepEqual(agentOptions(RUNNERS, "codex").map((option) => option.note), ["New conversation, with a handoff", "Current agent", "Effort goes in the model id"]);
+	assert.equal(agentOptions(RUNNERS, "codex")[1]?.note, "Current agent");
+	assert.equal(agentOptions(RUNNERS)[0]?.note, "New conversation, with a handoff", "with no current agent, nothing is current");
+	assert.equal(agentOptions([{ id: "codex", installed: true }], "claude")[0]?.note, "New conversation, with a handoff", "an agent whose levels are not listed is a handoff");
+	assert.deepEqual(recoveryAgentOptions(RUNNERS).map((option) => option.note), ["Same agent as the workflow", null, null, null]);
+});
+
+test("the editor's title is the mockup's: the Model and effort names its agent", () => {
+	assert.equal(editorTitle("agent", "claude"), "Change agent");
+	assert.equal(editorTitle("modelEffort", "codex"), "Model and effort · OpenAI Codex");
+	assert.equal(editorTitle("modelEffort", null), "Model and effort · —");
+	assert.equal(editorTitle("recovery", "claude"), "Failure recovery agent");
+});
+
+test("an Agent editor opens on the change waiting for the work in flight, and on the workflow's agent otherwise", () => {
+	const waiting = { runner: "codex", model: "gpt-5.3-codex", effort: null, requestedAt: "t" };
+	assert.deepEqual(openingAgentDraft(workflow({ agentChange: waiting })), { runner: "codex", model: "gpt-5.3-codex", effort: "" });
+	assert.deepEqual(openingAgentDraft(workflow()), { runner: "claude", model: "claude-haiku-5-5", effort: "xhigh" });
+});
+
+test("the Model and effort note says the change applies from the next step; a session adds that the CLI may keep its model", () => {
+	const view = modelEffortEditorView({ ...editor(), draft: { model: "claude-opus-5-6", effort: "high" } });
+	assert.equal(view.notice, "Applies from the next step.", "a workflow with no session says only that");
+	const withSession = modelEffortEditorView({ ...editor({ workflow: workflow({ lastSessionId: "s-1" }) }), draft: { model: "claude-opus-5-6", effort: "high" } });
+	assert.match(withSession.notice, /already has a session/);
+});
+
+test("the Agent editor draws its fields and the handoff notice only for another agent", () => {
+	const same = agentEditorView({ ...editor(), draft: { runner: "claude", model: "claude-haiku-5-5", effort: "xhigh" } });
+	assert.equal(same.changed, false);
+	const other = agentEditorView({ ...editor(), draft: { runner: "codex", model: "", effort: "" } });
+	assert.equal(other.changed, true);
+});
+
+test("the model hint: a switched agent says its CLI default is used until a list is loaded, and the saved value is kept otherwise", () => {
+	// The editor's hint is the component's; the lib's rule it reads is that a switched model is cleared until the list lands.
+	assert.deepEqual(draftAfterPick({ runner: "claude", model: "claude-haiku-5-5", effort: "" }, "codex", [{ id: "codex", installed: true }], "claude"), { runner: "codex", model: "", effort: "" });
 });
 
 test("effortPanel of an agent with no levels list is nothing, and of an empty list is the explanation", () => {

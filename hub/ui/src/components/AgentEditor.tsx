@@ -7,29 +7,26 @@ import {
 	type AgentRowKey,
 	agentEditorView,
 	draftAfterPick,
+	editorTitle,
 	modelChoices,
 	modelEffortEditorView,
 	modelsOf,
+	openingAgentDraft,
 	recoveryEditorView,
 	runnersWithModels,
 } from "../lib/agent-controls.ts";
 import { Modal } from "./Modal.tsx";
 import styles from "./AgentCard.module.css";
 
-/** The heading of each editor, as the operator reads it when it opens. */
-const EDITOR_TITLE: Record<AgentRowKey, string> = {
-	agent: "Change agent",
-	modelEffort: "Change model and effort",
-	recovery: "Change failure recovery",
-};
-
 /**
- * One row's editor: the Agent, the Model and effort, or the Failure recovery agent (AgentCard's Change button opens it).
+ * One row's editor: the Agent (its agent as radio options, then its model and effort when it changes), the Model and effort,
+ * or the Failure recovery agent (the same radio options, with "Workflow's agent" first). AgentCard's Change button opens it.
  *
- * It is drawn inline under the card's rows from 640 px, and as a bottom sheet (the Modal) below that. Its draft is set when
- * it opens and then follows the workflow's stored values only while the operator has not changed it (`draftAfterStoredChange`),
- * so the page's two-second refresh never resets what is being typed. Save runs the row's request once; a second press while it
- * runs does nothing. A refused Save keeps the editor open with the server's text next to it. Save and Cancel are the foot.
+ * It is drawn inline under the card's rows from 640 px, and as a bottom sheet (the Modal) below that. Its draft is set when it
+ * opens (the change waiting for the work in flight, when there is one) and then follows the workflow's stored values only while
+ * the operator has not changed it (`draftAfterStoredChange`), so the page's two-second refresh never resets what is typed.
+ * Save runs the row's request once; while it runs Cancel and Escape do nothing, so the answer always finds its editor. A refused
+ * Save keeps the editor open with the server's text next to it, and the focus goes back to Save.
  */
 export function AgentEditor({
 	kind,
@@ -53,7 +50,7 @@ export function AgentEditor({
 	onClose: () => void;
 }): React.JSX.Element {
 	const stored = kind === "recovery" ? recoveryDraftOf(workflow) : agentDraftOf(workflow);
-	const [draft, setDraft] = useState<AgentDraft>(stored);
+	const [draft, setDraft] = useState<AgentDraft>(() => (kind === "agent" ? openingAgentDraft(workflow) : stored));
 	// The models the operator listed ("List models" reads each CLI's config, so it is never done on its own).
 	const [listed, setListed] = useState<Partial<Record<string, RunnerModel[]>> | null>(null);
 	const [listing, setListing] = useState(false);
@@ -63,6 +60,7 @@ export function AgentEditor({
 	const busy = useRef(false);
 	const listRequest = useRef(0);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const saveRef = useRef<HTMLButtonElement>(null);
 	const lastStored = useRef<AgentDraft>(stored);
 	const { runner: storedRunner, model: storedModel, effort: storedEffort } = stored;
 
@@ -76,12 +74,38 @@ export function AgentEditor({
 		setDraft((current) => draftAfterStoredChange(current, previous, next));
 	}, [storedRunner, storedModel, storedEffort]);
 
-	// Focus moves into the editor when it opens: its first control (the sheet's close button comes before it otherwise).
+	// Focus moves into the editor when it opens: the checked agent (or the first control), not the sheet's close button.
 	useEffect(() => {
-		bodyRef.current?.querySelector<HTMLElement>("select:not([disabled]), button:not([disabled])")?.focus();
+		const root = bodyRef.current;
+		const target =
+			root?.querySelector<HTMLElement>("input[type=radio]:checked:not([disabled])") ??
+			root?.querySelector<HTMLElement>("select:not([disabled]), input:not([disabled]), button:not([disabled])");
+		target?.focus();
 		// Once per open: a refresh that re-renders the editor must not move the focus.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
+
+	// After a refused save the focus goes back to Save: the button was off while the request ran, and the focus left with it.
+	useEffect(() => {
+		if (error) saveRef.current?.focus();
+	}, [error]);
+
+	// Closing is refused while a save runs: its answer must find this editor to show its error.
+	const requestClose = (): void => {
+		if (!busy.current) onClose();
+	};
+	const closeRef = useRef(requestClose);
+	closeRef.current = requestClose;
+
+	// Escape closes the inline editor wherever the focus is, as the mockup does. The sheet's dialog handles Escape itself.
+	useEffect(() => {
+		if (placement !== "inline") return;
+		const onKey = (ev: KeyboardEvent): void => {
+			if (ev.key === "Escape") closeRef.current();
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [placement]);
 
 	const runnersNow = runnersWithModels(runners, listed);
 	const input = { workflow, runners: runnersNow, activity, permission, saving };
@@ -96,20 +120,24 @@ export function AgentEditor({
 	const listedModels = modelsOf(runnersNow, listAgent) !== null;
 	const models = modelChoices(modelsOf(runnersNow, listAgent), draft.model);
 	const agents = "agents" in view ? view.agents : null;
+	// The Agent's fields (its model and effort) are drawn only for another agent; the other editors always draw theirs.
+	const showFields = "changed" in view ? view.changed : true;
+	// The draft names another agent than the stored one: its model is cleared until the new agent's list is loaded.
+	const switched = draft.runner !== stored.runner;
 	const workNote = "workNote" in view ? view.workNote : null;
 
 	const prefix = kind === "agent" ? "agent" : kind === "recovery" ? "recovery-agent" : "model-effort";
-	const selectId = `${prefix}-${workflow.id}-select`;
 	const modelId = `${prefix}-${workflow.id}-model`;
 	const effortId = `${prefix}-${workflow.id}-effort`;
 	const reasonId = `${prefix}-${workflow.id}-reason`;
 	const isRecovery = kind === "recovery";
-	const agentLabel = isRecovery ? "Recovery agent" : "Agent";
+	const agentLabel = isRecovery ? "Failure recovery agent" : "Agent";
 	const modelLabel = isRecovery ? "Recovery model" : "Model";
 	const effortLabel = isRecovery ? "Recovery effort" : "Effort";
 	const fieldsDisabled = view.fields.disabled;
 	const fieldTitle = view.fields.reason ?? undefined;
 	const describedBy = view.fields.reason === null ? undefined : reasonId;
+	const title = editorTitle(kind, workflow.harness);
 
 	const listModels = (): void => {
 		const request = ++listRequest.current;
@@ -148,88 +176,98 @@ export function AgentEditor({
 
 	const body = (
 		<div ref={bodyRef} className={styles.body}>
-			<div className={styles.fields}>
-				{kind !== "modelEffort" && (
+			{agents && (
+				<fieldset className={styles.options} disabled={fieldsDisabled}>
+					<legend className={styles.label}>{agentLabel}</legend>
+					{agents.map((option) => {
+						const optionId = `${prefix}-${workflow.id}-${option.value === "" ? "workflow" : option.value}`;
+						const on = draft.runner === option.value;
+						return (
+							<label
+								key={option.value === "" ? "workflow" : option.value}
+								htmlFor={optionId}
+								className={`${styles.option}${on ? ` ${styles.optionOn}` : ""}`}
+							>
+								<input
+									id={optionId}
+									type="radio"
+									name={`${prefix}-${workflow.id}`}
+									value={option.value}
+									checked={on}
+									disabled={fieldsDisabled}
+									title={fieldTitle}
+									onChange={() => setDraft(draftAfterPick(draft, option.value, runnersNow, workflow.harness))}
+								/>
+								<span className={styles.optionText}>
+									<b>{option.text}</b>
+									{option.note && <small>{option.note}</small>}
+								</span>
+							</label>
+						);
+					})}
+				</fieldset>
+			)}
+			{showFields && (
+				<div className={styles.fields}>
 					<div className={`${styles.field} ${styles.wide}`}>
-						<label className={styles.label} htmlFor={selectId}>
-							{agentLabel}
+						<label className={styles.label} htmlFor={modelId}>
+							{modelLabel}
 						</label>
-						<select
-							id={selectId}
-							className="select"
-							value={draft.runner}
-							disabled={fieldsDisabled}
-							title={fieldTitle}
-							aria-describedby={describedBy}
-							onChange={(ev) => setDraft(draftAfterPick(draft, ev.target.value, runnersNow, workflow.harness))}
-						>
-							{kind === "agent" && draft.runner === "" && <option value="">Choose an agent</option>}
-							{(agents ?? []).map((choice) => (
-								<option key={choice.value === "" ? "workflow" : choice.value} value={choice.value}>
-									{choice.text}
-								</option>
-							))}
-						</select>
+						<div className={styles.inline}>
+							<select
+								id={modelId}
+								className="select"
+								value={draft.model}
+								disabled={fieldsDisabled || !listAgent}
+								title={fieldTitle}
+								aria-describedby={describedBy}
+								onChange={(ev) => setDraft({ ...draft, model: ev.target.value })}
+							>
+								{models.map((option) => (
+									<option key={option.value === "" ? "cli" : option.value} value={option.value}>
+										{option.label}
+									</option>
+								))}
+							</select>
+							<button
+								type="button"
+								className={`btn btn--sm${listing ? " btn--busy" : ""}`}
+								disabled={fieldsDisabled || !listAgent || listing}
+								title={fieldTitle}
+								aria-busy={listing}
+								aria-describedby={describedBy}
+								aria-label={listing ? "Loading models" : isRecovery ? "List models for the recovery agent" : "List models for the agent"}
+								onClick={listModels}
+							>
+								{listing ? <span className="spinner" aria-hidden="true" /> : "List models"}
+							</button>
+						</div>
 					</div>
-				)}
-				<div className={`${styles.field} ${styles.wide}`}>
-					<label className={styles.label} htmlFor={modelId}>
-						{modelLabel}
-					</label>
-					<div className={styles.inline}>
-						<select
-							id={modelId}
-							className="select"
-							value={draft.model}
-							disabled={fieldsDisabled || !listAgent}
-							title={fieldTitle}
-							aria-describedby={describedBy}
-							onChange={(ev) => setDraft({ ...draft, model: ev.target.value })}
-						>
-							{models.map((option) => (
-								<option key={option.value === "" ? "cli" : option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</select>
-						<button
-							type="button"
-							className={`btn btn--sm${listing ? " btn--busy" : ""}`}
-							disabled={fieldsDisabled || !listAgent || listing}
-							title={fieldTitle}
-							aria-busy={listing}
-							aria-describedby={describedBy}
-							aria-label={listing ? "Loading models" : isRecovery ? "List models for the recovery agent" : "List models for the agent"}
-							onClick={listModels}
-						>
-							{listing ? <span className="spinner" aria-hidden="true" /> : "List models"}
-						</button>
-					</div>
+					{view.effort.kind === "picker" && (
+						<div className={styles.field}>
+							<label className={styles.label} htmlFor={effortId}>
+								{effortLabel}
+							</label>
+							<select
+								id={effortId}
+								className="select"
+								value={draft.effort}
+								disabled={fieldsDisabled}
+								title={fieldTitle}
+								aria-describedby={describedBy}
+								onChange={(ev) => setDraft({ ...draft, effort: ev.target.value })}
+							>
+								{view.effort.options.map((option) => (
+									<option key={option.value === "" ? "cli" : option.value} value={option.value}>
+										{option.label}
+									</option>
+								))}
+							</select>
+						</div>
+					)}
 				</div>
-				{view.effort.kind === "picker" && (
-					<div className={styles.field}>
-						<label className={styles.label} htmlFor={effortId}>
-							{effortLabel}
-						</label>
-						<select
-							id={effortId}
-							className="select"
-							value={draft.effort}
-							disabled={fieldsDisabled}
-							title={fieldTitle}
-							aria-describedby={describedBy}
-							onChange={(ev) => setDraft({ ...draft, effort: ev.target.value })}
-						>
-							{view.effort.options.map((option) => (
-								<option key={option.value === "" ? "cli" : option.value} value={option.value}>
-									{option.label}
-								</option>
-							))}
-						</select>
-					</div>
-				)}
-			</div>
-			{view.effort.kind === "explain" && (
+			)}
+			{showFields && view.effort.kind === "explain" && (
 				<p className="hint" data-agent-effort-explain>
 					{view.effort.text}
 				</p>
@@ -244,8 +282,12 @@ export function AgentEditor({
 					{workNote}
 				</p>
 			)}
-			{!listedModels && !listError && (
-				<p className="hint">List models to choose one enabled in Settings. Until then this stays on the saved value.</p>
+			{showFields && !listedModels && !listError && (
+				<p className="hint">
+					{switched
+						? "List models to choose one enabled in Settings. Until then the new agent runs with its CLI default."
+						: "List models to choose one enabled in Settings. Until then this stays on the saved value."}
+				</p>
 			)}
 			{listError && (
 				<p className="msg msg--error" role="alert">
@@ -268,10 +310,11 @@ export function AgentEditor({
 				</p>
 			)}
 			<div className={styles.actions}>
-				<button type="button" className="btn btn--sm" onClick={onClose}>
+				<button type="button" className="btn btn--sm" disabled={saving} onClick={requestClose}>
 					Cancel
 				</button>
 				<button
+					ref={saveRef}
 					type="button"
 					className="btn btn--sm btn--primary"
 					data-agent-save
@@ -288,7 +331,7 @@ export function AgentEditor({
 
 	if (placement === "sheet") {
 		return (
-			<Modal open title={EDITOR_TITLE[kind]} onClose={onClose} footer={footer}>
+			<Modal open title={title} onClose={requestClose} footer={footer}>
 				{body}
 			</Modal>
 		);
@@ -298,14 +341,8 @@ export function AgentEditor({
 			className={styles.editor}
 			data-editor={kind}
 			{...(isRecovery ? { "data-workflow-recovery-agent": true } : {})}
-			onKeyDown={(ev) => {
-				// Escape closes the editor, and only the editor: the page keeps its own Escape for what is above it.
-				if (ev.key !== "Escape") return;
-				ev.stopPropagation();
-				onClose();
-			}}
 		>
-			<h4 className={styles.heading}>{EDITOR_TITLE[kind]}</h4>
+			<h4 className={styles.heading}>{title}</h4>
 			{body}
 			{footer}
 		</div>

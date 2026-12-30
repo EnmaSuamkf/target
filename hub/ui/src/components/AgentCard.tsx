@@ -36,9 +36,10 @@ const CHANGE_LABEL: Record<AgentRowKey, string> = {
  * `recoveryRunner` (`agentCardShown`); an older hub keeps the model blocks it always had.
  *
  * What a row shows and when it is locked or off comes from lib/agent-controls.ts. The card keeps one row open at a time:
- * its editor opens inline under the rows, or as a sheet below 640 px. Closing an editor, by Cancel, by Escape or by a Save
- * that went through, gives the focus back to that row's Change button. A pending change waits for the work in flight, with
- * its line and a Cancel that deletes it on the hub.
+ * its editor opens inline under the rows, or as a sheet below 640 px. While a save runs the card is busy: no Change button,
+ * Cancel of the pending change or close starts another action, so the answer always finds the editor it belongs to. Closing
+ * an editor gives the focus back to that row's Change button. A pending change waits for the work in flight, with its line
+ * and a Cancel that deletes it on the hub.
  */
 export function AgentCard({
 	workflow,
@@ -65,14 +66,15 @@ export function AgentCard({
 	onCancelAgent: () => Promise<string | null>;
 	/** Saves the Failure recovery's agent, model and effort. Resolves null when saved, else the text to show. */
 	onSaveRecovery: (draft: AgentDraft) => Promise<string | null>;
-	/** Resolves true when the server stored the model (empty = CLI default). */
-	onSaveModel: (model: string) => Promise<boolean>;
-	/** Resolves true when the server stored the effort (empty = CLI default). */
-	onSaveEffort: (effort: string) => Promise<boolean>;
+	/** Saves the model (empty = CLI default). Resolves null when saved, else the reason to show next to the editor. */
+	onSaveModel: (model: string) => Promise<string | null>;
+	/** Saves the effort (empty = CLI default). Resolves null when saved, else the reason to show next to the editor. */
+	onSaveEffort: (effort: string) => Promise<string | null>;
 }): React.JSX.Element | null {
 	const runners = useHostRunners() ?? [];
 	const sheet = useSheet();
 	const [open, setOpen] = useState<AgentRowKey | null>(null);
+	const [saving, setSaving] = useState(false);
 	const [cancelling, setCancelling] = useState(false);
 	const [cancelError, setCancelError] = useState<string | null>(null);
 	const cancelBusy = useRef(false);
@@ -98,13 +100,14 @@ export function AgentCard({
 		workflow,
 		activity,
 		permissions: { agent: permission, modelEffort: permission, recovery: permission },
-		busy: busy || cancelling,
+		busy: busy || cancelling || saving,
 	});
 	if (!view) return null;
 
-	const close = (): void => {
-		returnTo.current = open;
-		setOpen(null);
+	// Closes one row's editor (only that one: a save answers for the editor it came from).
+	const closeRow = (key: AgentRowKey): void => {
+		returnTo.current = key;
+		setOpen((now) => (now === key ? null : now));
 	};
 
 	const cancel = async (): Promise<void> => {
@@ -124,20 +127,32 @@ export function AgentCard({
 	// The Model and effort row's Save: the model and the effort that changed, through their own routes.
 	const saveModelEffort = async (draft: AgentDraft): Promise<string | null> => {
 		const changes = modelEffortChanges(draft, agentDraftOf(workflow));
-		if (changes.model !== undefined && !(await onSaveModel(changes.model))) return "Could not save the model.";
-		if (changes.effort !== undefined && !(await onSaveEffort(changes.effort))) return "Could not save the effort.";
+		if (changes.model !== undefined) {
+			const text = await onSaveModel(changes.model);
+			if (text) return text;
+		}
+		if (changes.effort !== undefined) {
+			const text = await onSaveEffort(changes.effort);
+			if (text) return text;
+		}
 		return null;
 	};
 
-	const onSaveFor = (key: AgentRowKey): ((draft: AgentDraft) => Promise<string | null>) =>
-		key === "agent" ? onSetAgent : key === "recovery" ? onSaveRecovery : saveModelEffort;
+	// A row's save: the card is busy while it runs (see above).
+	const saveFor =
+		(key: AgentRowKey) =>
+		async (draft: AgentDraft): Promise<string | null> => {
+			const run = key === "agent" ? onSetAgent : key === "recovery" ? onSaveRecovery : saveModelEffort;
+			setSaving(true);
+			try {
+				return await run(draft);
+			} finally {
+				setSaving(false);
+			}
+		};
 
 	return (
-		<section
-			className={`${styles.card} ${className ?? ""}`}
-			data-workflow-agent
-			aria-labelledby={headingId}
-		>
+		<section className={`${styles.card} ${className ?? ""}`} data-workflow-agent aria-labelledby={headingId}>
 			<div className={styles.head}>
 				<h3 id={headingId} className={styles.title}>
 					Agent
@@ -209,8 +224,8 @@ export function AgentCard({
 					runners={runners}
 					activity={activity}
 					permission={permission}
-					onSave={onSaveFor(open)}
-					onClose={close}
+					onSave={saveFor(open)}
+					onClose={() => closeRow(open)}
 				/>
 			)}
 		</section>

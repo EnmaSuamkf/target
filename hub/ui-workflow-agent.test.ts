@@ -209,7 +209,7 @@ test("the Agent's Save is off with the reason: a missing permission first, then 
 test("the sentence about the new conversation says it starts one with a handoff, and the pending line names the agent", () => {
 	assert.match(NEW_CONVERSATION_SENTENCE, /new conversation/);
 	assert.match(NEW_CONVERSATION_SENTENCE, /handoff/);
-	assert.equal(pendingAgentLine({ runner: "codex", model: null, effort: null, requestedAt: "t" }), "Changes to codex at the next step");
+	assert.equal(pendingAgentLine({ runner: "codex", model: null, effort: null, requestedAt: "t" }), "Changes to OpenAI Codex at the next step");
 	assert.equal(appliedAgentLine("codex"), "The agent is codex now.");
 });
 
@@ -584,10 +584,10 @@ test("another agent chosen: no reason, Save is enabled, and it sends that agent,
 	assert.deepEqual(agentChangeBody({ runner: "codex", model: "codex-x", effort: "low" }), { runner: "codex", model: "codex-x", effort: "low" });
 });
 
-test("a pending change shows \"Changes to codex at the next step\" with Cancel, and nothing else pending", () => {
+test("a pending change shows \"Changes to OpenAI Codex at the next step\" with Cancel, and nothing else pending", () => {
 	const pending = { runner: "codex", model: null, effort: null, requestedAt: "t" };
 	const view = agentControlView(agentState({ draft: CHANGE, pending }));
-	assert.equal(view.pendingLine, "Changes to codex at the next step");
+	assert.equal(view.pendingLine, "Changes to OpenAI Codex at the next step");
 	assert.equal(view.cancelShown, true);
 	assert.equal(view.saveEnabled, true, "a second change replaces the pending one");
 	const none = agentControlView(agentState({ draft: CHANGE, pending: null }));
@@ -623,7 +623,7 @@ test("with a missing permission the Agent's fields, Save and Cancel are off with
 	assert.equal(view.reason, denied);
 	assert.equal(view.cancelReason, denied, "Cancel needs manage too");
 	assert.equal(view.cancelShown, true, "the pending change is still shown");
-	assert.equal(view.pendingLine, "Changes to codex at the next step");
+	assert.equal(view.pendingLine, "Changes to OpenAI Codex at the next step");
 	assert.equal(view.sentence, NEW_CONVERSATION_SENTENCE);
 	const none = agentControlView(agentState({ draft: CHANGE, pending }));
 	assert.equal(none.cancelReason, null, "Cancel is usable with the permission and no cancel in flight");
@@ -805,10 +805,10 @@ test("the editor is inline from 640 px and a bottom sheet below it; Escape close
 	assert.match(card, /const SHEET_QUERY = "\(max-width: 639\.98px\)";/, "the sheet is below 640 px");
 	assert.match(card, /placement=\{sheet \? "sheet" : "inline"\}/, "one editor, drawn as a sheet or inline from the same state");
 	const editor = read("components/AgentEditor.tsx");
-	assert.match(editor, /<Modal open title=\{EDITOR_TITLE\[kind\]\} onClose=\{onClose\} footer=\{footer\}>/, "the sheet is the dialog, with Save and Cancel in its foot");
-	assert.match(editor, /if \(ev\.key !== "Escape"\) return;/, "Escape closes the inline editor");
+	assert.match(editor, /<Modal open title=\{title\} onClose=\{requestClose\} footer=\{footer\}>/, "the sheet is the dialog, with Save and Cancel in its foot");
+	assert.match(editor, /if \(ev\.key === "Escape"\) closeRef\.current\(\);/, "Escape closes the inline editor, wherever the focus is");
 	assert.match(card, /changeButtons\.current\[key\]\?\.focus\(\);/, "closing gives the focus back to the row's Change button");
-	assert.match(editor, /bodyRef\.current\?\.querySelector<HTMLElement>\("select:not\(\[disabled\]\), button:not\(\[disabled\]\)"\)\?\.focus\(\);/, "opening moves the focus into the editor");
+	assert.match(editor, /input\[type=radio\]:checked:not\(\[disabled\]\)"\)/, "opening moves the focus into the editor, to the checked agent");
 });
 
 test("the pending line has its Cancel, which the page sends as DELETE .../agent, and a Change button is off while a request runs", () => {
@@ -820,4 +820,34 @@ test("the pending line has its Cancel, which the page sends as DELETE .../agent,
 	assert.match(detail, /onCancelAgent=\{onCancelWorkflowAgent\}/, "the page hands the card the Cancel");
 	const app = read("App.tsx");
 	assert.match(app, /api\.cancelWorkflowAgent\(selectedWorkflow\.id\)/, "and the App sends DELETE .../agent");
+});
+
+test("while a save runs, Cancel and Escape do nothing and the card is busy, so the answer always finds its editor", () => {
+	const editor = read("components/AgentEditor.tsx");
+	assert.match(editor, /const requestClose = \(\): void => \{\s*if \(!busy\.current\) onClose\(\);\s*\};/, "closing is refused while the request runs");
+	assert.match(editor, /disabled=\{saving\} onClick=\{requestClose\}/, "Cancel is off while the request runs");
+	assert.match(editor, /document\.addEventListener\("keydown", onKey\);/, "Escape is listened to on the page, wherever the focus is");
+	const card = read("components/AgentCard.tsx");
+	assert.match(card, /busy: busy \|\| cancelling \|\| saving,/, "no Change or Cancel starts while a save runs");
+	assert.match(card, /setOpen\(\(now\) => \(now === key \? null : now\)\);/, "a save closes only the editor it came from");
+});
+
+test("a refused save keeps the editor open and gives the focus back to Save; the Agent's choices are radio options with their notes", () => {
+	const editor = read("components/AgentEditor.tsx");
+	assert.match(editor, /\}, \[error\]\);/, "the focus is put back on Save after the answer");
+	assert.match(editor, /if \(error\) saveRef\.current\?\.focus\(\);/);
+	assert.match(editor, /type="radio"/, "one radio per agent");
+	assert.match(editor, /\{option\.note && <small>\{option\.note\}<\/small>\}/, "each with its second line");
+	assert.match(editor, /\{showFields && \(/, "the model and effort are drawn for another agent only");
+});
+
+test("the Model and effort's save returns its reason, which the card shows next to the editor; the App's card saves do not toast a refusal twice", () => {
+	const app = read("App.tsx");
+	assert.match(app, /const handleSaveCardModel = async \(model: string\): Promise<string \| null> => \{/);
+	assert.match(app, /return failureText\(err, "Could not save the model\."\);/);
+	assert.match(app, /onSaveCardModel=\{handleSaveCardModel\}/);
+	const detail = read("views/WorkflowDetail.tsx");
+	assert.match(detail, /onSaveModel=\{onSaveCardModel\}/);
+	const card = read("components/AgentCard.tsx");
+	assert.match(card, /const text = await onSaveModel\(changes\.model\);\s*if \(text\) return text;/);
 });

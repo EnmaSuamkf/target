@@ -181,6 +181,8 @@ export function WorkflowDetail({
 	onSaveRecoveryModel,
 	onSaveEffort,
 	onSaveRecoveryEffort,
+	onSaveCardModel,
+	onSaveCardEffort,
 	onSetWorkflowAgent,
 	onCancelWorkflowAgent,
 	onSaveRecoveryAgent,
@@ -255,6 +257,10 @@ export function WorkflowDetail({
 	onSaveEffort: (effort: string) => Promise<boolean>;
 	/** Saves Failure recovery's effort (empty string = CLI default) through the recovery-effort route. */
 	onSaveRecoveryEffort: (effort: string) => Promise<boolean>;
+	/** The agent card's Model and effort row: resolves null when the server stored the model, else the reason to show next to it. */
+	onSaveCardModel: (model: string) => Promise<string | null>;
+	/** The agent card's effort: as `onSaveCardModel`. */
+	onSaveCardEffort: (effort: string) => Promise<string | null>;
 	/**
 	 * Changes the workflow's agent with its model and effort in one request. Resolves null when the hub took it (applied
 	 * now, or waiting for the work in flight), else the text to show next to the control.
@@ -729,8 +735,8 @@ export function WorkflowDetail({
 						onSetAgent={onSetWorkflowAgent}
 						onCancelAgent={onCancelWorkflowAgent}
 						onSaveRecovery={onSaveRecoveryAgent}
-						onSaveModel={onSaveModel}
-						onSaveEffort={onSaveEffort}
+						onSaveModel={onSaveCardModel}
+						onSaveEffort={onSaveCardEffort}
 					/>
 				) : (
 					// An older hub has no agent controls: its model and its recovery's model and level are drawn as they were.

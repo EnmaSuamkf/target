@@ -99,6 +99,15 @@ const existsIn = (selector) => evaluate(`!!document.querySelector(${JSON.stringi
 const valueOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? el.value : null; })()`);
 /** The card's rows as the page draws them: each row's key, its label, its value, its whole text and its Change button. */
 const rowsOf = () => evaluate(`[...document.querySelectorAll("[data-agent-row]")].map((row) => ({ key: row.dataset.agentRow, label: row.children[0].textContent.trim(), value: row.children[1].textContent.trim(), text: row.textContent.trim(), change: row.querySelector("button")?.getAttribute("aria-label") ?? null }))`);
+/** Chooses a radio of a group by its value, the way a person's click does (React sees the change event). */
+const pickRadio = async (group, value) => {
+	const got = await evaluate(`(() => { const el = document.querySelector('input[name="${group}"][value="${value}"]'); if (!el || el.disabled) return "missing"; el.click(); return document.querySelector('input[name="${group}"]:checked')?.value ?? "none"; })()`);
+	same(got, value, `the choice ${JSON.stringify(value)} is in ${group}`);
+};
+/** The value of the checked radio of a group. */
+const checkedRadio = (group) => evaluate(`document.querySelector('input[name="${group}"]:checked')?.value ?? null`);
+/** The names of a group's choices, as the page writes them (the bold line of each option). */
+const radioNames = (group) => evaluate(`[...document.querySelectorAll('input[name="${group}"]')].map((el) => el.closest("label").querySelector("b").textContent.trim())`);
 const disabledOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? el.disabled === true : null; })()`);
 const optionsOf = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? [...el.options].map((o) => o.textContent.trim()) : null; })()`);
 /** The text of the hints inside a block (its explanations), joined. */
@@ -238,9 +247,9 @@ async function startOlderHub(hubUrl, used) {
 }
 
 /**
- * C15: the workflow's page: the card with its three rows and one Change button each; the Agent's editor inline at 1440 px
- * and as a bottom sheet at 390 px, with Escape and the focus; its lists and cursor; a change saved in one request; the
- * recovery's editor and its lock; the pending change with its Cancel; a reload; a draft that a refresh leaves alone; the
+ * C15: the workflow's page: the card with its three rows and one Change button each; the Agent's editor inline at 1440 px and as
+ * a bottom sheet at 390 px, with its radio choices, Escape and the focus; its lists and cursor; a change saved in one request;
+ * the recovery's editor and its lock; the pending change with its Cancel; a reload; a draft that a refresh leaves alone; the
  * keyboard; and an older hub, which draws no card.
  */
 async function c15Page(pair, size, folder) {
@@ -251,12 +260,15 @@ async function c15Page(pair, size, folder) {
 	const idle = await addStep(pair, wf, "QA-CA-C15 idle first: answer in one word");
 	await startSteps(pair, wf, [idle]);
 	await waitDone(pair, wf, [idle], "C15: the first step");
-	const select = `#agent-${wf.id}-select`;
-	const model = `#agent-${wf.id}-model`;
+	const agentGroup = `agent-${wf.id}`;
+	const recoveryGroup = `recovery-agent-${wf.id}`;
 	const effort = `#agent-${wf.id}-effort`;
-	const recoverySelect = `#recovery-agent-${wf.id}-select`;
+	const model = `#agent-${wf.id}-model`;
+	const agentRadios = `input[name="${agentGroup}"]`;
 	const changeAgent = `[data-agent-row="agent"] button[aria-label="Change agent"]`;
 	const changeRecovery = `[data-agent-row="recovery"] button[aria-label="Change failure recovery"]`;
+	// The recovery's editor is a sheet at 390 px (the dialog is its only scope there), and inline at 1440 px.
+	const recoveryScope = sheet ? '[role="dialog"]' : RECOVERY;
 	await openWorkflow(pair, wf, size);
 
 	// At rest: the card has its three rows, each with one Change button, and nothing is open.
@@ -266,13 +278,13 @@ async function c15Page(pair, size, folder) {
 	same(rows.map((row) => row.change), ["Change agent", "Change model and effort", "Change failure recovery"], "C15: each row has one Change button, named for its row");
 	same(rows[0].value, "Claude Code", "C15: the Agent row names the workflow's agent");
 	check(rows[2].value.startsWith("Workflow's agent"), `C15: the Failure recovery row says Workflow's agent when none is set: ${short(rows[2].value)}`);
-	same(await existsIn(`${AGENT} select`), false, "C15: nothing is open at rest");
+	same(await existsIn(`${AGENT} ${agentRadios}`), false, "C15: nothing is open at rest");
 	await layout(AGENT, "C15 at rest");
 	await shotOf(folder, `c15-${tag}-1-at-rest`, AGENT);
 
 	// The Agent's editor: inline under the rows from 640 px, a bottom sheet below. Its layout is checked where it is drawn.
 	await click("Change agent", AGENT);
-	await until("C15: the Agent editor is open with its agents", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 30_000);
+	await until("C15: the Agent editor is open with its agents", `document.querySelectorAll('input[name="${agentGroup}"]').length > 1`, 30_000);
 	const editorScope = sheet ? '[role="dialog"]' : `${AGENT} [data-editor="agent"]`;
 	if (sheet) {
 		same(await existsIn('[data-editor="agent"]'), false, "C15 at 390: the editor is the sheet, with no inline copy");
@@ -281,36 +293,38 @@ async function c15Page(pair, size, folder) {
 		same(await existsIn('[role="dialog"]'), false, "C15 at 1440: the editor is inline, with no sheet");
 		check(await evaluate(`(() => { const ed = document.querySelector('[data-editor="agent"]').getBoundingClientRect(); const last = [...document.querySelectorAll('[data-agent-row]')].pop().getBoundingClientRect(); return ed.top >= last.bottom - 1; })()`), "C15 at 1440: the editor opens under the rows");
 	}
-	same(await optionsOf(select), AGENT_LABELS, "C15: the agents of the hub's list, in its order");
-	same(await valueOf(select), "claude", "C15: the editor starts on the workflow's agent");
+	same(await radioNames(agentGroup), AGENT_LABELS, "C15: the agents of the hub's list, in its order, as radio choices");
+	same(await checkedRadio(agentGroup), "claude", "C15: the editor starts on the workflow's agent");
+	same(await evaluate(`[...document.querySelectorAll('${agentRadios}')].map((el) => el.closest("label").querySelector("small")?.textContent ?? null)`), ["Current agent", "New conversation, with a handoff", "Effort goes in the model id", "New conversation, with a handoff", "New conversation, with a handoff"], "C15: each choice says what it is: the current agent, a handoff, or where its effort goes");
 	check(/Choose another agent/.test(String(await textOf(`${editorScope} [data-agent-reason]`))), "C15: Save says why it is off");
 	same(await disabledOf(`${editorScope} button[data-agent-save]`), true, "C15: and Save is off while the agent is the current one");
-	same(await evaluate(`document.activeElement && document.activeElement.id`), select.slice(1), "C15: focus moves into the editor when it opens");
+	same(await existsIn(`${editorScope} ${model}`), false, "C15: with the same agent, the model and effort are not drawn");
+	same(await evaluate(`document.activeElement && document.activeElement.name`), agentGroup, "C15: focus moves into the editor when it opens, to its agents");
 	same(await evaluate(`[...document.querySelectorAll('${AGENT} select')].filter((el) => !document.querySelector('label[for="' + el.id + '"]')).map((el) => el.id)`), [], "C15: every select has its label");
 	await layout(editorScope, "C15 the Agent's editor, at rest");
 
 	// Escape closes the editor, and the focus goes back to the Change button that opened it.
 	await press("Escape");
-	await until("C15: Escape closes the editor", `!document.querySelector("${select}")`, 30_000);
+	await until("C15: Escape closes the editor", `!document.querySelector('${agentRadios}')`, 30_000);
 	same(await evaluate(`document.activeElement && document.activeElement.getAttribute("aria-label")`), "Change agent", "C15: the focus goes back to the Agent's Change button");
 	await click("Change agent", AGENT);
-	await until("C15: the editor opens again", `!!document.querySelector("${select}")`, 30_000);
+	await until("C15: the editor opens again", `!!document.querySelector('${agentRadios}')`, 30_000);
 
 	// The lists follow the agent. cursor: no level list (it says where its effort goes) and no codex model. codex: its levels
 	// after the CLI default, and its model once the models are listed. A level cursor does not have is cleared.
-	await choose(select, "codex");
+	await pickRadio(agentGroup, "codex");
 	check(/new agent starts a new conversation with a handoff/.test(String(await textOf(`${editorScope} [data-agent-sentence]`))), "C15: the sentence about the new conversation and its handoff, once the agent changes");
 	same(await optionsOf(effort), CODEX_EFFORT_OPTIONS, "C15: codex's levels are listed, after the CLI default");
 	await choose(effort, "low");
-	await choose(select, "cursor");
+	await pickRadio(agentGroup, "cursor");
 	same(await existsIn(effort), false, "C15: cursor has no level list");
 	check(/takes the effort inside the model id/.test(String(await hintsIn(AGENT))), "C15: cursor says its effort goes in the model id");
 	await listModels(AGENT, "List models for the agent");
 	const cursorModels = await optionsOf(model);
 	check(cursorModels && !cursorModels.some((o) => o.includes(CODEX_MODEL)), `C15: cursor's model list does not have codex's model: ${short(cursorModels)}`);
 	await shotOf(folder, `c15-${tag}-2-cursor`, editorScope);
-	await choose(select, "codex");
-	same(await valueOf(effort), "", "C15: the level that cursor does not have was cleared");
+	await pickRadio(agentGroup, "codex");
+	same(await valueOf(`#agent-${wf.id}-effort`), "", "C15: the level that cursor does not have was cleared");
 	const codexModels = await optionsOf(model);
 	check(codexModels && codexModels.some((o) => o.includes(CODEX_MODEL)), `C15: codex's model list has codex's model: ${short(codexModels)}`);
 
@@ -327,19 +341,19 @@ async function c15Page(pair, size, folder) {
 
 	// The recovery's agent: "Workflow's agent" first, then the same agents; saved with its own button, and locked while a step runs.
 	await click("Change failure recovery", AGENT);
-	await until("C15: the recovery's editor is open", `!!document.querySelector("${recoverySelect}")`, 30_000);
-	same(await optionsOf(recoverySelect), ["Workflow's agent", ...AGENT_LABELS], "C15: the recovery's agent starts with Workflow's agent");
-	await choose(recoverySelect, "claude");
+	await until("C15: the recovery's editor is open", `!!document.querySelector('input[name="${recoveryGroup}"]')`, 30_000);
+	same(await radioNames(recoveryGroup), ["Workflow's agent", ...AGENT_LABELS], "C15: the recovery's agent starts with Workflow's agent");
+	await pickRadio(recoveryGroup, "claude");
 	await choose(`#recovery-agent-${wf.id}-effort`, "high");
-	await layout(RECOVERY, "C15 recovery's agent");
-	await click("Save recovery agent", RECOVERY);
+	await layout(recoveryScope, "C15 recovery's agent");
+	await click("Save recovery agent", recoveryScope);
 	const recovery = await untilHub(pair, wf, "C15: the recovery's agent is saved", (w) => w.recoveryRunner === "claude");
 	same([recovery.recoveryEffort, recovery.harness], ["high", "codex"], "C15: its level is saved with it, and the workflow keeps its agent");
 	await click("Change failure recovery", AGENT);
-	await until("C15: the recovery's control has nothing left to save", `/Nothing to save/.test(document.querySelector('${RECOVERY} [data-agent-reason]')?.textContent ?? "")`);
-	await shotOf(folder, `c15-${tag}-3-recovery`, RECOVERY);
-	await click("Cancel", RECOVERY);
-	await until("C15: Cancel closes the recovery's editor", `!document.querySelector("${RECOVERY}")`, 30_000);
+	await until("C15: the recovery's control has nothing left to save", `/Nothing to save/.test(document.querySelector('${recoveryScope} [data-agent-reason]')?.textContent ?? "")`);
+	await shotOf(folder, `c15-${tag}-3-recovery`, recoveryScope);
+	await click("Cancel", recoveryScope);
+	await until("C15: Cancel closes the recovery's editor", `!document.querySelector('input[name="${recoveryGroup}"]')`, 30_000);
 
 	// While a step runs (the page stays open: its refresh shows it): the Agent can be used and says when it is applied; the
 	// recovery's row is locked, with the reason in it, as Model and effort is.
@@ -347,7 +361,7 @@ async function c15Page(pair, size, folder) {
 	const after = await addStep(pair, wf, "QA-CA-C15 after the change: answer in one word");
 	await startSteps(pair, wf, [held]);
 	await waitHeldCount(pair, `c15-held-${tag}`, 1, "C15: the second step runs");
-	await until("C15: the open page shows the running step", `!!document.querySelector('${AGENT} [data-agent-row="recovery"]')`, 30_000);
+	await until("C15: the open page shows the lock of the running step", `document.querySelector(${JSON.stringify(changeRecovery)})?.disabled === true`, 30_000);
 	same(await disabledOf(changeRecovery), true, "C15: the recovery's Change is off while a step runs");
 	check(/Locked while a step or a recovery runs/.test(String((await rowsOf())[2].text)), "C15: the recovery's row says why it is locked");
 	same(await disabledOf(`[data-agent-row="modelEffort"] button`), true, "C15: the model and effort are locked while a step runs");
@@ -357,13 +371,13 @@ async function c15Page(pair, size, folder) {
 	same(await disabledOf(`${AGENT} button[data-agent-save]`), true, "C15: Save is off until the agent is changed");
 
 	// A form that is being filled in stays as it is through the page's refreshes (every 2 seconds).
-	await choose(select, "cursor");
+	await pickRadio(agentGroup, "cursor");
 	await wait(5000);
-	same(await valueOf(select), "cursor", "C15: a refresh leaves the draft alone");
-	await choose(select, "claude");
+	same(await checkedRadio(agentGroup), "cursor", "C15: a refresh leaves the draft alone");
+	await pickRadio(agentGroup, "claude");
 	await click("Switch to Claude Code", AGENT);
 	await until("C15: the pending line", `!!document.querySelector("[data-pending-agent]")`, 30_000);
-	same(await textOf("[data-pending-agent]"), "Changes to claude at the next step", "C15: the pending line");
+	same(await textOf("[data-pending-agent]"), "Changes to Claude Code at the next step", "C15: the pending line names the agent");
 	same((await detailOf(pair, wf)).workflow.agentChange?.runner, "claude", "C15: the hub has the change waiting");
 	await layout(AGENT, "C15 with a change waiting");
 	await shotOf(folder, `c15-${tag}-4-pending`, "[data-pending-agent]");
@@ -371,7 +385,12 @@ async function c15Page(pair, size, folder) {
 	// A reload while the change waits: the line and its Cancel are still there. Cancel changes nothing.
 	await openWorkflow(pair, wf, size);
 	await until("C15: the pending line after a reload", `!!document.querySelector("[data-pending-agent]")`, 60_000);
-	same(await textOf("[data-pending-agent]"), "Changes to claude at the next step", "C15: after a reload the pending line is still there");
+	same(await textOf("[data-pending-agent]"), "Changes to Claude Code at the next step", "C15: after a reload the pending line is still there");
+	// The editor opened on the change waiting: its agent is the one the line names.
+	await click("Change agent", AGENT);
+	await until("C15: the editor opens on the change waiting", `!!document.querySelector('input[name="${agentGroup}"]')`, 30_000);
+	same(await checkedRadio(agentGroup), "claude", "C15: the Agent editor opens on the change waiting, not on the current agent");
+	await click("Cancel", AGENT);
 	await click("Cancel the pending change of agent", AGENT);
 	await until("C15: the pending change is cancelled", `!document.querySelector("[data-pending-agent]")`, 30_000);
 	const cancelled = (await detailOf(pair, wf)).workflow;
@@ -379,8 +398,8 @@ async function c15Page(pair, size, folder) {
 
 	// Asked for again and not cancelled: it is applied when the step ends, with the page open, and the card follows it.
 	await click("Change agent", AGENT);
-	await until("C15: the agents are listed after the reload", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 30_000);
-	await choose(select, "claude");
+	await until("C15: the agents are listed after the reload", `document.querySelectorAll('input[name="${agentGroup}"]').length > 1`, 30_000);
+	await pickRadio(agentGroup, "claude");
 	await click("Switch to Claude Code", AGENT);
 	await until("C15: the change waits again", `!!document.querySelector("[data-pending-agent]")`, 30_000);
 	release(pair, `c15-held-${tag}`);
@@ -391,21 +410,21 @@ async function c15Page(pair, size, folder) {
 	await waitDone(pair, wf, [after], "C15: the step after the change");
 	same(callsOf(pair, wf).filter((c) => c.text.includes("QA-CA-C15 after the change: answer")).map((c) => c.as), ["claude"], "C15: the next step ran on the agent chosen on the page");
 
-	// The keyboard only: Tab reaches the row's Change button, Enter opens the editor with the focus in it, a key moves the
+	// The keyboard only: Tab reaches the row's Change button, Enter opens the editor with the focus in it, an arrow key moves the
 	// choice, Escape closes it and gives the focus back, and Tab then Enter on Save applies the choice. No script focuses anything.
 	await openWorkflow(pair, wf, size);
-	await until("C15: the card is drawn for the keyboard", `!!document.querySelector("${changeAgent}")`, 60_000);
+	await until("C15: the card is drawn for the keyboard", `!!document.querySelector(${JSON.stringify(changeAgent)})`, 60_000);
 	await tabTo(changeAgent, "the Change button of the agent");
 	await press("Enter");
-	await until("C15: Enter opens the Agent's editor", `!!document.querySelector("${select}") && document.querySelector("${select}").options.length > 1`, 60_000);
-	same(await evaluate(`document.activeElement && document.activeElement.id`), select.slice(1), "C15: the focus is in the editor when it opens");
+	await until("C15: Enter opens the Agent's editor", `!!document.querySelector('${agentRadios}')`, 60_000);
+	same(await evaluate(`document.activeElement && document.activeElement.name`), agentGroup, "C15: the focus is in the editor when it opens");
 	await press("Escape");
-	await until("C15: Escape closes it", `!document.querySelector("${select}")`, 30_000);
+	await until("C15: Escape closes it", `!document.querySelector('${agentRadios}')`, 30_000);
 	same(await evaluate(`document.activeElement && document.activeElement.getAttribute("aria-label")`), "Change agent", "C15: and the focus is back on its Change button");
 	await press("Enter");
-	await until("C15: Enter opens it again", `!!document.querySelector("${select}")`, 30_000);
-	await press("End");
-	same(await valueOf(select), "codex", "C15: a key moves the agent to the last one of the list");
+	await until("C15: Enter opens it again", `!!document.querySelector('${agentRadios}')`, 30_000);
+	await press("ArrowUp");
+	same(await checkedRadio(agentGroup), "codex", "C15: an arrow key moves the agent to the last one of the list");
 	await tabTo(`${AGENT} button[data-agent-save]`, "Save");
 	await shotOf(folder, `c15-${tag}-5-keyboard`, AGENT);
 	await press("Enter");
