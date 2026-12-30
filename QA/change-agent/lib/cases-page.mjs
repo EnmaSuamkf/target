@@ -26,6 +26,11 @@ const SIZES = [
 const CODEX_EFFORT_OPTIONS = ["CLI default", ...CODEX_LEVELS.split(", ")];
 /** The agents as the page names them, in the hub's order (GET /api/runners). free-code is not installed in the QA stack. */
 const AGENT_LABELS = ["Claude Code", "free-code (not installed)", "Cursor Agent", "GitHub Copilot", "OpenAI Codex"];
+/**
+ * The second line of each of those agents while the workflow runs on claude. free-code and cursor take their effort in the
+ * model id: the hub sends an empty level list for both (`efforts` in GET /api/runners).
+ */
+const AGENT_NOTES = ["Current agent", "Effort goes in the model id", "Effort goes in the model id", "New conversation, with a handoff", "New conversation, with a handoff"];
 /** What an older hub does not send: the page must draw none of the new controls without them. */
 const OLDER_HUB_NO_KEYS = ["agentChange", "recoveryRunner", "ranWith", "workflowAgents"];
 /** The agent line of a step that ran on codex with its model and level (stepAgentLine: "agent · model · level effort"). */
@@ -138,36 +143,58 @@ async function listModels(scope, label) {
  * The layout of a block at this size: the page does not scroll sideways, and every control and text of the block is inside
  * the window, is not empty of size, has its text whole (nothing cut), and overlaps no other one, and no button is stretched
  * by what is next to it. An open panel is checked with the whole row of its step: its neighbours are part of the layout.
+ *
+ * A block inside a box that scrolls (the body of a sheet, over its fixed foot) is read at every position of that scroll, from
+ * its start to its end, and what is compared is the part of each item that the box shows there: a text that is scrolled away
+ * is not under the foot, it is not drawn. Each item must be shown whole at one position at least, and no such box may scroll
+ * sideways.
  */
-async function layout(selector, what) {
-	const problems = await evaluate(`(() => {
-		const out = [];
-		if (document.documentElement.scrollWidth > window.innerWidth + 1) out.push("the page scrolls sideways: " + document.documentElement.scrollWidth + " > " + window.innerWidth);
+export const layoutScript = (selector) => `(() => {
+		const out = new Set();
+		if (document.documentElement.scrollWidth > window.innerWidth + 1) out.add("the page scrolls sideways: " + document.documentElement.scrollWidth + " > " + window.innerWidth);
 		const root = document.querySelector(${JSON.stringify(selector)});
 		if (!root) return ["no " + ${JSON.stringify(selector)}];
-		const items = [...root.querySelectorAll("select, button, label, p, legend, [data-step-agent]")].filter((el) => el.offsetParent !== null).map((el) => ({ el, r: el.getBoundingClientRect() }));
 		const name = (el) => el.tagName.toLowerCase() + " " + JSON.stringify((el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40));
-		for (const { el, r } of items) {
-			if (r.width < 1 || r.height < 1) out.push(name(el) + " has no size");
-			if (r.left < -1 || r.right > window.innerWidth + 1) out.push(name(el) + " is outside the window: " + Math.round(r.left) + ".." + Math.round(r.right));
-			if (el.tagName === "BUTTON" && r.height > 64) out.push(name(el) + " is stretched to " + Math.round(r.height) + " px");
-			if (el.tagName !== "SELECT") {
-				const range = document.createRange();
-				range.selectNodeContents(el);
-				const t = range.getBoundingClientRect();
-				if (t.width > 0 && (t.left < r.left - 1 || t.right > r.right + 1)) out.push(name(el) + " has a text wider than its box");
+		const boxesOf = (el) => { const found = []; for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) found.push(p); return found; };
+		const items = [...root.querySelectorAll("select, button, label, p, legend, [data-step-agent]")].filter((el) => el.offsetParent !== null).map((el) => ({ el, boxes: boxesOf(el), whole: false }));
+		const scrollers = [...new Set(items.flatMap((item) => item.boxes))];
+		for (const box of scrollers) if (box.scrollWidth > box.clientWidth + 1) out.add("a box scrolls sideways: " + box.scrollWidth + " > " + box.clientWidth);
+		const before = scrollers.map((box) => box.scrollTop);
+		const steps = Math.max(0, ...scrollers.map((box) => Math.ceil((box.scrollHeight - box.clientHeight) / (box.clientHeight / 3))));
+		for (let step = 0; step <= steps; step++) {
+			for (const box of scrollers) box.scrollTo({ top: ((box.scrollHeight - box.clientHeight) * step) / Math.max(1, steps), behavior: "instant" });
+			for (const item of items) {
+				const { el } = item;
+				const r = item.r = el.getBoundingClientRect();
+				let top = r.top, bottom = r.bottom;
+				for (const box of item.boxes) { const b = box.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
+				item.top = top;
+				item.bottom = bottom;
+				if (top <= r.top + 1 && bottom >= r.bottom - 1) item.whole = true;
+				if (r.width < 1 || r.height < 1) out.add(name(el) + " has no size");
+				if (r.left < -1 || r.right > window.innerWidth + 1) out.add(name(el) + " is outside the window: " + Math.round(r.left) + ".." + Math.round(r.right));
+				if (el.tagName === "BUTTON" && r.height > 64) out.add(name(el) + " is stretched to " + Math.round(r.height) + " px");
+				if (el.tagName !== "SELECT") {
+					const range = document.createRange();
+					range.selectNodeContents(el);
+					const t = range.getBoundingClientRect();
+					if (t.width > 0 && (t.left < r.left - 1 || t.right > r.right + 1)) out.add(name(el) + " has a text wider than its box");
+				}
+				if (el.tagName !== "SELECT" && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "hidden") out.add(name(el) + " is cut");
 			}
-			if (el.tagName !== "SELECT" && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "hidden") out.push(name(el) + " is cut");
+			for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+				const a = items[i], b = items[j];
+				if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+				const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+				if (w > 1 && h > 1) out.add(name(a.el) + " overlaps " + name(b.el));
+			}
 		}
-		for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
-			const a = items[i], b = items[j];
-			if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-			const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-			if (w > 1 && h > 1) out.push(name(a.el) + " overlaps " + name(b.el));
-		}
-		return out;
-	})()`);
-	same(problems, [], `${what}: the layout`);
+		scrollers.forEach((box, i) => box.scrollTo({ top: before[i], behavior: "instant" }));
+		for (const item of items) if (!item.whole) out.add(name(item.el) + " is never shown whole");
+		return [...out];
+	})()`;
+async function layout(selector, what) {
+	same(await evaluate(layoutScript(selector)), [], `${what}: the layout`);
 }
 
 /** A screenshot with a block in the middle of the window. */
@@ -295,7 +322,7 @@ async function c15Page(pair, size, folder) {
 	}
 	same(await radioNames(agentGroup), AGENT_LABELS, "C15: the agents of the hub's list, in its order, as radio choices");
 	same(await checkedRadio(agentGroup), "claude", "C15: the editor starts on the workflow's agent");
-	same(await evaluate(`[...document.querySelectorAll('${agentRadios}')].map((el) => el.closest("label").querySelector("small")?.textContent ?? null)`), ["Current agent", "New conversation, with a handoff", "Effort goes in the model id", "New conversation, with a handoff", "New conversation, with a handoff"], "C15: each choice says what it is: the current agent, a handoff, or where its effort goes");
+	same(await evaluate(`[...document.querySelectorAll('${agentRadios}')].map((el) => el.closest("label").querySelector("small")?.textContent ?? null)`), AGENT_NOTES, "C15: each choice says what it is: the current agent, a handoff, or where its effort goes");
 	check(/Choose another agent/.test(String(await textOf(`${editorScope} [data-agent-reason]`))), "C15: Save says why it is off");
 	same(await disabledOf(`${editorScope} button[data-agent-save]`), true, "C15: and Save is off while the agent is the current one");
 	same(await existsIn(`${editorScope} ${model}`), false, "C15: with the same agent, the model and effort are not drawn");

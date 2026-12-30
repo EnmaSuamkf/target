@@ -1,79 +1,111 @@
 {
-  "workflow": "3279ac7f-f81b-4da9-a4d1-bdea0bcdacd2",
+  "subject": "Agent controls on the workflow page: one card, bottom sheet below 640 px",
   "updatedAt": "2026-12-30",
   "status": "passed",
-  "branch": "feat/change-agent",
-  "commit": "6190798 plus the uncommitted fixes below",
+  "branch": "feat/change-agent-ui",
+  "commit": "d0a0e12, plus the changes to the QA script below",
   "blocker": null,
-  "planned": 17,
-  "executed": 17,
-  "passed": 17,
-  "lastWholeRun": {
-    "generatedAt": "2026-12-30T02:04:55.648Z",
-    "attempt": 3,
-    "build": "step 8b, newer than every file of hub/ui/src",
-    "result": "16 of 16"
-  },
+  "planned": 16,
+  "executed": 16,
+  "passed": 16,
+  "runs": [
+    {
+      "run": "whole run",
+      "command": "node QA/change-agent/cases.mjs",
+      "at": "2026-12-30T10:20:14.902Z",
+      "cases": "C1 to C16",
+      "result": "15 of 16 passed. C15 failed at both sizes: fix 1. C16 passed at both sizes."
+    },
+    {
+      "run": "run 2",
+      "command": "node QA/change-agent/cases.mjs --cases C15",
+      "at": "2026-12-30",
+      "cases": "C15",
+      "result": "C15 passed at 1440x900 and failed at 390x844: fix 2."
+    },
+    {
+      "run": "run 3",
+      "command": "node QA/change-agent/cases.mjs --cases C15,C16",
+      "at": "2026-12-30T10:25:46.925Z",
+      "cases": "C15, C16",
+      "result": "Both passed at both sizes. C16 ran again because it uses the check that fix 2 changed."
+    }
+  ],
   "cases": {
     "C1": {
       "result": "pass",
-      "checks": 5
+      "checks": 5,
+      "run": "whole run"
     },
     "C2": {
       "result": "pass",
-      "checks": 3
+      "checks": 3,
+      "run": "whole run"
     },
     "C3": {
       "result": "pass",
-      "checks": 4
+      "checks": 4,
+      "run": "whole run"
     },
     "C4": {
       "result": "pass",
-      "checks": 2
+      "checks": 2,
+      "run": "whole run"
     },
     "C5": {
       "result": "pass",
-      "checks": 7
+      "checks": 7,
+      "run": "whole run"
     },
     "C6": {
       "result": "pass",
-      "checks": 7
+      "checks": 7,
+      "run": "whole run"
     },
     "C7": {
       "result": "pass",
-      "checks": 3
+      "checks": 3,
+      "run": "whole run"
     },
     "C8": {
       "result": "pass",
-      "checks": 3
+      "checks": 3,
+      "run": "whole run"
     },
     "C9": {
       "result": "pass",
-      "checks": 4
+      "checks": 4,
+      "run": "whole run"
     },
     "C10": {
       "result": "pass",
-      "checks": 5
+      "checks": 5,
+      "run": "whole run"
     },
     "C11": {
       "result": "pass",
-      "checks": 2
+      "checks": 2,
+      "run": "whole run"
     },
     "C12": {
       "result": "pass",
-      "checks": 8
+      "checks": 8,
+      "run": "whole run"
     },
     "C13": {
       "result": "pass",
-      "checks": 8
+      "checks": 8,
+      "run": "whole run"
     },
     "C14": {
       "result": "pass",
-      "checks": 3
+      "checks": 3,
+      "run": "whole run"
     },
     "C15": {
       "result": "pass",
       "checks": 2,
+      "run": "run 3",
       "sizes": {
         "390x844": {
           "result": "pass"
@@ -81,12 +113,12 @@
         "1440x900": {
           "result": "pass"
         }
-      },
-      "detail": "Third attempt, on the build of step 8b. No page defect found. Screenshots looked at, at both sizes."
+      }
     },
     "C16": {
       "result": "pass",
       "checks": 2,
+      "run": "run 3",
       "sizes": {
         "390x844": {
           "result": "pass"
@@ -94,49 +126,37 @@
         "1440x900": {
           "result": "pass"
         }
-      },
-      "detail": "Third attempt, on the build of step 8b. The layout defect of the retry panel that the first attempt found is fixed. Screenshots looked at, at both sizes."
-    },
-    "C17": {
-      "result": "pass",
-      "runsUsed": {
-        "first attempt of this step": 5,
-        "second attempt of this step": 8
-      },
-      "parts": {
-        "change while the step runs, the word, the same conversation": "pass (first attempt)",
-        "failed step retried with Only this step": "pass (second attempt)"
-      },
-      "detail": "Run on 8993 at commit 6190798, before the build. The two fixes do not change what it proves: one is only the layout of the retry panel (C16 checks it), the other is the judge of a step whose session a change of agent ended (C6 checks it). Screenshots: 1 to 3 of the first part, 4 to 7 of the second; they are in the report."
+      }
     }
   },
-  "fixesInCode": [
+  "fixesInTheScript": [
     {
-      "file": "hub/runner.ts",
-      "test": "hub/agent-change.test.ts",
-      "what": "After a quota wait and a change of agent, the judge that runs in a session of its own got only the saved result, without the step's task, when its permission mode or sandbox cannot read the results folder. It now gets the task and the result in every mode.",
-      "seenBy": "C6"
+      "file": "QA/change-agent/lib/cases-page.mjs",
+      "case": "C15",
+      "symptom": "At both sizes, the second line of the free-code option was expected to be \"New conversation, with a handoff\"; the page shows \"Effort goes in the model id\".",
+      "cause": "The script was wrong. GET /api/runners sends an empty level list for free-code, as for Cursor, and an empty list means that the agent takes its effort in the model id. The page follows the hub.",
+      "fix": "The expected text of free-code is corrected, in a named list (AGENT_NOTES). The check still compares the exact text of all five options."
     },
     {
-      "file": "hub/ui/src/components/RetryWithAgent.tsx, hub/ui/src/components/AgentFact.module.css",
-      "test": "hub/ui-workflow-agent.test.ts",
-      "what": "The open panel of Retry with another agent was one more cell of the step's row of buttons: it stretched the buttons beside it to its height, and at 390 px it was squeezed with its texts cut under Edit. The panel now takes a full line, and its button does too on a phone.",
-      "seenBy": "C16"
+      "file": "QA/change-agent/lib/cases-page.mjs",
+      "case": "C15 (the check is also used by C16)",
+      "symptom": "At 390x844, the layout check said that the handoff notice overlaps Cancel and Save in the bottom sheet.",
+      "cause": "The script was wrong. The body of the sheet scrolls over a fixed foot, as in the mockup. The check compared the full boxes, so it counted text that is scrolled out of view.",
+      "fix": "The check now reads the block at every position of its scroll and compares the parts that are visible. It also requires that each item can be seen whole at some position, and that the scrolling box does not scroll sideways. It was tried on four layouts broken on purpose (the foot over the text, text that cannot be reached, a notice over a list, a list wider than the sheet): it reported all four, and nothing on the page as built."
     }
   ],
-  "changesInTheScript": [
-    "lib/browser.mjs: closes only its own browser session (the wrapper's stop closes every session of the machine)",
-    "lib/stack.mjs: the fake judge can be held by its own directive",
-    "lib/cases-a.mjs: C3 checks the whole hook after the restart and one single run; C4 checks the context's image and the resource set before the note",
-    "lib/cases-b.mjs: C6 checks the held judge's task, result and criterion, a held recovery, and a new agent that is over its own limit",
-    "lib/cases-c.mjs: C8 checks that the current agent is refused and nothing changes; C11 checks the conversation's agent and usage before and after the change",
-    "lib/cases-d.mjs: C12 checks that a change that waited is reported when it is applied, once and in order",
-    "lib/cases-page.mjs: C15 and C16 rewritten (sign-in, reloads, keyboard only, what the page sends, older hub, both retries, dialogs, Target page) and a layout check of the whole step row: overlaps, stretched buttons, texts wider than their box"
-  ],
-  "alsoUncommitted": [
-    "hub/ui-agent-effort.test.ts and hub/ui-failure-recovery.test.ts: one assertion each, corrected before this QA (test step after the review) to follow the line that commit 6190798 changed in WorkflowModelFact.tsx. The next push must carry them."
-  ],
+  "fixesInCode": [],
+  "handChecks": {
+    "where": "http://127.0.0.1:8993",
+    "sizes": [
+      "390x844",
+      "1440x900"
+    ],
+    "planned": 42,
+    "passed": 42,
+    "notCountedAsCases": true
+  },
   "next": [
-    "Nothing is open. Repeat a case only when a later change can affect it."
+    "Nothing is open."
   ]
 }
